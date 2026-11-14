@@ -111,5 +111,8 @@
 	"settings_danger_summary": "Delete my data…",
 	"settings_danger_confirm": "This is permanent: your data is removed from DiscLens and cannot be recovered.",
 	"settings_danger_action": "Delete permanently",
-	"settings_footer": "Data provided by Discogs"
+	"settings_footer": "Data provided by Discogs",
+	"auth_error": "Couldn't connect to Discogs. Try again.",
+	"auth_expired": "Your Discogs connection expired. Reconnect your account.",
+	"settings_danger_error": "Couldn't delete your data. Try again."
 }

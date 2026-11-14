@@ -1,5 +1,6 @@
 DISCOGS_CONSUMER_KEY=changeme
 DISCOGS_CONSUMER_SECRET=changeme
+# 32 random bytes, base64: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 TOKEN_ENC_KEY=changeme
 DISCOGS_MOCK=
 DEV_USER_ID=

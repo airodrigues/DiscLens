@@ -11,6 +11,14 @@
 		setLocale(locale);
 	}
 
+	const authNotice = $derived(
+		page.url.searchParams.get('auth') === 'error'
+			? m.auth_error()
+			: page.url.searchParams.get('auth') === 'expired'
+				? m.auth_expired()
+				: null
+	);
+
 	const features = $derived([
 		{ title: m.landing_f1_title(), body: m.landing_f1_body() },
 		{ title: m.landing_f2_title(), body: m.landing_f2_body() },
@@ -30,6 +38,9 @@
 	</h1>
 	<p class="m-0 max-w-[56ch] text-[18px] leading-normal text-muted">{m.landing_lead()}</p>
 	<div class="flex flex-col items-start gap-3">
+		{#if authNotice}
+			<p role="alert" data-testid="auth-notice" class="m-0 border-l-2 border-accent pl-3 text-[15px]">{authNotice}</p>
+		{/if}
 		<Button variant="primary" href={href('/auth/login')}>{m.landing_login()}</Button>
 		<p class="m-0 font-mono text-[12px] leading-normal text-muted">{m.landing_readonly()}</p>
 	</div>

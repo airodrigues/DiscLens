@@ -2,6 +2,7 @@
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale, localizeHref, setLocale, locales } from '#lib/paraglide/runtime.js';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Button from '#lib/components/Button.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
@@ -9,6 +10,22 @@
 	import { relativeTime } from '#lib/time.js';
 
 	let { data } = $props();
+
+	let deleting = $state(false);
+	let deleteFailed = $state(false);
+
+	async function deleteAccount() {
+		deleting = true;
+		deleteFailed = false;
+		try {
+			const res = await fetch(resolve('/api/account'), { method: 'DELETE' });
+			if (!res.ok) throw new Error('delete failed');
+			window.location.assign(href('/'));
+		} catch {
+			deleteFailed = true;
+			deleting = false;
+		}
+	}
 
 	function switchTo(event: MouseEvent, locale: (typeof locales)[number]) {
 		event.preventDefault();
@@ -89,10 +106,14 @@
 				<button
 					type="button"
 					data-testid="delete-account"
-					disabled
+					disabled={deleting}
+					onclick={deleteAccount}
 					class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-[2px] border border-ink bg-transparent px-4 font-sans text-[14px] font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
 					>{m.settings_danger_action()}</button
 				>
+				{#if deleteFailed}
+					<p role="alert" data-testid="delete-error" class="m-0 text-[15px] text-accent">{m.settings_danger_error()}</p>
+				{/if}
 			</div>
 		</details>
 	</section>

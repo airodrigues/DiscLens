@@ -1,0 +1,84 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// The webServer runs with DISCOGS_MOCK=1 and DEV_USER_ID=1. Every test uses a throwaway mock user
+// (id 9001, "mockuser") and the dl_dev_user=0 cookie so the dev fallback never logs seed user 1 in.
+test.describe.configure({ mode: 'serial' });
+
+test.beforeEach(async ({ context }) => {
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+});
+
+async function mockLogin(page: Page) {
+	await page.goto('/disclens');
+	await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
+	await expect(page).toHaveURL(/\/disclens\/settings\?sync=1$/);
+}
+
+test('mock login lands on settings with the mock username and secure cookies', async ({ page, context }) => {
+	await mockLogin(page);
+	await expect(page.getByTestId('settings-account')).toContainText('mockuser');
+	const cookies = await context.cookies();
+	const session = cookies.find((c) => c.name === 'dl_session')!;
+	expect(session).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax', path: '/disclens' });
+	expect(cookies.find((c) => c.name === 'dl_oauth')).toBeUndefined();
+});
+
+test('no response carries tokens, token secrets or the session id', async ({ page, context }) => {
+	await mockLogin(page);
+	const sessionId = (await context.cookies()).find((c) => c.name === 'dl_session')!.value;
+	const html = await page.content();
+	const me = await page.request.get('/disclens/api/me');
+	expect(me.status()).toBe(200);
+	expect(await me.json()).toEqual({ username: 'mockuser' });
+	const bodies = [html, await me.text()];
+	for (const body of bodies) {
+		for (const secret of ['mock-access-token', 'mock-access-secret', 'mock-request', 'e2e-dummy', sessionId]) {
+			expect(body).not.toContain(secret);
+		}
+	}
+});
+
+test('callback with a mismatched oauth_token redirects to landing with an error', async ({ page, context }) => {
+	// Start a real login so a dl_oauth cookie exists, then come back with a token that is not ours.
+	const start = await page.request.get('/disclens/auth/login', { maxRedirects: 0 });
+	expect(start.status()).toBe(303);
+	expect((await context.cookies()).find((c) => c.name === 'dl_oauth')).toBeDefined();
+	await page.goto('/disclens/auth/callback?oauth_token=attacker&oauth_verifier=x');
+	await expect(page).toHaveURL(/\/disclens\/?\?auth=error$/);
+	await expect(page.getByTestId('auth-notice')).toHaveText('Não foi possível conectar ao Discogs. Tente de novo.');
+	expect((await context.cookies()).find((c) => c.name === 'dl_session')).toBeUndefined();
+});
+
+test('logout returns to landing and protected pages then redirect there', async ({ page }) => {
+	await mockLogin(page);
+	await page.getByTestId('settings-session').getByRole('link', { name: 'Sair' }).click();
+	await expect(page).toHaveURL(/\/disclens\/?$/);
+	await page.goto('/disclens/dashboard');
+	await expect(page).toHaveURL(/\/disclens\/?$/);
+});
+
+test('a 401 from Discogs ends the session and asks to reconnect', async ({ page }) => {
+	await mockLogin(page);
+	const res = await page.request.get('/disclens/api/me', { headers: { 'x-mock-discogs-status': '401' } });
+	expect(res.url()).toMatch(/\/disclens\/?\?auth=expired$/);
+	await page.goto('/disclens/settings');
+	await expect(page).toHaveURL(/\/disclens\/?$/);
+	await page.goto('/disclens?auth=expired');
+	await expect(page.getByTestId('auth-notice')).toHaveText(
+		'Sua conexão com o Discogs expirou. Reconecte sua conta.'
+	);
+});
+
+test('deleting the account removes the user and the session', async ({ page }) => {
+	await mockLogin(page);
+	await page.waitForLoadState('networkidle');
+	await page.getByTestId('settings-danger').locator('summary').click();
+	await page.getByTestId('delete-account').click();
+	await expect(page).toHaveURL(/\/disclens\/?$/);
+	await expect(page.getByRole('link', { name: 'Conectar com Discogs' })).toBeVisible();
+	const me = await page.request.get('/disclens/api/me');
+	expect(me.status()).toBe(401);
+	// The same mock account can connect again: a fresh row is created.
+	await mockLogin(page);
+	await expect(page.getByTestId('settings-account')).toContainText('mockuser');
+});

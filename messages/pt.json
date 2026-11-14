@@ -111,5 +111,8 @@
 	"settings_danger_summary": "Apagar meus dados…",
 	"settings_danger_confirm": "Esta ação é definitiva: seus dados saem do DiscLens e não podem ser recuperados.",
 	"settings_danger_action": "Apagar definitivamente",
-	"settings_footer": "Dados fornecidos pelo Discogs"
+	"settings_footer": "Dados fornecidos pelo Discogs",
+	"auth_error": "Não foi possível conectar ao Discogs. Tente de novo.",
+	"auth_expired": "Sua conexão com o Discogs expirou. Reconecte sua conta.",
+	"settings_danger_error": "Não foi possível apagar seus dados. Tente de novo."
 }

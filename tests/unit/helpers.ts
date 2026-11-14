@@ -1,0 +1,50 @@
+import type { Cookies } from '@sveltejs/kit';
+import migration from '../../migrations/0001_init.sql?raw';
+import migration2 from '../../migrations/0002_search_text.sql?raw';
+
+// Test-only random keys (not used anywhere else).
+export const TEST_KEY_B64 = 'f4iKAqAj2XWaEvb5Hg3DjDJyojLtGXy5hrimg5QSP7w=';
+export const OTHER_KEY_B64 = 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=';
+
+function statements(sql: string): string[] {
+	return sql
+		.replaceAll('\r', '')
+		.split(/;[ \t]*\n/)
+		.map((s) =>
+			s
+				.split('\n')
+				.filter((l) => !l.trim().startsWith('--'))
+				.join('\n')
+				.trim()
+		)
+		.filter(Boolean);
+}
+
+export async function migrate(db: D1Database): Promise<void> {
+	for (const sql of [migration, migration2]) await db.batch(statements(sql).map((s) => db.prepare(s)));
+}
+
+export interface SetCall {
+	value: string;
+	opts: Record<string, unknown>;
+}
+
+/** Minimal in-memory stand-in for SvelteKit's `Cookies`, cast to the shape the server modules use. */
+export function fakeCookies(
+	initial: Record<string, string> = {}
+): Cookies & { jar: Map<string, string>; sets: Record<string, SetCall> } {
+	const jar = new Map(Object.entries(initial));
+	const sets: Record<string, SetCall> = {};
+	return {
+		jar,
+		sets,
+		get: (name: string) => jar.get(name),
+		set: (name: string, value: string, opts: Record<string, unknown>) => {
+			jar.set(name, value);
+			sets[name] = { value, opts };
+		},
+		delete: (name: string) => {
+			jar.delete(name);
+		}
+	} as unknown as Cookies & { jar: Map<string, string>; sets: Record<string, SetCall> };
+}

@@ -4,12 +4,13 @@ import { sequence, type Handle } from '@sveltejs/kit/hooks';
 import { basePath } from '#lib/i18n.js';
 import { paraglideMiddleware } from '#lib/paraglide/server.js';
 import { getUserById } from './lib/server/db/users';
+import { readSession } from './lib/server/session';
 
-// Dev-only auth fallback, replaced by real sessions in the OAuth task. Never honored
-// unless DEV_USER_ID is set: the cookie dl_dev_user=<id> overrides it, 0 means logged out.
+// Real session first. Only without one, the dev-only fallback: honored only when DEV_USER_ID is set;
+// the cookie dl_dev_user=<id> overrides it, 0 means logged out.
 const authHandle: Handle = async ({ event, resolve }) => {
-	event.locals.user = null;
-	if (env.DEV_USER_ID) {
+	event.locals.user = await readSession(env.DB, event.cookies);
+	if (!event.locals.user && env.DEV_USER_ID) {
 		const raw = event.cookies.get('dl_dev_user') ?? env.DEV_USER_ID;
 		const id = Number(raw);
 		if (Number.isInteger(id) && id > 0) event.locals.user = await getUserById(env.DB, id);
