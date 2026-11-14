@@ -58,13 +58,13 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 
 - [x] Tarefa 1 — Projeto, deploy local e esqueleto de testes
 - [x] Tarefa 2 — Esquema D1, dados de exemplo, acesso a dados
-- [ ] Tarefa 3 — Sistema visual, casca do app, i18n
-- [ ] Tarefa 4 — Agregações do painel
-- [ ] Tarefa 5 — Painel
-- [ ] Tarefa 6 — Coleção e Wantlist
-- [ ] Tarefa 7 — Regra de oportunidade e tela Oportunidades
-- [ ] Tarefa 8 — Configurações
-- [ ] Checkpoint 1 — revisão visual das telas
+- [x] Tarefa 3 — Sistema visual, casca do app, i18n
+- [x] Tarefa 4 — Agregações do painel
+- [x] Tarefa 5 — Painel
+- [x] Tarefa 6 — Coleção e Wantlist
+- [x] Tarefa 7 — Regra de oportunidade e tela Oportunidades
+- [x] Tarefa 8 — Configurações
+- [ ] Checkpoint 1 — revisão visual das telas (em andamento: ajustes visuais)
 - [ ] Tarefa 9 — Cliente Discogs, OAuth, sessão
 - [ ] Tarefa 10 — Sincronização
 - [ ] Tarefa 11 — Garimpo
@@ -80,3 +80,8 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - Sem worktree: trabalho direto na branch `fase-1`.
 - O seed cria os usuários 1 (60 itens, inclui um título de 180 caracteres e itens sem capa/ano), 2 (vazio) e 3 (130 itens) desde a Tarefa 2.
 - A tarefa agendada fica em um Worker separado (`workers/cron`), não no Worker principal.
+- SvelteKit 3: sem `svelte.config.js` (config em `vite.config.ts`); imports internos `#lib/….js`; links com o helper `href()`/`resolve()`; bindings via `cloudflare:workers`.
+- Busca sem acento: `src/lib/text.ts` (`normalizeText`) + coluna `releases.search_text` (migration 0002). Toda escrita em `releases` precisa preencher `search_text`.
+- Etiquetas em linhas de lista: `StatusBanner compact` — "na wantlist" preenchida em destaque com coração; "já tenho" contornada com check. A faixa cheia fica para o resultado principal do Garimpo.
+- A tela de Oportunidades mostra oportunidades sempre que existirem; o aviso "coletando histórico" só aparece quando não há nenhuma e o histórico é curto.
+- Capturas para revisão visual: `npm run shots` (variável `SHOTS_DIR` define a pasta de saída).
