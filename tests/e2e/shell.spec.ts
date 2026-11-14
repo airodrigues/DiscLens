@@ -105,3 +105,8 @@ for (const [path, last] of [
 		expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(bar.y);
 	});
 }
+
+test('viewport meta opts into safe-area insets', async ({ page }) => {
+	await page.goto('/disclens/dashboard');
+	await expect(page.locator('meta[name="viewport"]')).toHaveAttribute('content', /viewport-fit=cover/);
+});

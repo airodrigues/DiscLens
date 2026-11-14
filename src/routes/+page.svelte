@@ -28,7 +28,7 @@
 
 <svelte:head><title>DiscLens</title></svelte:head>
 
-<main class="mx-auto flex min-h-screen w-full max-w-[720px] flex-col justify-center gap-10 px-5 py-10 lg:py-16">
+<main class="mx-auto flex min-h-screen w-full max-w-[720px] flex-col justify-center gap-10 pr-[max(20px,env(safe-area-inset-right))] pl-[max(20px,env(safe-area-inset-left))] py-10 lg:py-16">
 	<div class="flex items-center gap-2.5">
 		<Logo />
 		<span class="text-[20px] font-extrabold tracking-[-0.02em]">DiscLens</span>

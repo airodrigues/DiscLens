@@ -14,7 +14,7 @@
 	}: { current: string; lastSyncAt: string | null; children: Snippet } = $props();
 </script>
 
-<div class="flex min-h-screen flex-col lg:flex-row">
+<div class="flex min-h-screen flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] lg:flex-row">
 	<Sidebar {current} {lastSyncAt} />
 	<header class="flex items-center justify-between px-5 pt-4 lg:hidden">
 		<a href={href('/dashboard')} class="flex items-center gap-2.5 text-ink no-underline hover:text-ink">
