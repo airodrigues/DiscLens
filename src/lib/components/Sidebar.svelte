@@ -44,7 +44,7 @@
 	<div class="mt-auto flex flex-col gap-3">
 		<div class="font-mono text-[12px] leading-normal text-muted">
 			{#if lastSyncAt}
-				{m.sync_done()}<br />{relativeTime(lastSyncAt, intlLocale())}
+				{m.sync_done()}<br />{relativeTime(lastSyncAt, intlLocale(), m.time_now())}
 			{:else}
 				{m.sync_never()}
 			{/if}

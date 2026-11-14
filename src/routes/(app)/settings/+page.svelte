@@ -58,7 +58,7 @@
 		<h2 id="settings-sync-title" class="m-0"><MonoLabel>{m.settings_sync_label()}</MonoLabel></h2>
 		<p class="m-0 text-[15px]">
 			<span class="text-muted">{m.settings_last_sync()}:</span>
-			{data.lastSyncAt ? relativeTime(data.lastSyncAt, intlLocale()) : m.sync_never()}
+			{data.lastSyncAt ? relativeTime(data.lastSyncAt, intlLocale(), m.time_now()) : m.sync_never()}
 		</p>
 		<div>
 			<Button variant="primary" type="button" data-testid="sync-button">{m.sync_button()}</Button>
