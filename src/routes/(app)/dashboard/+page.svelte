@@ -1,25 +1,18 @@
 <script lang="ts">
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { formatPrice, intlLocale } from '#lib/format.js';
+	import { intlLocale } from '#lib/format.js';
 	import BarChart from '#lib/components/BarChart.svelte';
-	import CoverThumb from '#lib/components/CoverThumb.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import HBarList from '#lib/components/HBarList.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
+	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
 	import RandomPick from '#lib/components/RandomPick.svelte';
 	import StackedBar from '#lib/components/StackedBar.svelte';
 	import Stat from '#lib/components/Stat.svelte';
-	import type { Deal } from '#lib/types.js';
+	import { reasonLabel } from '#lib/deal-label.js';
 
 	let { data } = $props();
-
-	const price = (value: number | null) => (value === null ? '' : formatPrice(value, data.currency, 0));
-
-	function reasonLabel(d: Deal): string {
-		if (d.reason === 'drop' && d.dropPct !== null) return m.dash_reason_drop({ pct: Math.round(d.dropPct) });
-		return d.reason === 'back' ? m.dash_reason_back() : m.dash_reason_lowest();
-	}
 
 	const h2 = 'm-0 text-[18px] font-semibold';
 	const section = 'min-w-0 border-t border-line pt-4';
@@ -66,9 +59,9 @@
 		<Stat label={m.dash_wantlist()} value={String(data.wantCount)} hint={m.dash_wantlist_hint()} />
 		<Stat
 			label={m.dash_deals()}
-			value={String(data.deals.length)}
+			value={String(data.dealCount)}
 			hint={m.dash_deals_hint()}
-			accent={data.deals.length > 0}
+			accent={data.dealCount > 0}
 		/>
 	</section>
 
@@ -120,24 +113,19 @@
 				<a href={href('/deals')} class="text-[14px]">{m.dash_deals_all()}</a>
 			</div>
 			{#if data.deals.length === 0}
-				<p class="m-0 mt-3 text-[14px] text-muted">{m.dash_deals_collecting()}</p>
+				<p class="m-0 mt-3 text-[14px] text-muted">
+					{data.dealsCollecting ? m.dash_deals_collecting() : m.deals_none_title()}
+				</p>
 			{:else}
-				<ul class="m-0 mt-3 flex list-none flex-col p-0">
+				<ul class="m-0 mt-3 flex list-none flex-col p-0" data-testid="dash-deals">
 					{#each data.deals as d (d.want.id)}
-						<li
-							class="grid grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-line py-3 sm:grid-cols-[52px_minmax(0,1fr)_auto_auto]"
-						>
-							<CoverThumb src={d.want.thumb} size={52} seed={d.want.id} />
-							<div class="min-w-0">
-								<div class="text-[16px] font-semibold">{d.want.title}</div>
-								<div class="mt-0.5 text-[14px] text-muted">
-									{[d.want.artist, d.want.year].filter(Boolean).join(' · ')}
-								</div>
-							</div>
-							<span class="border border-accent px-2 py-1 font-mono text-[12px] text-accent">
-								{reasonLabel(d)}
-							</span>
-							<span class="min-w-[72px] text-right font-mono text-[15px]">{price(d.want.lowestPrice)}</span>
+						<li>
+							<ReleaseRow
+								release={d.want}
+								price={d.want.lowestPrice}
+								currency={data.currency}
+								tag={reasonLabel(d)}
+							/>
 						</li>
 					{/each}
 				</ul>

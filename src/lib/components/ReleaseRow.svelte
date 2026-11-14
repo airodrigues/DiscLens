@@ -11,7 +11,8 @@
 		price,
 		numForSale,
 		currency = 'USD',
-		badge
+		badge,
+		tag
 	}: {
 		release: ReleaseSummary;
 		/** undefined hides the price column; null shows a dash (not looked up yet). */
@@ -19,6 +20,8 @@
 		numForSale?: number | null;
 		currency?: string;
 		badge?: 'want' | 'have' | 'have-other';
+		/** Short outlined accent tag under the title, e.g. why a record is a deal. */
+		tag?: string;
 	} = $props();
 
 	const meta = $derived(
@@ -39,6 +42,11 @@
 		</div>
 		{#if meta}
 			<div class="mt-0.5 truncate text-[14px] text-muted">{meta}</div>
+		{/if}
+		{#if tag}
+			<span class="mt-1.5 inline-block border border-accent px-2 py-1 font-mono text-[12px] text-accent">
+				{tag}
+			</span>
 		{/if}
 		{#if badge === 'want'}
 			<span
