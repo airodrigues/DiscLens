@@ -14,6 +14,8 @@
 
 	let { data } = $props();
 
+	/** '1950s' -> '50s': compact axis label; the chart summary keeps the full label. */
+	const shortDecade = (label: string) => label.slice(-3);
 	const h2 = 'm-0 text-[18px] font-semibold';
 	const section = 'min-w-0 border-t border-line pt-4';
 	const note = 'm-0 mt-2 font-mono text-[12px] text-muted';
@@ -68,7 +70,7 @@
 	<div class="grid grid-cols-1 gap-x-14 gap-y-10 lg:grid-cols-2">
 		<section class={section}>
 			<h2 class={h2}>{m.dash_by_decade()}</h2>
-			<div class="mt-5"><BarChart data={data.decades.buckets} /></div>
+			<div class="mt-5"><BarChart data={data.decades.buckets} shortLabel={shortDecade} /></div>
 			{#if data.decades.unknown > 0}
 				<p class={note}>{m.dash_unknown_year({ count: data.decades.unknown })}</p>
 			{/if}

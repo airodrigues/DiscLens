@@ -2,7 +2,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import type { Bucket } from '#lib/stats.js';
 
-	let { data }: { data: Bucket[] } = $props();
+	let { data, shortLabel }: { data: Bucket[]; shortLabel?: (label: string) => string } = $props();
 
 	const MAX_HEIGHT = 200;
 	const max = $derived(Math.max(0, ...data.map((b) => b.count)));
@@ -28,7 +28,7 @@
 					class="w-full {i === peak ? 'bg-accent' : 'bg-bar'}"
 					style="height: {barHeight(bucket.count)}px"
 				></div>
-				<span class="max-w-full truncate text-muted">{bucket.label}</span>
+				<span class="whitespace-nowrap text-muted">{shortLabel ? shortLabel(bucket.label) : bucket.label}</span>
 			</div>
 		{/each}
 	</div>

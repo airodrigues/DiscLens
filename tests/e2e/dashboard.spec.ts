@@ -79,3 +79,17 @@ test('random pick is present in the server-rendered HTML', async ({ request }) =
 	expect(html).toContain('Sortear outro');
 	expect(html).not.toContain('Nenhum disco para sortear');
 });
+
+test('decade chart uses short axis labels without truncation at 390px', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/disclens/dashboard');
+	const chart = page.getByRole('img', { name: /1950s/ });
+	await expect(chart).toBeVisible();
+	await expect(chart.getByText('50s', { exact: true })).toBeVisible();
+	expect(await chart.getAttribute('aria-label')).toContain('1950s');
+	expect(await chart.evaluate((el) => el.textContent)).not.toContain('…');
+	const truncated = await chart.evaluate((el) =>
+		[...el.querySelectorAll('span')].some((s) => s.scrollWidth > s.clientWidth)
+	);
+	expect(truncated).toBe(false);
+});
