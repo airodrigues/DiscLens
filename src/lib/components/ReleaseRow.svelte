@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { Heart } from 'lucide-svelte';
 	import { formatPrice } from '#lib/format.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { ReleaseSummary } from '#lib/types.js';
@@ -48,15 +47,8 @@
 				{tag}
 			</span>
 		{/if}
-		{#if badge === 'want'}
-			<span
-				class="mt-1.5 inline-flex items-center gap-1.5 border border-accent px-2 py-1 font-mono text-[12px] text-accent"
-			>
-				<Heart size={12} fill="currentColor" aria-hidden="true" />
-				{m.status_want()}
-			</span>
-		{:else if badge}
-			<div class="mt-1.5"><StatusBanner status={badge} /></div>
+		{#if badge}
+			<div class="mt-1.5"><StatusBanner status={badge} compact /></div>
 		{/if}
 	</div>
 	{#if showPrice}
