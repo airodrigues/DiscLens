@@ -1,0 +1,82 @@
+# AGENTS.md — DiscLens
+
+Guia para qualquer agente (ou pessoa) que continue este projeto. Leia isto primeiro.
+
+## O que é
+
+DiscLens é um companion do Discogs para colecionadores: painel analítico da coleção (desktop) e "Garimpo" (celular) para consultar em loja se o disco já está na coleção ou na wantlist e quanto custa. Produto público, login com a conta Discogs de cada usuário. Endereço final: `https://toolcraftweb.com/disclens`.
+
+O dono fala português do Brasil — responda em português. Código, identificadores e commits em inglês.
+
+## Documentos que mandam
+
+| Documento | Papel |
+|---|---|
+| `docs/superpowers/specs/2026-11-14-disclens-design.md` | Design aprovado. É a autoridade: em conflito, vale o design. |
+| `docs/superpowers/plans/2026-11-14-disclens-fase1.md` | Plano de implementação: 15 tarefas em 4 fases, com interfaces, testes e valores exatos. |
+| https://claude.ai/artifact/891aoUKh92MfsmQ8rV4yxk | Mockups. Só a direção **A** ("Matriz") vale; a B foi descartada. |
+| `.superpowers/sdd/2026-11-14-disclens-fase1/progress.md` | Diário de execução (local, fora do git): decisões tomadas e tarefas concluídas. |
+
+## Stack
+
+SvelteKit 2 / Svelte 5 + TypeScript, `adapter-cloudflare` (Cloudflare Worker com assets, base path `/disclens`), Tailwind CSS v4, Paraglide (pt/en), Cloudflare D1, Vitest, Playwright. Um segundo Worker pequeno (`workers/cron`) roda a tarefa agendada.
+
+## Regras que valem para toda tarefa
+
+- Base path `/disclens` em todo link e asset (`base` de `$app/paths`).
+- Toda chamada ao Discogs passa por `src/lib/server/discogs/`, com `User-Agent: DiscLens/1.0 +https://toolcraftweb.com/disclens`. Fase 1 é somente leitura (`GET`).
+- Nenhum segredo ou token no cliente, em logs, em respostas JSON ou no repositório. Segredos ficam em `.dev.vars` (local, ignorado pelo git) e em segredos do Worker.
+- Visual: fundo `#0D0D0C`, texto `#F1EDE4`, texto-suave `#9A948A`, linha `#2A2926`, destaque `#FFC83D`, barra-neutra `#5E5A52`, séries `#8F897E` e `#4A4741`. Texto sobre destaque é `#0D0D0C`. Raio 2px. Sem cartões com fundo — seções separadas por linhas. Fontes Archivo e IBM Plex Mono, servidas pelo app.
+- Alvos de toque ≥ 44px (busca e câmera 52px). Sem rolagem horizontal em 390px. Estado nunca só por cor.
+- Gráficos em SVG/CSS próprios, sem biblioteca.
+- Todo texto de interface em `messages/pt.json` e `messages/en.json`. Dados do Discogs não são traduzidos.
+- `src/lib/server/{db,discogs,jobs}` e `src/lib/types.ts` usam só imports relativos (o Worker de cron os importa).
+- Testes automáticos nunca chamam a API real do Discogs (`DISCOGS_MOCK=1` usa fixtures).
+- Login de desenvolvimento: com `DEV_USER_ID` definido, o cookie `dl_dev_user=<id>` troca o usuário e `dl_dev_user=0` simula deslogado. Nunca vale sem `DEV_USER_ID`.
+- `seed/dev.sql` usa datas relativas (`date('now','-N days')`).
+
+## Como o trabalho é feito
+
+- Git sempre: um commit por tarefa, na branch `fase-1`. `main` só tem os documentos. **Não fazer push nem deploy sem o dono pedir.** O envio ao GitHub será feito depois, a pedido dele.
+- Cada tarefa segue TDD: teste falhando → implementação → teste passando → commit. Depois, uma revisão independente do diff (conformidade com o plano + qualidade) antes da tarefa seguinte.
+- Economia: decisões de design e revisão visual ficam com o modelo mais capaz; implementação e testes com modelos mais baratos. O plano marca cada tarefa (Sonnet/Haiku) e três checkpoints de revisão visual.
+- A Tarefa 9 precisa de `DISCOGS_CONSUMER_KEY` e `DISCOGS_CONSUMER_SECRET` em `.dev.vars` (o dono tem os valores). A Tarefa 15 (publicação) só roda com autorização explícita do dono.
+- Ao apresentar alternativas ao dono, sempre recomendar uma.
+
+## Comandos
+
+```
+npm run dev      # servidor local
+npm run test     # testes de unidade (Vitest)
+npm run e2e      # testes ponta a ponta (Playwright)
+npm run check    # verificação de tipos
+```
+
+## Progresso
+
+Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.superpowers/`, fora do git).
+
+- [ ] Tarefa 1 — Projeto, deploy local e esqueleto de testes (em andamento)
+- [ ] Tarefa 2 — Esquema D1, dados de exemplo, acesso a dados
+- [ ] Tarefa 3 — Sistema visual, casca do app, i18n
+- [ ] Tarefa 4 — Agregações do painel
+- [ ] Tarefa 5 — Painel
+- [ ] Tarefa 6 — Coleção e Wantlist
+- [ ] Tarefa 7 — Regra de oportunidade e tela Oportunidades
+- [ ] Tarefa 8 — Configurações
+- [ ] Checkpoint 1 — revisão visual das telas
+- [ ] Tarefa 9 — Cliente Discogs, OAuth, sessão
+- [ ] Tarefa 10 — Sincronização
+- [ ] Tarefa 11 — Garimpo
+- [ ] Checkpoint 2 — Garimpo e login
+- [ ] Tarefa 12 — Tarefa agendada (enriquecimento e preços)
+- [ ] Tarefa 13 — PWA e Garimpo offline
+- [ ] Tarefa 14 — Textos, estados, acessibilidade
+- [ ] Checkpoint 3 — revisão final
+- [ ] Tarefa 15 — Publicação (só com autorização do dono)
+
+## Decisões já tomadas fora do plano
+
+- Sem worktree: trabalho direto na branch `fase-1`.
+- O seed cria os usuários 1 (60 itens, inclui um título de 180 caracteres e itens sem capa/ano), 2 (vazio) e 3 (130 itens) desde a Tarefa 2.
+- A tarefa agendada fica em um Worker separado (`workers/cron`), não no Worker principal.
