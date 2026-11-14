@@ -13,3 +13,8 @@ export function formatPrice(value: number, currency: string, maximumFractionDigi
 		return String(value);
 	}
 }
+
+/** Font size (px) of the big price figure: 32 while the formatted text fits the half-width column, else 26. */
+export function mainPriceFontSize(formatted: string): 32 | 26 {
+	return formatted.length <= 8 ? 32 : 26;
+}

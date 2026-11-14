@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
-	import { formatPrice } from '#lib/format.js';
+	import { formatPrice, mainPriceFontSize } from '#lib/format.js';
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { ReleaseDetail, ReleaseWithStatus } from '#lib/types.js';
@@ -194,7 +194,7 @@
 		cameraButton?.focus();
 	}
 
-	const price = (v: number, currency: string) => formatPrice(v, currency, v >= 100 ? 0 : 2);
+	const mainPrice = $derived(detail && detail.lowestPrice !== null ? formatPrice(detail.lowestPrice, detail.currency) : '—');
 	const metaLine = (r: ReleaseDetail['release']) =>
 		[r.year, r.formatText, r.country].filter((p) => p !== null && p !== '').join(' · ');
 </script>
@@ -301,8 +301,13 @@
 				<div class="grid grid-cols-2 gap-4 border-t border-ink border-b-line py-3.5 border-b">
 					<div class="min-w-0">
 						<div class={MONO_LABEL}>{m.dig_lowest_price()}</div>
-						<div data-testid="main-price" class="mt-1 text-[32px] font-extrabold tracking-[-0.02em] [overflow-wrap:anywhere]">
-							{detail.lowestPrice === null ? '—' : price(detail.lowestPrice, detail.currency)}
+						<div
+							data-testid="main-price"
+							class="mt-1 font-extrabold tracking-[-0.02em] whitespace-nowrap tabular-nums {mainPriceFontSize(mainPrice) === 32
+								? 'text-[32px]'
+								: 'text-[26px]'}"
+						>
+							{mainPrice}
 						</div>
 					</div>
 					<div class="min-w-0">

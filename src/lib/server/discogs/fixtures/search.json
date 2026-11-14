@@ -312,6 +312,47 @@
 					"resource_url": "https://api.discogs.com/releases/910302"
 				}
 			]
+		},
+		{
+			"match": "rare pressing",
+			"results": [
+				{
+					"id": 910501,
+					"type": "release",
+					"title": "Dona Marta - Rare Pressing",
+					"year": "1994",
+					"country": "US",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-910501.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [],
+					"uri": "/release/910501",
+					"resource_url": "https://api.discogs.com/releases/910501"
+				}
+			]
 		}
 	],
 	"barcodes": {

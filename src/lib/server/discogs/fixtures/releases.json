@@ -424,5 +424,44 @@
 		"lowest_price": null,
 		"num_for_sale": 0,
 		"blocked_from_sale": false
+	},
+	"910501": {
+		"id": 910501,
+		"title": "Rare Pressing",
+		"artists": [
+			{
+				"name": "Dona Marta",
+				"id": 1
+			}
+		],
+		"year": 1982,
+		"country": "Brazil",
+		"master_id": 0,
+		"thumb": "https://i.discogs.com/mock-910501.jpg",
+		"formats": [
+			{
+				"name": "Vinyl",
+				"qty": "1",
+				"descriptions": [
+					"LP",
+					"Album"
+				]
+			}
+		],
+		"labels": [
+			{
+				"name": "Mock Label",
+				"catno": "ML-1"
+			}
+		],
+		"genres": [
+			"Rock"
+		],
+		"styles": [
+			"Indie Rock"
+		],
+		"lowest_price": 1234.5,
+		"num_for_sale": 1,
+		"blocked_from_sale": false
 	}
 }

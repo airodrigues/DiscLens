@@ -58,14 +58,14 @@ test('(b) first result in the collection, with other editions', async ({ page })
 	await open(page);
 	await search(page, 'golden orchestra');
 	await expect(page.getByTestId('main-banner')).toContainText('Já tenho');
-	await expect(page.getByTestId('main-price')).toHaveText('R$ 210');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 210,00');
 	const versions = page.getByTestId('other-versions');
 	await expect(page.getByRole('heading', { name: 'Outras edições' })).toBeVisible();
 	await expect(versions.getByText('Você tem outra edição')).toHaveCount(2);
 	// Promoting a secondary result: it becomes the main one and the page scrolls to the top.
 	await page.getByTestId('result-item').filter({ hasText: 'Golden Orchestra Live' }).click();
 	await expect(page.getByTestId('main-result')).toContainText('Golden Orchestra Live');
-	await expect(page.getByTestId('main-price')).toHaveText('R$ 120');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 120,00');
 	await expect(page.getByTestId('main-banner')).toHaveCount(0);
 	expect(await page.evaluate(() => window.scrollY)).toBe(0);
 	// The previous main result moved down into the list.
@@ -180,4 +180,24 @@ test('at 1440px the Garimpo heading has the same size as the wantlist heading', 
 	await open(page);
 	expect(wantlist).toBe('56px');
 	expect(await size(page)).toBe(wantlist);
+});
+
+test('a long price keeps its cents and stays inside its column at 390px', async ({ page }) => {
+	await open(page);
+	await search(page, 'rare pressing');
+	const price = page.getByTestId('main-price');
+	await expect(price).toHaveText(/^R\$\s1\.234,50$/);
+	const fits = await price.evaluate((el) => {
+		const column = el.parentElement!.getBoundingClientRect();
+		const box = el.getBoundingClientRect();
+		const style = getComputedStyle(el);
+		return {
+			inside: box.right <= column.right + 0.5 && box.left >= column.left - 0.5,
+			noOverflow: el.scrollWidth <= el.clientWidth,
+			size: style.fontSize,
+			nowrap: style.whiteSpace
+		};
+	});
+	expect(fits).toEqual({ inside: true, noOverflow: true, size: '26px', nowrap: 'nowrap' });
+	expect(await noHorizontalScroll(page)).toBe(true);
 });
