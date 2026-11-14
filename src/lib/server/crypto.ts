@@ -20,11 +20,15 @@ async function importKey(keyB64: string): Promise<CryptoKey> {
 	return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
-export async function encrypt(plain: string, keyB64: string): Promise<string> {
+/**
+ * `context` is bound into the ciphertext as AES-GCM additional data (domain separation): a payload
+ * sealed for one purpose cannot be decrypted for another.
+ */
+export async function encrypt(plain: string, keyB64: string, context: string): Promise<string> {
 	const key = await importKey(keyB64);
 	const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
 	const cipher = new Uint8Array(
-		await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plain))
+		await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(context) }, key, new TextEncoder().encode(plain))
 	);
 	const out = new Uint8Array(IV_BYTES + cipher.length);
 	out.set(iv);
@@ -32,12 +36,12 @@ export async function encrypt(plain: string, keyB64: string): Promise<string> {
 	return toB64(out);
 }
 
-export async function decrypt(payload: string, keyB64: string): Promise<string> {
+export async function decrypt(payload: string, keyB64: string, context: string): Promise<string> {
 	const key = await importKey(keyB64);
 	const bytes = fromB64(payload);
 	if (bytes.length <= IV_BYTES) throw new Error('invalid encrypted payload');
 	const plain = await crypto.subtle.decrypt(
-		{ name: 'AES-GCM', iv: bytes.slice(0, IV_BYTES) },
+		{ name: 'AES-GCM', iv: bytes.slice(0, IV_BYTES), additionalData: new TextEncoder().encode(context) },
 		key,
 		bytes.slice(IV_BYTES)
 	);

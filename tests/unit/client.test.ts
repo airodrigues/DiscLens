@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { forcedMockStatus } from '../../src/lib/server/discogs/mock';
 import {
 	DiscogsError,
 	USER_AGENT,
@@ -68,6 +69,25 @@ describe('discogs client', () => {
 		expect(auth).toMatch(/oauth_nonce="[^"]+"/);
 		expect(auth).toMatch(/oauth_timestamp="\d+"/);
 		expect(headerOf(calls[0], 'user-agent')).toBe(USER_AGENT);
+	});
+
+	it('uses a fresh nonce on every attempt', async () => {
+		const { client, calls } = make([{ status: 429 }, { status: 429 }, { status: 200 }], { key: 'k', secret: 's' });
+		await client.get('/x');
+		const nonces = calls.map((c) => /oauth_nonce="([^"]+)"/.exec(headerOf(c, 'authorization')!)![1]);
+		expect(calls).toHaveLength(3);
+		expect(new Set(nonces).size).toBe(3);
+	});
+
+	it('cancels the body of error responses', async () => {
+		let cancelled = 0;
+		const f = (async () => {
+			const body = new ReadableStream({ cancel: () => void cancelled++ });
+			return new Response(body, { status: 500 });
+		}) as unknown as typeof fetch;
+		const client = createDiscogsClient({ consumerKey: CK, consumerSecret: CS, fetch: f });
+		await client.get('/x').catch(() => {});
+		expect(cancelled).toBe(1);
 	});
 
 	it('reads the rate limit headers', async () => {
@@ -164,7 +184,8 @@ describe('mock mode', () => {
 	it('serves identity and user fixtures and 404s unknown paths', async () => {
 		const tokenEnc = await encrypt(
 			JSON.stringify({ key: 'mock-access-token', secret: 'mock-access-secret' }),
-			TEST_KEY_B64
+			TEST_KEY_B64,
+			'user-token'
 		);
 		const client = await clientFor(env, { tokenEnc });
 		expect((await client.get('/oauth/identity')).data).toMatchObject({ id: 9001, username: 'mockuser' });
@@ -183,5 +204,25 @@ describe('mock mode', () => {
 		expect(new URL(rt.authorizeUrl).searchParams.get('oauth_token')).toBe(rt.key);
 		const at = await accessToken(env, rt, 'whatever');
 		expect(at.key).toBeTruthy();
+	});
+});
+
+describe('mock status header', () => {
+	it('has no effect when DISCOGS_MOCK is unset', async () => {
+		expect(forcedMockStatus(undefined, '401')).toBeUndefined();
+		expect(forcedMockStatus('', '401')).toBeUndefined();
+		// clientFor also ignores mockStatus outside mock mode: the injected (real-path) fetch is used.
+		const { f, calls } = fakeFetch([{ status: 200, body: { ok: true } }]);
+		const env = { DISCOGS_CONSUMER_KEY: CK, DISCOGS_CONSUMER_SECRET: CS, TOKEN_ENC_KEY: TEST_KEY_B64 };
+		const client = await clientFor(env, undefined, { mockStatus: 401, fetch: f });
+		await expect(client.get('/x')).resolves.toMatchObject({ data: { ok: true } });
+		expect(calls).toHaveLength(1);
+	});
+
+	it('is honored in mock mode, for error statuses only', () => {
+		expect(forcedMockStatus('1', '401')).toBe(401);
+		expect(forcedMockStatus('1', '200')).toBeUndefined();
+		expect(forcedMockStatus('1', null)).toBeUndefined();
+		expect(forcedMockStatus('1', 'abc')).toBeUndefined();
 	});
 });

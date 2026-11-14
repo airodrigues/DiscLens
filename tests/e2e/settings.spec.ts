@@ -22,10 +22,12 @@ test('profile link points to the Discogs profile of the user', async ({ page }) 
 	await expect(link).toHaveAttribute('target', '_blank');
 });
 
-test('sign out links to the logout route under the base path', async ({ page }) => {
+test('sign out is a POST form to the logout route under the base path', async ({ page }) => {
 	await page.goto('/disclens/settings');
-	const link = page.getByTestId('settings-session').getByRole('link', { name: 'Sair' });
-	await expect(link).toHaveAttribute('href', /\/disclens\/auth\/logout$/);
+	const form = page.getByTestId('settings-session').locator('form');
+	await expect(form).toHaveAttribute('action', /\/disclens\/auth\/logout$/);
+	await expect(form).toHaveAttribute('method', /post/i);
+	await expect(form.getByRole('button', { name: 'Sair' })).toBeVisible();
 });
 
 test('switching to English changes the URL and the page title', async ({ page }) => {
@@ -36,10 +38,10 @@ test('switching to English changes the URL and the page title', async ({ page })
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Settings');
 });
 
-test('sync button and sign out link are at least 44px tall', async ({ page }) => {
+test('sync button and sign out button are at least 44px tall', async ({ page }) => {
 	await page.goto('/disclens/settings');
 	const sync = await page.getByTestId('sync-button').boundingBox();
-	const logout = await page.getByTestId('settings-session').getByRole('link', { name: 'Sair' }).boundingBox();
+	const logout = await page.getByTestId('settings-session').getByRole('button', { name: 'Sair' }).boundingBox();
 	expect(sync!.height).toBeGreaterThanOrEqual(44);
 	expect(logout!.height).toBeGreaterThanOrEqual(44);
 });

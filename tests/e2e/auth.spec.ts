@@ -51,10 +51,17 @@ test('callback with a mismatched oauth_token redirects to landing with an error'
 
 test('logout returns to landing and protected pages then redirect there', async ({ page }) => {
 	await mockLogin(page);
-	await page.getByTestId('settings-session').getByRole('link', { name: 'Sair' }).click();
+	await page.getByTestId('settings-session').getByRole('button', { name: 'Sair' }).click();
 	await expect(page).toHaveURL(/\/disclens\/?$/);
 	await page.goto('/disclens/dashboard');
 	await expect(page).toHaveURL(/\/disclens\/?$/);
+});
+
+test('GET on the logout route is refused and keeps the session', async ({ page }) => {
+	await mockLogin(page);
+	const res = await page.request.get('/disclens/auth/logout', { maxRedirects: 0 });
+	expect(res.status()).toBe(405);
+	expect((await page.request.get('/disclens/api/me')).status()).toBe(200);
 });
 
 test('a 401 from Discogs ends the session and asks to reconnect', async ({ page }) => {
@@ -67,6 +74,20 @@ test('a 401 from Discogs ends the session and asks to reconnect', async ({ page 
 	await expect(page.getByTestId('auth-notice')).toHaveText(
 		'Sua conexão com o Discogs expirou. Reconecte sua conta.'
 	);
+});
+
+test('account deletion needs a same-origin Origin header', async ({ page, context }) => {
+	await mockLogin(page);
+	expect((await page.request.delete('/disclens/api/account')).status()).toBe(403);
+	const foreign = await page.request.delete('/disclens/api/account', { headers: { origin: 'https://evil.example' } });
+	expect(foreign.status()).toBe(403);
+	// The user still exists: the dev fallback resolves it by id.
+	await context.addCookies([{ name: 'dl_dev_user', value: '9001', domain: 'localhost', path: '/' }]);
+	await page.goto('/disclens/settings');
+	await expect(page.getByTestId('settings-account')).toContainText('mockuser');
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+	const ok = await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } });
+	expect(ok.status()).toBe(204);
 });
 
 test('deleting the account removes the user and the session', async ({ page, context }) => {

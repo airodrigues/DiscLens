@@ -36,7 +36,7 @@ describe('login flow (mock mode)', () => {
 		expect(cookies.jar.has('dl_session')).toBe(true);
 		const u = await getUserWithToken(db, 9001);
 		expect(u?.user).toMatchObject({ username: 'mockuser', currency: 'BRL' });
-		expect(JSON.parse(await decrypt(u!.tokenEnc!, TEST_KEY_B64))).toHaveProperty('key');
+		expect(JSON.parse(await decrypt(u!.tokenEnc!, TEST_KEY_B64, 'user-token'))).toHaveProperty('key');
 	});
 
 	it('mismatched oauth_token fails, clears the cookie and creates no session', async () => {

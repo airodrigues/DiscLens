@@ -1,7 +1,7 @@
 // Fixture-backed stand-in for api.discogs.com, used when DISCOGS_MOCK === '1' (e2e and local demos).
 // The tokens below are fake, fixed strings.
-import identity from '../../../../tests/fixtures/discogs/identity.json';
-import userMockuser from '../../../../tests/fixtures/discogs/user-mockuser.json';
+import identity from './fixtures/identity.json';
+import userMockuser from './fixtures/user-mockuser.json';
 
 export const MOCK_REQUEST_TOKEN = { key: 'mock-request-token', secret: 'mock-request-secret' };
 export const MOCK_ACCESS_TOKEN = { key: 'mock-access-token', secret: 'mock-access-secret' };
@@ -33,4 +33,11 @@ export function createMockFetch(forceStatus?: number): typeof fetch {
 				return new Response('{}', { status: 404 });
 		}
 	}) as typeof fetch;
+}
+
+/** Reads the dev/test header that forces a failing status. Ignored unless mock mode is on. */
+export function forcedMockStatus(mockFlag: string | undefined, header: string | null): number | undefined {
+	if (mockFlag !== '1') return undefined;
+	const n = Number(header);
+	return Number.isInteger(n) && n >= 400 && n <= 599 ? n : undefined;
 }

@@ -88,7 +88,7 @@ function oauthHeader(
 async function send(
 	path: string,
 	query: Record<string, string | number> | undefined,
-	authorization: string,
+	authorization: () => string,
 	t: Transport
 ): Promise<Response> {
 	const f = t.fetch ?? realFetch;
@@ -97,13 +97,17 @@ async function send(
 	for (let attempt = 0; ; attempt++) {
 		const res = await f(`${BASE}${path}${qs}`, {
 			method: 'GET',
-			headers: { Authorization: authorization, 'User-Agent': USER_AGENT, Accept: 'application/json' }
+			headers: { Authorization: authorization(), 'User-Agent': USER_AGENT, Accept: 'application/json' }
 		});
 		if (res.status === 429 && attempt < MAX_RETRIES) {
+			await res.body?.cancel().catch(() => {});
 			await sleep(RETRY_WAIT_MS);
 			continue;
 		}
-		if (res.status >= 400) throw new DiscogsError(res.status, `Discogs ${res.status} on ${path}`);
+		if (res.status >= 400) {
+			await res.body?.cancel().catch(() => {});
+			throw new DiscogsError(res.status, `Discogs ${res.status} on ${path}`);
+		}
 		return res;
 	}
 }
@@ -116,7 +120,7 @@ export function createDiscogsClient(
 		: () => `Discogs key=${o.consumerKey}, secret=${o.consumerSecret}`;
 	return {
 		async get<T>(path: string, query?: Record<string, string | number>) {
-			const res = await send(path, query, authorization(), o);
+			const res = await send(path, query, authorization, o);
 			return { data: (await res.json()) as T, rate: readRate(res.headers) };
 		}
 	};
@@ -133,7 +137,7 @@ export async function clientFor(
 	opts: ClientOptions = {}
 ): Promise<DiscogsClient> {
 	const mock = env.DISCOGS_MOCK === '1';
-	const token = user ? (JSON.parse(await decrypt(user.tokenEnc, env.TOKEN_ENC_KEY)) as TokenPair) : undefined;
+	const token = user ? (JSON.parse(await decrypt(user.tokenEnc, env.TOKEN_ENC_KEY, 'user-token')) as TokenPair) : undefined;
 	return createDiscogsClient({
 		consumerKey: env.DISCOGS_CONSUMER_KEY,
 		consumerSecret: env.DISCOGS_CONSUMER_SECRET,
@@ -160,9 +164,10 @@ export async function requestToken(
 	callbackUrl: string,
 	opts: Transport = {}
 ): Promise<{ key: string; secret: string; authorizeUrl: string }> {
-	const auth = oauthHeader(env.DISCOGS_CONSUMER_KEY, env.DISCOGS_CONSUMER_SECRET, undefined, {
-		oauth_callback: callbackUrl
-	});
+	const auth = () =>
+		oauthHeader(env.DISCOGS_CONSUMER_KEY, env.DISCOGS_CONSUMER_SECRET, undefined, {
+			oauth_callback: callbackUrl
+		});
 	const res = await send('/oauth/request_token', undefined, auth, transportFor(env, opts));
 	const token = parseTokenResponse(await res.text());
 	if (env.DISCOGS_MOCK === '1') {
@@ -181,9 +186,10 @@ export async function accessToken(
 	verifier: string,
 	opts: Transport = {}
 ): Promise<TokenPair> {
-	const auth = oauthHeader(env.DISCOGS_CONSUMER_KEY, env.DISCOGS_CONSUMER_SECRET, request, {
-		oauth_verifier: verifier
-	});
+	const auth = () =>
+		oauthHeader(env.DISCOGS_CONSUMER_KEY, env.DISCOGS_CONSUMER_SECRET, request, {
+			oauth_verifier: verifier
+		});
 	const res = await send('/oauth/access_token', undefined, auth, transportFor(env, opts));
 	return parseTokenResponse(await res.text());
 }

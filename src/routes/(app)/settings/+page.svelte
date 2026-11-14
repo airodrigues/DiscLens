@@ -88,9 +88,9 @@
 
 	<section data-testid="settings-session" aria-labelledby="settings-session-title" class={section}>
 		<h2 id="settings-session-title" class="m-0"><MonoLabel>{m.settings_session_label()}</MonoLabel></h2>
-		<div>
-			<Button variant="outline" href={href('/auth/logout')}>{m.settings_sign_out()}</Button>
-		</div>
+		<form method="POST" action={href('/auth/logout')}>
+			<Button variant="outline" type="submit">{m.settings_sign_out()}</Button>
+		</form>
 	</section>
 
 	<section data-testid="settings-danger" aria-labelledby="settings-danger-title" class={section}>
