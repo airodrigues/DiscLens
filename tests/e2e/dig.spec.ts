@@ -201,3 +201,21 @@ test('a long price keeps its cents and stays inside its column at 390px', async 
 	expect(fits).toEqual({ inside: true, noOverflow: true, size: '26px', nowrap: 'nowrap' });
 	expect(await noHorizontalScroll(page)).toBe(true);
 });
+
+test('tapping an other-edition row promotes it to the main result and keeps the results list', async ({ page }) => {
+	await open(page);
+	await search(page, 'golden orchestra');
+	await expect(page.getByTestId('main-banner')).toContainText('Já tenho');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 210,00');
+	const items = await page.getByTestId('result-item').count();
+	const row = page.getByTestId('other-versions').getByRole('button').nth(1);
+	expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	await row.scrollIntoViewIfNeeded();
+	await row.click();
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 390,00');
+	await expect(page.getByTestId('main-banner')).toContainText('Você tem outra edição');
+	await expect(page.getByTestId('main-result')).toContainText('Golden Orchestra');
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	expect(await page.getByTestId('result-item').count()).toBeGreaterThanOrEqual(items - 1);
+	await expect(page.getByTestId('result-item').first()).toBeVisible();
+});

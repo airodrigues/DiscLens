@@ -17,6 +17,9 @@
 	const DEBOUNCE_MS = 350;
 	const MONO_LABEL = 'font-mono text-[12px] font-normal tracking-[0.08em] text-muted uppercase';
 
+	const ROW_BUTTON =
+		'block w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent';
+
 	type Phase = 'idle' | 'loading' | 'ready' | 'none' | 'error';
 
 	let query = $state('');
@@ -322,7 +325,11 @@
 						<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_other_editions()}</h2>
 						<ul data-testid="other-versions" class="m-0 flex list-none flex-col p-0">
 							{#each detail.otherVersions as v (v.id)}
-								<li><ReleaseRow release={v} badge={v.status} /></li>
+								<li>
+									<button type="button" onclick={() => select(v.id)} class={ROW_BUTTON}>
+										<ReleaseRow release={v} badge={v.status} />
+									</button>
+								</li>
 							{/each}
 						</ul>
 					</section>
@@ -359,7 +366,7 @@
 							<button
 								type="button"
 								onclick={() => select(r.id)}
-								class="block w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-ink"
+								class={ROW_BUTTON}
 							>
 								<ReleaseRow release={r} badge={r.status} />
 							</button>
