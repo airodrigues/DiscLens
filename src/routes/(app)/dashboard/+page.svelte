@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { formatPrice, intlLocale } from '#lib/format.js';
 	import BarChart from '#lib/components/BarChart.svelte';
 	import CoverThumb from '#lib/components/CoverThumb.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
@@ -14,18 +14,7 @@
 
 	let { data } = $props();
 
-	function price(value: number | null): string {
-		if (value === null) return '';
-		try {
-			return new Intl.NumberFormat(getLocale() === 'pt' ? 'pt-BR' : 'en-US', {
-				style: 'currency',
-				currency: data.currency,
-				maximumFractionDigits: 0
-			}).format(value);
-		} catch {
-			return String(value);
-		}
-	}
+	const price = (value: number | null) => (value === null ? '' : formatPrice(value, data.currency, 0));
 
 	function reasonLabel(d: Deal): string {
 		if (d.reason === 'drop' && d.dropPct !== null) return m.dash_reason_drop({ pct: Math.round(d.dropPct) });
@@ -49,7 +38,7 @@
 		<div>
 			<MonoLabel>{m.dash_eyebrow({ user: data.user?.username ?? '' })}</MonoLabel>
 			<h1 class="m-0 mt-2 text-[40px] leading-none font-extrabold tracking-[-0.03em] lg:text-[56px]">
-				{m.dash_records({ count: data.total.toLocaleString(getLocale() === 'pt' ? 'pt-BR' : 'en-US') })}
+				{m.dash_records({ count: data.total.toLocaleString(intlLocale()) })}
 			</h1>
 		</div>
 		<RandomPick initial={data.pick} />

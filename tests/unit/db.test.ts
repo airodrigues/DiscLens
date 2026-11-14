@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
 import migration from '../../migrations/0001_init.sql?raw';
+import migration2 from '../../migrations/0002_search_text.sql?raw';
 import seed from '../../seed/dev.sql?raw';
 import {
 	getAllCollection,
@@ -33,6 +34,7 @@ const run = (sql: string) => db.batch(statements(sql).map((s) => db.prepare(s)))
 
 beforeAll(async () => {
 	await run(migration);
+	await run(migration2);
 	await run(seed);
 });
 
@@ -92,6 +94,31 @@ describe('collection', () => {
 		const byArtist = await getCollection(db, 1, { q: 'blue ferries' });
 		expect(byArtist.total).toBeGreaterThanOrEqual(1);
 		expect(byArtist.items.every((i) => i.artist === 'The Blue Ferries')).toBe(true);
+	});
+
+	it('q is accent- and case-insensitive', async () => {
+		const plain = await getCollection(db, 1, { q: 'mare' });
+		expect(plain.total).toBeGreaterThan(0);
+		expect(plain.items.every((i) => i.artist === 'Grupo Maré')).toBe(true);
+		const accented = await getCollection(db, 1, { q: 'MARÉ' });
+		expect(accented.total).toBe(plain.total);
+	});
+
+	it('q requires every term to match (AND)', async () => {
+		const one = await getCollection(db, 1, { q: 'mare' });
+		const both = await getCollection(db, 1, { q: 'mare zzzz' });
+		expect(both.total).toBe(0);
+		expect(one.total).toBeGreaterThan(0);
+		const t = one.items[0].title.split(' ')[0];
+		expect((await getCollection(db, 1, { q: `${t} mare` })).total).toBeGreaterThan(0);
+	});
+
+	it('page is sanitised to a positive integer', async () => {
+		const first = await getCollection(db, 1);
+		for (const page of [Number.NaN, 0, -3, 1.5, Number.POSITIVE_INFINITY]) {
+			const r = await getCollection(db, 1, { page });
+			expect(r.items.map((i) => i.instanceId)).toEqual(first.items.map((i) => i.instanceId));
+		}
 	});
 
 	it('q treats LIKE wildcards literally', async () => {

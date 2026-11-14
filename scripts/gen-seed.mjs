@@ -1,6 +1,7 @@
 // Deterministic generator for seed/dev.sql. Run: node scripts/gen-seed.mjs
 // Output rule: one SQL statement per line (the tests and wrangler both load it as-is).
 import { writeFileSync } from 'node:fs';
+import { normalizeText } from '../src/lib/text.ts';
 
 const q = (v) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
 const ago = (days) => `strftime('%Y-%m-%dT%H:%M:%SZ','now','-${days} days')`;
@@ -90,9 +91,10 @@ insert('users', USER_COLS, [2, 'empty', 'USD', 'en', null, raw(ago(10)), null]);
 insert('users', USER_COLS, [3, 'big', 'USD', 'en', null, raw(ago(200)), raw(ago(2))]);
 
 for (const r of releases)
-	insert('releases', ['id', 'master_id', 'title', 'artist', 'year', 'country', 'format', 'format_text', 'genres', 'styles', 'label', 'thumb', 'enriched_at'], [
+	insert('releases', ['id', 'master_id', 'title', 'artist', 'year', 'country', 'format', 'format_text', 'genres', 'styles', 'label', 'thumb', 'enriched_at', 'search_text'], [
 		r.id, r.masterId, r.title, r.artist, r.year, r.country, r.format, FORMAT_TEXT[r.format],
-		JSON.stringify(r.genres), JSON.stringify(r.styles), r.label, r.thumb, raw(ago(5))
+		JSON.stringify(r.genres), JSON.stringify(r.styles), r.label, r.thumb, raw(ago(5)),
+		normalizeText(`${r.title} ${r.artist}`)
 	]);
 
 function collection(userId, releaseIds, folderNames) {

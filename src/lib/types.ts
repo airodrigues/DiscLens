@@ -59,7 +59,7 @@ export interface CollectionFilter {
 	/** First year of the decade, e.g. 1970 means 1970-1979. */
 	decade?: number;
 	genre?: string;
-	/** Case-insensitive substring of title or artist. */
+	/** Accent- and case-insensitive; every whitespace-separated term must appear in title or artist. */
 	q?: string;
 	/** 1-based. */
 	page?: number;

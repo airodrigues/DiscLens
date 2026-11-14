@@ -6,6 +6,7 @@ import type {
 	FormatBucket,
 	WantItem
 } from '../../types';
+import { normalizeText } from '../../text';
 
 export const PAGE_SIZE = 60;
 
@@ -94,11 +95,10 @@ function where(userId: number, f: CollectionFilter): { sql: string; params: (str
 		clauses.push('EXISTS (SELECT 1 FROM json_each(r.genres) WHERE json_each.value = ?)');
 		params.push(f.genre);
 	}
-	const q = f.q?.trim();
-	if (q) {
-		clauses.push("(r.title LIKE ? ESCAPE '\\' OR r.artist LIKE ? ESCAPE '\\')");
-		const like = `%${escapeLike(q)}%`;
-		params.push(like, like);
+	for (const term of normalizeText(f.q ?? '').split(' ')) {
+		if (!term) continue;
+		clauses.push("r.search_text LIKE ? ESCAPE '\\'");
+		params.push(`%${escapeLike(term)}%`);
 	}
 	return { sql: clauses.join(' AND '), params };
 }
@@ -110,7 +110,7 @@ export async function getCollection(
 	f: CollectionFilter = {}
 ): Promise<{ items: CollectionItem[]; total: number }> {
 	const { sql, params } = where(userId, f);
-	const page = Math.max(1, Math.floor(f.page ?? 1));
+	const page = Number.isInteger(f.page) && f.page! >= 1 ? f.page! : 1;
 	const [rows, count] = await db.batch([
 		db
 			.prepare(`${COLLECTION_SELECT} WHERE ${sql} ${ORDER} LIMIT ? OFFSET ?`)

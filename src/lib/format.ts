@@ -1,0 +1,15 @@
+import { getLocale } from '#lib/paraglide/runtime.js';
+
+/** BCP-47 tag for `Intl` and `toLocaleString`: pt -> pt-BR, en -> en-US. */
+export function intlLocale(locale: string = getLocale()): string {
+	return locale === 'pt' ? 'pt-BR' : 'en-US';
+}
+
+/** Currency amount in the active locale; falls back to the bare number for an unknown currency code. */
+export function formatPrice(value: number, currency: string, maximumFractionDigits?: number): string {
+	try {
+		return new Intl.NumberFormat(intlLocale(), { style: 'currency', currency, maximumFractionDigits }).format(value);
+	} catch {
+		return String(value);
+	}
+}
