@@ -1,7 +1,7 @@
 import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig } from 'vitest/config';
+import { defineConfig } from 'vite';
 
 // SvelteKit 3 no longer reads svelte.config.js; kit options go to the plugin.
 export default defineConfig({
@@ -11,8 +11,5 @@ export default defineConfig({
 			adapter: adapter(),
 			paths: { base: '/disclens' }
 		})
-	],
-	test: {
-		include: ['src/**/*.{test,spec}.ts', 'tests/unit/**/*.{test,spec}.ts']
-	}
+	]
 });

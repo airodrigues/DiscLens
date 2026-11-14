@@ -9,9 +9,13 @@
 		"preview": "npm run build && wrangler dev --port 4173",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"test": "vitest run --passWithNoTests",
-		"e2e": "playwright test"
+		"e2e": "playwright test",
+		"db:migrate:local": "wrangler d1 migrations apply DB --local",
+		"db:seed:local": "wrangler d1 execute DB --local --file seed/dev.sql",
+		"db:seed:gen": "node scripts/gen-seed.mjs"
 	},
 	"devDependencies": {
+		"@cloudflare/vitest-plugin": "^1.8.2",
 		"@cloudflare/workers-types": "^5.20261114.1",
 		"@playwright/test": "^1.65.1",
 		"@sveltejs/adapter-cloudflare": "^8.0.2",
