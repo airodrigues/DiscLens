@@ -16,7 +16,7 @@
 <nav
 	data-testid="bottom-bar"
 	aria-label={m.nav_main()}
-	class="sticky bottom-0 z-10 grid grid-cols-4 border-t border-line bg-bg px-2 pt-1.5 pb-3.5 lg:hidden"
+	class="sticky bottom-0 z-10 grid grid-cols-4 border-t border-line bg-bg px-2 pt-1.5 pb-[max(14px,env(safe-area-inset-bottom))] lg:hidden"
 >
 	{#each items as item (item.key)}
 		{@const active = current === item.key}

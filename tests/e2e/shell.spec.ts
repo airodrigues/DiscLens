@@ -91,3 +91,17 @@ test('desktop sidebar stays fixed to the viewport on long pages', async ({ page 
 		await page.evaluate(() => document.documentElement.scrollHeight)
 	);
 });
+
+for (const [path, last] of [
+	['/disclens/wantlist', '[data-testid="release-item"]'],
+	['/disclens/settings', '[data-testid="settings-footer"]']
+] as const) {
+	test(`mobile: end of ${path} clears the bottom bar`, async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto(path);
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		const bar = (await page.getByTestId('bottom-bar').boundingBox())!;
+		const lastBox = (await page.locator(last).last().boundingBox())!;
+		expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(bar.y);
+	});
+}
