@@ -66,8 +66,8 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Tarefa 8 — Configurações
 - [x] Checkpoint 1 — revisão visual das telas
 - [x] Tarefa 9 — Cliente Discogs, OAuth, sessão
-- [ ] Tarefa 10 — Sincronização
-- [ ] Tarefa 11 — Garimpo
+- [x] Tarefa 10 — Sincronização
+- [x] Tarefa 11 — Garimpo
 - [ ] Checkpoint 2 — Garimpo e login
 - [ ] Tarefa 12 — Tarefa agendada (enriquecimento e preços)
 - [ ] Tarefa 13 — PWA e Garimpo offline
