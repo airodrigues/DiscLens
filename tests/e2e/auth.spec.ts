@@ -69,7 +69,7 @@ test('a 401 from Discogs ends the session and asks to reconnect', async ({ page 
 	);
 });
 
-test('deleting the account removes the user and the session', async ({ page }) => {
+test('deleting the account removes the user and the session', async ({ page, context }) => {
 	await mockLogin(page);
 	await page.waitForLoadState('networkidle');
 	await page.getByTestId('settings-danger').locator('summary').click();
@@ -78,6 +78,12 @@ test('deleting the account removes the user and the session', async ({ page }) =
 	await expect(page.getByRole('link', { name: 'Conectar com Discogs' })).toBeVisible();
 	const me = await page.request.get('/disclens/api/me');
 	expect(me.status()).toBe(401);
+	// Prove the row itself is gone: the dev fallback resolves users by id, so a surviving row would
+	// make /settings render for user 9001. A deleted one resolves to null and redirects to landing.
+	await context.addCookies([{ name: 'dl_dev_user', value: '9001', domain: 'localhost', path: '/' }]);
+	await page.goto('/disclens/settings');
+	await expect(page).toHaveURL(/\/disclens\/?$/);
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
 	// The same mock account can connect again: a fresh row is created.
 	await mockLogin(page);
 	await expect(page.getByTestId('settings-account')).toContainText('mockuser');
