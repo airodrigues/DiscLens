@@ -7,12 +7,10 @@
 
 	let { initial }: { initial: CollectionItem | null } = $props();
 
-	let pick = $state<CollectionItem | null>(null);
+	let override = $state<CollectionItem | null>(null);
+	const pick = $derived(override ?? initial);
 	let busy = $state(false);
 	let failed = $state(false);
-	$effect.pre(() => {
-		pick = initial;
-	});
 
 	async function another() {
 		busy = true;
@@ -21,7 +19,7 @@
 			const res = await fetch(resolve('/api/random'));
 			if (!res.ok) throw new Error(String(res.status));
 			const next = (await res.json()) as CollectionItem | null;
-			if (next) pick = next;
+			if (next) override = next;
 		} catch {
 			failed = true;
 		} finally {

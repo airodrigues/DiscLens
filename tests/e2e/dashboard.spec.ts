@@ -67,3 +67,12 @@ test('user without items sees the empty state and no NaN', async ({ page, contex
 	const text = await page.locator('main').innerText();
 	expect(text).not.toMatch(/NaN|undefined|null/);
 });
+
+test('random pick is present in the server-rendered HTML', async ({ request }) => {
+	const res = await request.get('/disclens/dashboard');
+	expect(res.status()).toBe(200);
+	const html = await res.text();
+	expect(html).toMatch(/data-testid="pick-title"[^>]*>\s*[^<\s][^<]*</);
+	expect(html).toContain('Sortear outro');
+	expect(html).not.toContain('Nenhum disco para sortear');
+});
