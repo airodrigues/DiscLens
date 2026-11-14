@@ -65,7 +65,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Tarefa 7 — Regra de oportunidade e tela Oportunidades
 - [x] Tarefa 8 — Configurações
 - [x] Checkpoint 1 — revisão visual das telas
-- [ ] Tarefa 9 — Cliente Discogs, OAuth, sessão
+- [x] Tarefa 9 — Cliente Discogs, OAuth, sessão
 - [ ] Tarefa 10 — Sincronização
 - [ ] Tarefa 11 — Garimpo
 - [ ] Checkpoint 2 — Garimpo e login
@@ -85,3 +85,6 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - Etiquetas em linhas de lista: `StatusBanner compact` — "na wantlist" preenchida em destaque com coração; "já tenho" contornada com check. A faixa cheia fica para o resultado principal do Garimpo.
 - A tela de Oportunidades mostra oportunidades sempre que existirem; o aviso "coletando histórico" só aparece quando não há nenhuma e o histórico é curto.
 - Capturas para revisão visual: `npm run shots` (variável `SHOTS_DIR` define a pasta de saída).
+- Sondagem da API real (ver `docs/discogs-findings.md`): com as chaves do app, `curr_abbr` é ignorado em `/releases/{id}`. Toda consulta de preço usa o token de um usuário (o do próprio usuário no Garimpo; o de alguém que deseja o disco na tarefa agendada). Suposição a confirmar com login real no Checkpoint 2: a resposta vem na moeda do perfil Discogs desse usuário.
+- Segurança: "Sair" é só POST (formulário); `DELETE /api/account` e `POST /api/sync/step` exigem `Origin` igual ao do app; `encrypt`/`decrypt` recebem contexto (`'user-token'` ou `'oauth-cookie'`); dados simulados do Discogs ficam em `src/lib/server/discogs/fixtures/`.
+- Na publicação: criar regra de limite de requisições na Cloudflare para `/disclens/auth/login`.
