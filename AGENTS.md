@@ -64,7 +64,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Tarefa 6 — Coleção e Wantlist
 - [x] Tarefa 7 — Regra de oportunidade e tela Oportunidades
 - [x] Tarefa 8 — Configurações
-- [ ] Checkpoint 1 — revisão visual das telas (em andamento: ajustes visuais)
+- [x] Checkpoint 1 — revisão visual das telas
 - [ ] Tarefa 9 — Cliente Discogs, OAuth, sessão
 - [ ] Tarefa 10 — Sincronização
 - [ ] Tarefa 11 — Garimpo
