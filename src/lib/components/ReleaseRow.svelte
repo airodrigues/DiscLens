@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { formatPrice } from '#lib/format.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import type { MatchStatus } from '#lib/match.js';
 	import type { ReleaseSummary } from '#lib/types.js';
 	import CoverThumb from './CoverThumb.svelte';
 	import StatusBanner from './StatusBanner.svelte';
@@ -18,7 +19,7 @@
 		price?: number | null;
 		numForSale?: number | null;
 		currency?: string;
-		badge?: 'want' | 'have' | 'have-other';
+		badge?: MatchStatus;
 		/** Short outlined accent tag under the title, e.g. why a record is a deal. */
 		tag?: string;
 	} = $props();
@@ -47,7 +48,7 @@
 				{tag}
 			</span>
 		{/if}
-		{#if badge}
+		{#if badge && badge !== 'none'}
 			<div class="mt-1.5"><StatusBanner status={badge} compact /></div>
 		{/if}
 	</div>

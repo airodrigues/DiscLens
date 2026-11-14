@@ -1,0 +1,359 @@
+{
+	"queries": [
+		{
+			"match": "kilo kane",
+			"results": [
+				{
+					"id": 2001,
+					"type": "release",
+					"title": "Kilo Kane - Broken Garden (Want)",
+					"year": "1990",
+					"country": "Japan",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-2001.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [
+						"7891234567895"
+					],
+					"uri": "/release/2001",
+					"resource_url": "https://api.discogs.com/releases/2001"
+				},
+				{
+					"id": 910101,
+					"type": "release",
+					"title": "Kilo Kane - Neon Parade",
+					"year": "1994",
+					"country": "US",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-910101.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [
+						"7891234567895"
+					],
+					"uri": "/release/910101",
+					"resource_url": "https://api.discogs.com/releases/910101"
+				},
+				{
+					"id": 910102,
+					"type": "release",
+					"title": "Kilo Kane - Paper Season",
+					"year": "1998",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-910102.jpg",
+					"format": [
+						"CD",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "CD",
+							"qty": "1",
+							"descriptions": [
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [
+						"7891234567895"
+					],
+					"uri": "/release/910102",
+					"resource_url": "https://api.discogs.com/releases/910102"
+				}
+			]
+		},
+		{
+			"match": "golden orchestra",
+			"results": [
+				{
+					"id": 1002,
+					"type": "release",
+					"title": "Elektra Quartet - Golden Orchestra",
+					"year": "1963",
+					"country": "UK",
+					"master_id": 50001,
+					"thumb": "https://i.discogs.com/mock-1002.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [
+						"7891234567895"
+					],
+					"uri": "/release/1002",
+					"resource_url": "https://api.discogs.com/releases/1002"
+				},
+				{
+					"id": 910201,
+					"type": "release",
+					"title": "Elektra Quartet - Golden Orchestra",
+					"year": "1995",
+					"country": "Brazil",
+					"master_id": 50001,
+					"thumb": "https://i.discogs.com/mock-910201.jpg",
+					"format": [
+						"CD",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "CD",
+							"qty": "1",
+							"descriptions": [
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [
+						"7891234567895"
+					],
+					"uri": "/release/910201",
+					"resource_url": "https://api.discogs.com/releases/910201"
+				},
+				{
+					"id": 910202,
+					"type": "release",
+					"title": "Elektra Quartet - Golden Orchestra Live",
+					"year": "1971",
+					"country": "Germany",
+					"master_id": 50999,
+					"thumb": "https://i.discogs.com/mock-910202.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [
+						"7891234567895"
+					],
+					"uri": "/release/910202",
+					"resource_url": "https://api.discogs.com/releases/910202"
+				}
+			]
+		},
+		{
+			"match": "electric harbor",
+			"results": [
+				{
+					"id": 910301,
+					"type": "release",
+					"title": "Orquestra Tropical - Electric Harbor",
+					"year": "1974",
+					"country": "Brazil",
+					"master_id": 50003,
+					"thumb": "https://i.discogs.com/mock-910301.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [
+						"7891234567895"
+					],
+					"uri": "/release/910301",
+					"resource_url": "https://api.discogs.com/releases/910301"
+				},
+				{
+					"id": 910302,
+					"type": "release",
+					"title": "Orquestra Tropical - Electric Harbor",
+					"year": "2003",
+					"country": "Europe",
+					"master_id": 50003,
+					"thumb": "https://i.discogs.com/mock-910302.jpg",
+					"format": [
+						"CD",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "CD",
+							"qty": "1",
+							"descriptions": [
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [
+						"7891234567895"
+					],
+					"uri": "/release/910302",
+					"resource_url": "https://api.discogs.com/releases/910302"
+				}
+			]
+		}
+	],
+	"barcodes": {
+		"7891234567895": [
+			{
+				"id": 910401,
+				"type": "release",
+				"title": "Dona Marta - Paper Letters",
+				"year": "1982",
+				"country": "Brazil",
+				"master_id": 0,
+				"thumb": "https://i.discogs.com/mock-910401.jpg",
+				"format": [
+					"Vinyl",
+					"LP",
+					"Album"
+				],
+				"formats": [
+					{
+						"name": "Vinyl",
+						"qty": "1",
+						"descriptions": [
+							"LP",
+							"Album"
+						]
+					}
+				],
+				"label": [
+					"Mock Label"
+				],
+				"genre": [
+					"Rock"
+				],
+				"style": [
+					"Indie Rock"
+				],
+				"barcode": [
+					"7891234567895"
+				],
+				"uri": "/release/910401",
+				"resource_url": "https://api.discogs.com/releases/910401"
+			}
+		]
+	}
+}

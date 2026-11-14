@@ -6,6 +6,10 @@ import mockCollection from './fixtures/mockuser-collection.json';
 import mockWants from './fixtures/mockuser-wants.json';
 import mockFolders from './fixtures/mockuser-folders.json';
 import mockValue from './fixtures/mockuser-value.json';
+import searchFixtures from './fixtures/search.json';
+import releaseFixtures from './fixtures/releases.json';
+import masterVersions from './fixtures/master-versions.json';
+import { normalizeText } from '../../text';
 
 export const MOCK_REQUEST_TOKEN = { key: 'mock-request-token', secret: 'mock-request-secret' };
 export const MOCK_ACCESS_TOKEN = { key: 'mock-access-token', secret: 'mock-access-secret' };
@@ -19,16 +23,19 @@ const form = (t: { key: string; secret: string }) =>
 		headers: { 'content-type': 'text/plain' }
 	});
 
-/** Test-only failure injection: a given page of a listing answers with a given status. */
+/**
+ * Test-only failure injection: a given page of a listing answers with a given status. The search, release and
+ * versions kinds fail every call to that endpoint (write them as e.g. `versions:1:500`).
+ */
 export interface MockFail {
-	kind: 'collection' | 'wants';
+	kind: 'collection' | 'wants' | 'search' | 'release' | 'versions';
 	page: number;
 	status: number;
 }
 
-/** Parses `<collection|wants>:<page>:<status>` (e.g. `collection:2:500`); anything else is ignored. */
+/** Parses `<collection|wants|search|release|versions>:<page>:<status>` (e.g. `collection:2:500`); anything else is ignored. */
 export function parseMockFail(spec: string | null | undefined): MockFail | undefined {
-	const m = /^(collection|wants):(\d{1,4}):([45]\d\d)$/.exec(spec ?? '');
+	const m = /^(collection|wants|search|release|versions):(\d{1,4}):([45]\d\d)$/.exec(spec ?? '');
 	return m ? { kind: m[1] as MockFail['kind'], page: Number(m[2]), status: Number(m[3]) } : undefined;
 }
 
@@ -45,6 +52,37 @@ function paged(url: URL, key: 'releases' | 'wants', all: unknown[]) {
 		pagination: { page, pages, per_page: perPage, items: all.length, urls: {} },
 		[key]: all.slice((page - 1) * perPage, page * perPage)
 	});
+}
+
+/** Search, release and master-version endpoints, backed by the search/releases/master-versions fixtures. */
+function catalog(url: URL, fail: MockFail | undefined): Response | undefined {
+	const failing = (kind: MockFail['kind']) => (fail?.kind === kind ? new Response('{}', { status: fail.status }) : undefined);
+	if (url.pathname === '/database/search') {
+		const failed = failing('search');
+		if (failed) return failed;
+		const barcode = url.searchParams.get('barcode');
+		const q = normalizeText(url.searchParams.get('q') ?? '');
+		const results = barcode
+			? ((searchFixtures.barcodes as Record<string, unknown[]>)[barcode] ?? [])
+			: (searchFixtures.queries.find((e) => q.includes(e.match))?.results ?? []);
+		return json({ pagination: { page: 1, pages: 1, per_page: 20, items: results.length, urls: {} }, results });
+	}
+	const release = /^\/releases\/(\d+)$/.exec(url.pathname);
+	if (release) {
+		const failed = failing('release');
+		if (failed) return failed;
+		const body = (releaseFixtures as Record<string, unknown>)[release[1]];
+		return body ? json(body) : new Response('{}', { status: 404 });
+	}
+	const versions = /^\/masters\/(\d+)\/versions$/.exec(url.pathname);
+	if (versions) {
+		const failed = failing('versions');
+		if (failed) return failed;
+		const list = (masterVersions as Record<string, unknown[]>)[versions[1]] ?? [];
+		const perPage = Number(url.searchParams.get('per_page')) || 50;
+		return json({ pagination: { page: 1, pages: 1, per_page: perPage, items: list.length, urls: {} }, versions: list.slice(0, perPage) });
+	}
+	return undefined;
 }
 
 /**
@@ -77,7 +115,7 @@ export function createMockFetch(forceStatus?: number, fail?: MockFail): typeof f
 			case `/users/${identity.username}/collection/value`:
 				return json(mockValue);
 			default:
-				return new Response('{}', { status: 404 });
+				return catalog(url, fail) ?? new Response('{}', { status: 404 });
 		}
 	}) as typeof fetch;
 }

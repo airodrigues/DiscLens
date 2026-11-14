@@ -1,0 +1,168 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Mock mode, seed user 1 (BRL): its collection is releases 1001..1060 and its wantlist 2001..2012. The
+// search fixtures are built around that data (see src/lib/server/discogs/fixtures/search.json). Opening a release
+// stores its price in release_prices, so the wantlist release 2001 uses the seed's own price (82, 5 copies):
+// library.spec.ts runs after this file and expects those numbers.
+test.use({ viewport: { width: 390, height: 844 } });
+
+async function open(page: Page) {
+	await page.goto('/disclens/dig');
+	await expect(page.getByTestId('dig-input')).toBeVisible();
+}
+
+async function search(page: Page, term: string) {
+	await page.getByTestId('dig-input').fill(term);
+}
+
+const noHorizontalScroll = (page: Page) =>
+	page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+
+test('idle screen: hint, 52px search field and camera button, no horizontal scroll', async ({ page }) => {
+	await open(page);
+	await expect(page.getByRole('heading', { level: 1, name: 'Garimpo' })).toBeVisible();
+	await expect(page.getByTestId('dig-hint')).toHaveText(
+		'Busque um disco ou leia o código de barras para saber se você já tem.'
+	);
+	const field = await page.getByTestId('dig-input').locator('xpath=ancestor::label').boundingBox();
+	const camera = await page.getByRole('button', { name: 'Ler código de barras com a câmera' }).boundingBox();
+	expect(field!.height).toBeGreaterThanOrEqual(52);
+	expect(camera!.height).toBeGreaterThanOrEqual(52);
+	expect(camera!.width).toBeGreaterThanOrEqual(52);
+	await expect(page.getByTestId('dig-input')).toHaveAttribute('inputmode', 'search');
+	await expect(page.getByTestId('dig-input')).toHaveAttribute('enterkeyhint', 'search');
+	expect(await noHorizontalScroll(page)).toBe(true);
+});
+
+test('(a) first result on the wantlist: band, price and copies for sale', async ({ page }) => {
+	await open(page);
+	await search(page, 'kilo kane'); // debounced: no Enter needed
+	const banner = page.getByTestId('main-banner');
+	await expect(banner).toContainText('Está na sua wantlist');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 82,00');
+	await expect(page.getByTestId('main-for-sale')).toHaveText('5');
+	await expect(page.getByRole('heading', { name: 'Outros resultados' })).toBeVisible();
+	expect(await page.getByTestId('result-item').count()).toBe(2);
+	expect(await noHorizontalScroll(page)).toBe(true);
+	for (const item of await page.getByTestId('result-item').all()) {
+		expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	}
+});
+
+test('(b) first result in the collection, with other editions', async ({ page }) => {
+	await open(page);
+	await search(page, 'golden orchestra');
+	await expect(page.getByTestId('main-banner')).toContainText('Já tenho');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 210');
+	const versions = page.getByTestId('other-versions');
+	await expect(page.getByRole('heading', { name: 'Outras edições' })).toBeVisible();
+	await expect(versions.getByText('Você tem outra edição')).toHaveCount(2);
+	// Promoting a secondary result: it becomes the main one and the page scrolls to the top.
+	await page.getByTestId('result-item').filter({ hasText: 'Golden Orchestra Live' }).click();
+	await expect(page.getByTestId('main-result')).toContainText('Golden Orchestra Live');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 120');
+	await expect(page.getByTestId('main-banner')).toHaveCount(0);
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	// The previous main result moved down into the list.
+	await expect(page.getByTestId('result-item').filter({ hasText: 'Golden Orchestra' }).first()).toBeVisible();
+});
+
+test('(c) another pressing of a record in the collection: have-other banner', async ({ page }) => {
+	await open(page);
+	await search(page, 'electric harbor');
+	await expect(page.getByTestId('main-banner')).toContainText('Você tem outra edição');
+	await expect(page.getByTestId('other-versions').getByText('Já tenho')).toBeVisible();
+});
+
+test('(d) no results shows the empty state', async ({ page }) => {
+	await open(page);
+	await search(page, 'zzzz nothing');
+	await expect(page.getByTestId('dig-none')).toContainText('Nenhum disco encontrado');
+});
+
+test('(e) a barcode query', async ({ page }) => {
+	await open(page);
+	await search(page, '7891234567895');
+	await expect(page.getByTestId('main-result')).toContainText('Paper Letters');
+	await expect(page.getByTestId('main-result')).toContainText('Dona Marta');
+	await expect(page.getByTestId('main-price')).toHaveText('—');
+	await expect(page.getByTestId('main-for-sale')).toHaveText('0');
+});
+
+test('an injected 500 shows the error and "Tentar de novo" repeats the request', async ({ page }) => {
+	await page.route('**/api/search*', (route) =>
+		route.continue({ headers: { ...route.request().headers(), 'x-mock-discogs-status': '500' } })
+	);
+	await open(page);
+	await search(page, 'golden orchestra');
+	await expect(page.getByTestId('dig-error')).toContainText('Discogs não respondeu. Tente de novo.');
+	const retry = page.getByRole('button', { name: 'Tentar de novo' });
+	await expect(retry).toBeVisible();
+	expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	await page.unroute('**/api/search*');
+	await retry.click();
+	await expect(page.getByTestId('main-banner')).toContainText('Já tenho');
+	await expect(page.getByTestId('dig-error')).toHaveCount(0);
+});
+
+test('a failing release call keeps the result list and offers a retry', async ({ page }) => {
+	await page.route('**/api/release/**', (route) =>
+		route.continue({ headers: { ...route.request().headers(), 'x-mock-discogs-fail': 'release:1:500' } })
+	);
+	await open(page);
+	await search(page, 'kilo kane');
+	await expect(page.getByTestId('dig-release-error')).toBeVisible();
+	await expect(page.getByTestId('result-item')).toHaveCount(2);
+	await page.unroute('**/api/release/**');
+	await page.getByRole('button', { name: 'Tentar de novo' }).click();
+	await expect(page.getByTestId('main-banner')).toContainText('Está na sua wantlist');
+});
+
+test('a slow older response never overwrites a newer search', async ({ page }) => {
+	await page.route('**/api/search*', async (route) => {
+		if (route.request().url().includes('kilo')) await new Promise((r) => setTimeout(r, 1500));
+		await route.continue();
+	});
+	await open(page);
+	await search(page, 'kilo kane');
+	await page.waitForTimeout(500); // the slow request is in flight
+	await search(page, 'electric harbor');
+	await expect(page.getByTestId('main-banner')).toContainText('Você tem outra edição');
+	await page.waitForTimeout(1500);
+	await expect(page.getByTestId('main-result')).toContainText('Electric Harbor');
+	await expect(page.getByTestId('main-result')).not.toContainText('Broken Garden');
+});
+
+test('scanner without a camera falls back to typing the barcode', async ({ page }) => {
+	await open(page);
+	const camera = page.getByRole('button', { name: 'Ler código de barras com a câmera' });
+	await camera.click();
+	const dialog = page.getByRole('dialog', { name: 'Ler código de barras' });
+	await expect(dialog).toBeVisible();
+	await expect(page.getByTestId('scanner-unavailable')).toBeVisible();
+	// Invalid code: stays open with a message.
+	await page.getByTestId('scanner-manual').fill('123');
+	await dialog.getByRole('button', { name: 'Buscar' }).click();
+	await expect(dialog.getByRole('alert')).toHaveText('Digite de 8 a 14 números.');
+	await page.getByTestId('scanner-manual').fill('7891234567895');
+	await page.keyboard.press('Enter');
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByTestId('dig-input')).toHaveValue('7891234567895');
+	await expect(page.getByTestId('main-result')).toContainText('Paper Letters');
+	await expect(camera).toBeFocused();
+});
+
+test('Escape closes the scanner and returns focus to the camera button', async ({ page }) => {
+	await open(page);
+	const camera = page.getByRole('button', { name: 'Ler código de barras com a câmera' });
+	await camera.click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	// Focus stays inside the overlay.
+	for (let i = 0; i < 4; i++) {
+		await page.keyboard.press('Tab');
+		expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+	}
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(camera).toBeFocused();
+});

@@ -1,0 +1,106 @@
+{
+	"50001": [
+		{
+			"id": 1002,
+			"title": "Golden Orchestra",
+			"country": "UK",
+			"released": "1963",
+			"format": "Vinyl, LP, Album",
+			"label": "Mock Label",
+			"thumb": "https://i.discogs.com/mock-1002.jpg",
+			"catno": "ML-1",
+			"status": "Accepted",
+			"major_formats": [
+				"Vinyl"
+			]
+		},
+		{
+			"id": 910201,
+			"title": "Golden Orchestra",
+			"country": "Brazil",
+			"released": "1995",
+			"format": "CD, Album",
+			"label": "Mock Label",
+			"thumb": "https://i.discogs.com/mock-910201.jpg",
+			"catno": "ML-1",
+			"status": "Accepted",
+			"major_formats": [
+				"CD"
+			]
+		},
+		{
+			"id": 910203,
+			"title": "Golden Orchestra",
+			"country": "Japan",
+			"released": "1976",
+			"format": "Vinyl, LP, Album",
+			"label": "Mock Label",
+			"thumb": "https://i.discogs.com/mock-910203.jpg",
+			"catno": "ML-1",
+			"status": "Accepted",
+			"major_formats": [
+				"Vinyl"
+			]
+		}
+	],
+	"50003": [
+		{
+			"id": 910301,
+			"title": "Electric Harbor",
+			"country": "Brazil",
+			"released": "1974",
+			"format": "Vinyl, LP, Album",
+			"label": "Mock Label",
+			"thumb": "https://i.discogs.com/mock-910301.jpg",
+			"catno": "ML-1",
+			"status": "Accepted",
+			"major_formats": [
+				"Vinyl"
+			]
+		},
+		{
+			"id": 910302,
+			"title": "Electric Harbor",
+			"country": "Europe",
+			"released": "2003",
+			"format": "CD, Album",
+			"label": "Mock Label",
+			"thumb": "https://i.discogs.com/mock-910302.jpg",
+			"catno": "ML-1",
+			"status": "Accepted",
+			"major_formats": [
+				"CD"
+			]
+		},
+		{
+			"id": 1004,
+			"title": "Electric Harbor",
+			"country": "US",
+			"released": "1976",
+			"format": "Vinyl, LP, Album",
+			"label": "Mock Label",
+			"thumb": "https://i.discogs.com/mock-1004.jpg",
+			"catno": "ML-1",
+			"status": "Accepted",
+			"major_formats": [
+				"Vinyl"
+			]
+		}
+	],
+	"50999": [
+		{
+			"id": 910202,
+			"title": "Golden Orchestra Live",
+			"country": "Germany",
+			"released": "1971",
+			"format": "Vinyl, LP, Album",
+			"label": "Mock Label",
+			"thumb": "https://i.discogs.com/mock-910202.jpg",
+			"catno": "ML-1",
+			"status": "Accepted",
+			"major_formats": [
+				"Vinyl"
+			]
+		}
+	]
+}

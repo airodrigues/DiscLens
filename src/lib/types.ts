@@ -1,3 +1,5 @@
+import type { MatchStatus } from './match';
+
 export type FormatBucket = 'LP' | '12"' | '10"' | '7"' | 'CD' | 'Cassette' | 'Other';
 
 export interface ReleaseSummary {
@@ -70,4 +72,17 @@ export interface Deal {
 	want: WantItem;
 	reason: 'drop' | 'lowest' | 'back';
 	dropPct: number | null;
+}
+
+/** A search result or edition, with how it relates to the user's collection and wantlist. */
+export type ReleaseWithStatus = ReleaseSummary & { status: MatchStatus };
+
+/** Answer of GET /api/release/[id]: the price is in the user currency. */
+export interface ReleaseDetail {
+	release: ReleaseSummary;
+	lowestPrice: number | null;
+	numForSale: number;
+	currency: string;
+	status: MatchStatus;
+	otherVersions: ReleaseWithStatus[];
 }

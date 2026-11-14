@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { Check, Heart } from 'lucide-svelte';
+	import type { MatchStatus } from '#lib/match.js';
 	import { m } from '#lib/paraglide/messages.js';
 
-	let {
-		status,
-		compact = false
-	}: { status: 'want' | 'have' | 'have-other'; compact?: boolean } = $props();
+	let { status, compact = false }: { status: MatchStatus; compact?: boolean } = $props();
 
 	const tag = 'inline-flex items-center gap-1.5 rounded-[2px] px-2 py-1 font-mono text-[12px]';
+	const band = 'flex items-center gap-2.5 px-3.5 py-3 text-[16px] font-extrabold tracking-[0.02em] uppercase';
 </script>
 
 {#if status === 'want'}
@@ -17,14 +16,25 @@
 			{m.status_want()}
 		</span>
 	{:else}
-		<div
-			class="flex items-center gap-2.5 bg-accent px-3.5 py-3 text-[16px] font-extrabold tracking-[0.02em] text-bg uppercase"
-		>
+		<div class="{band} bg-accent text-bg">
 			<Heart size={20} fill="currentColor" stroke="currentColor" aria-hidden="true" />
 			{m.status_want()}
 		</div>
 	{/if}
-{:else}
+{:else if status === 'want-other'}
+	<!-- Outlined in accent: distinct from the filled "want" form. -->
+	{#if compact}
+		<span class="{tag} border border-accent text-accent">
+			<Heart size={12} aria-hidden="true" />
+			{m.status_want_other()}
+		</span>
+	{:else}
+		<div class="{band} border border-accent text-accent">
+			<Heart size={20} aria-hidden="true" />
+			{m.status_want_other()}
+		</div>
+	{/if}
+{:else if status === 'have' || status === 'have-other'}
 	<span class="{tag} border border-ink text-ink">
 		<Check size={12} strokeWidth={3} aria-hidden="true" />
 		{status === 'have' ? m.status_have() : m.status_have_other()}

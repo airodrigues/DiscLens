@@ -1,0 +1,195 @@
+import { env } from 'cloudflare:workers';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { encrypt } from '../../src/lib/server/crypto';
+import { digErrorResponse } from '../../src/lib/server/dig';
+import { DiscogsError } from '../../src/lib/server/discogs/client';
+import { createSession, SESSION_COOKIE } from '../../src/lib/server/session';
+import { GET as getLibrary } from '../../src/routes/api/library/+server';
+import { GET as getRelease } from '../../src/routes/api/release/[id]/+server';
+import { GET as getSearch } from '../../src/routes/api/search/+server';
+import { fakeCookies, migrate, TEST_KEY_B64 } from './helpers';
+
+const db = env.DB;
+const e = env as unknown as Record<string, string | undefined>;
+const base = 'http://localhost:4173/disclens/api';
+// User 5001 has a (fake) token and the currency EUR; 5002 has no token.
+const withToken = { id: 5001, username: 'tok', currency: 'EUR', locale: 'pt' as const };
+const noToken = { id: 5002, username: 'plain', currency: 'BRL', locale: 'pt' as const };
+const saved = { mock: e.DISCOGS_MOCK, key: e.TOKEN_ENC_KEY };
+
+type User = typeof withToken | null;
+
+async function search(user: User, qs: string, h: Record<string, string> = {}, cookies = fakeCookies()) {
+	const url = new URL(`${base}/search?${qs}`);
+	return await getSearch({
+		locals: { user },
+		cookies,
+		request: new Request(url, { headers: new Headers(h) }),
+		url
+	} as unknown as Parameters<typeof getSearch>[0]);
+}
+async function release(user: User, id: string, h: Record<string, string> = {}, cookies = fakeCookies()) {
+	const url = new URL(`${base}/release/${id}`);
+	return await getRelease({
+		locals: { user },
+		cookies,
+		params: { id },
+		request: new Request(url, { headers: new Headers(h) }),
+		url
+	} as unknown as Parameters<typeof getRelease>[0]);
+}
+const library = (user: User) => getLibrary({ locals: { user } } as unknown as Parameters<typeof getLibrary>[0]);
+
+const rel = (id: number, master: number | null, title: string) =>
+	db
+		.prepare(
+			"INSERT OR REPLACE INTO releases (id, master_id, title, artist, year, country, format, format_text, genres, styles, label, thumb, enriched_at, search_text) VALUES (?, ?, ?, 'Elektra Quartet', 1963, 'UK', 'LP', 'Vinyl, LP', '[]', '[]', NULL, NULL, NULL, ?)"
+		)
+		.bind(id, master, title, title.toLowerCase());
+
+beforeAll(async () => {
+	await migrate(db);
+	e.TOKEN_ENC_KEY = TEST_KEY_B64;
+	e.DISCOGS_MOCK = '1';
+	const tokenEnc = await encrypt(JSON.stringify({ key: 'k', secret: 's' }), TEST_KEY_B64, 'user-token');
+	await db.batch([
+		db
+			.prepare("INSERT INTO users (id, username, currency, locale, token_enc, created_at) VALUES (5001, 'tok', 'EUR', 'pt', ?, '2026-01-01')")
+			.bind(tokenEnc),
+		db.prepare("INSERT INTO users (id, username, currency, locale, token_enc, created_at) VALUES (5002, 'plain', 'BRL', 'pt', NULL, '2026-01-01')"),
+		rel(1002, 50001, 'Golden Orchestra'),
+		rel(2001, null, 'Broken Garden'),
+		db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (5001, 1, 1002, 1, '2026-01-01'), (5001, 2, 1002, 1, '2026-01-02')"),
+		db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (5001, 2001, '2026-01-01'), (5001, 1002, '2026-01-01')")
+	]);
+});
+afterAll(() => {
+	e.DISCOGS_MOCK = saved.mock;
+	e.TOKEN_ENC_KEY = saved.key;
+});
+
+async function withoutMock<T>(fn: () => Promise<T>): Promise<T> {
+	e.DISCOGS_MOCK = '';
+	try {
+		return await fn();
+	} finally {
+		e.DISCOGS_MOCK = '1';
+	}
+}
+
+describe('GET /api/library', () => {
+	it('401 without a user', async () => {
+		expect((await library(null)).status).toBe(401);
+	});
+	it('one entry per distinct release per status; owned and wanted yields two', async () => {
+		const body = (await (await library(withToken)).json()) as Array<{ releaseId: number; status: string; masterId: number | null }>;
+		expect(body.map((x) => `${x.releaseId}:${x.status}`)).toEqual(['1002:have', '1002:want', '2001:want']);
+		expect(body[0].masterId).toBe(50001);
+		expect(JSON.stringify(body)).not.toContain('token');
+	});
+	it('is empty for a user without library', async () => {
+		expect(await (await library(noToken)).json()).toEqual([]);
+	});
+});
+
+describe('GET /api/search', () => {
+	it('401 without a user', async () => {
+		expect((await search(null, 'q=golden')).status).toBe(401);
+	});
+	it('400 for invalid input', async () => {
+		for (const qs of ['', 'q=a', 'barcode=123', 'barcode=12ab5678']) expect((await search(withToken, qs)).status).toBe(400);
+	});
+	it('matches results against the library', async () => {
+		const res = await search(withToken, 'q=Golden%20Orchestra');
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as Array<{ id: number; status: string; artist: string; title: string }>;
+		expect(body.map((r) => [r.id, r.status])).toEqual([
+			[1002, 'have'],
+			[910201, 'have-other'],
+			[910202, 'none']
+		]);
+		expect(body[0]).toMatchObject({ artist: 'Elektra Quartet', title: 'Golden Orchestra' });
+	});
+	it('finds by barcode and returns [] when nothing matches', async () => {
+		expect(((await (await search(withToken, 'barcode=7891234567895')).json()) as unknown[]).length).toBe(1);
+		expect(await (await search(withToken, 'q=zzzz%20nothing')).json()).toEqual([]);
+	});
+	it('stores nothing from search results', async () => {
+		await search(withToken, 'q=kilo%20kane');
+		const n = await db.prepare('SELECT COUNT(*) AS n FROM releases WHERE id IN (910101, 910102)').first<{ n: number }>();
+		expect(n?.n).toBe(0);
+	});
+	it('a token-less user works in mock mode and gets 409 no_token otherwise', async () => {
+		expect((await search(noToken, 'q=golden%20orchestra')).status).toBe(200);
+		const res = await withoutMock(() => search(noToken, 'q=golden%20orchestra'));
+		expect([res.status, await res.json()]).toEqual([409, { error: 'no_token' }]);
+	});
+	it('maps Discogs failures to short codes', async () => {
+		const down = await search(withToken, 'q=golden%20orchestra', { 'x-mock-discogs-status': '500' });
+		expect([down.status, await down.json()]).toEqual([503, { error: 'discogs_unavailable' }]);
+		const failSearch = await search(withToken, 'q=golden%20orchestra', { 'x-mock-discogs-fail': 'search:1:502' });
+		expect(failSearch.status).toBe(503);
+	});
+	it('401 from Discogs destroys the session', async () => {
+		const cookies = fakeCookies();
+		await createSession(db, 5001, cookies);
+		expect(cookies.jar.get(SESSION_COOKIE)).toBeTruthy();
+		const res = await search(withToken, 'q=golden%20orchestra', { 'x-mock-discogs-status': '401' }, cookies);
+		expect([res.status, await res.json()]).toEqual([401, { error: 'unauthorized' }]);
+		expect(cookies.jar.has(SESSION_COOKIE)).toBe(false);
+		expect((await db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = 5001').first<{ n: number }>())?.n).toBe(0);
+	});
+});
+
+describe('error mapping', () => {
+	it('429 -> 503 rate_limited and a network error -> 503 discogs_unavailable', async () => {
+		const limited = await digErrorResponse(new DiscogsError(429, 'x'), db, fakeCookies());
+		expect([limited.status, await limited.json()]).toEqual([503, { error: 'rate_limited' }]);
+		const net = await digErrorResponse(new TypeError('fetch failed'), db, fakeCookies());
+		expect([net.status, await net.json()]).toEqual([503, { error: 'discogs_unavailable' }]);
+	});
+});
+
+describe('GET /api/release/[id]', () => {
+	it('401 without a user and 400 for a non-numeric id', async () => {
+		expect((await release(null, '1002')).status).toBe(401);
+		for (const id of ['abc', '12x', '-1', '']) expect((await release(withToken, id)).status).toBe(400);
+	});
+	it('returns the release with price, status and other versions, and stores the price in the user currency', async () => {
+		const res = await release(withToken, '1002');
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as any;
+		expect(body).toMatchObject({ lowestPrice: 210, numForSale: 5, currency: 'EUR', status: 'have' });
+		expect(body.release).toMatchObject({ id: 1002, masterId: 50001, artist: 'Elektra Quartet', country: 'UK', format: 'LP' });
+		expect(body.otherVersions.map((v: any) => [v.id, v.status])).toEqual([
+			[910201, 'have-other'],
+			[910203, 'have-other']
+		]);
+		const row = await db
+			.prepare("SELECT lowest_price, num_for_sale FROM release_prices WHERE release_id = 1002 AND currency = 'EUR'")
+			.first();
+		expect(row).toEqual({ lowest_price: 210, num_for_sale: 5 });
+	});
+	it('a release without a master or price answers with null price and no versions', async () => {
+		const body = (await (await release(withToken, '910401')).json()) as any;
+		expect(body).toMatchObject({ lowestPrice: null, numForSale: 0, otherVersions: [], status: 'none' });
+		const row = await db
+			.prepare("SELECT lowest_price FROM release_prices WHERE release_id = 910401 AND currency = 'EUR'")
+			.first();
+		expect(row).toEqual({ lowest_price: null });
+	});
+	it('a failing versions call still returns the release with otherVersions []', async () => {
+		const res = await release(withToken, '1002', { 'x-mock-discogs-fail': 'versions:1:500' });
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as any).otherVersions).toEqual([]);
+	});
+	it('a failing release call maps to a short code; unknown ids are 404', async () => {
+		const down = await release(withToken, '1002', { 'x-mock-discogs-status': '503' });
+		expect([down.status, await down.json()]).toEqual([503, { error: 'discogs_unavailable' }]);
+		expect((await release(withToken, '999999999')).status).toBe(404);
+	});
+	it('409 no_token outside mock mode', async () => {
+		const res = await withoutMock(() => release(noToken, '1002'));
+		expect([res.status, await res.json()]).toEqual([409, { error: 'no_token' }]);
+	});
+});
