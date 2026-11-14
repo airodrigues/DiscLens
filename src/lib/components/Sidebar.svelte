@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { intlLocale } from '#lib/format.js';
 	import { relativeTime } from '#lib/time.js';
 	import Button from './Button.svelte';
 	import Logo from './Logo.svelte';
@@ -43,7 +44,7 @@
 	<div class="mt-auto flex flex-col gap-3">
 		<div class="font-mono text-[12px] leading-normal text-muted">
 			{#if lastSyncAt}
-				{m.sync_done()}<br />{relativeTime(lastSyncAt)}
+				{m.sync_done()}<br />{relativeTime(lastSyncAt, intlLocale())}
 			{:else}
 				{m.sync_never()}
 			{/if}
