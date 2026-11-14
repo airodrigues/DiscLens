@@ -21,15 +21,15 @@ const mockClient = (): DiscogsClient =>
 
 /** The fixture-backed client with hooks: `before` may throw, `after` may edit the parsed response. */
 function hooked(
-	before?: (path: string, query?: Record<string, string | number>) => void,
-	after?: (path: string, data: any) => void
+	before?: (path: string, query?: Record<string, string | number>) => void | Promise<void>,
+	after?: (path: string, data: any, query?: Record<string, string | number>) => void
 ): DiscogsClient {
 	const base = mockClient();
 	return {
 		async get<T>(path: string, query?: Record<string, string | number>) {
-			before?.(path, query);
+			await before?.(path, query);
 			const res = await base.get<T>(path, query);
-			after?.(path, res.data);
+			after?.(path, res.data, query);
 			return res;
 		}
 	};
@@ -47,10 +47,10 @@ const failOnce = (match: (path: string, q?: Record<string, string | number>) => 
 const isCollectionPage = (n: number) => (p: string, q?: Record<string, string | number>) =>
 	p.endsWith('/collection/folders/0/releases') && q?.page === n;
 
-async function syncToDone(client: DiscogsClient, max = 20): Promise<SyncProgress[]> {
+async function syncToDone(client: DiscogsClient, max = 20, database: D1Database = db): Promise<SyncProgress[]> {
 	const seen: SyncProgress[] = [];
 	for (let i = 0; i < max; i++) {
-		const p = await runSyncStep(db, client, user);
+		const p = await runSyncStep(database, client, user);
 		seen.push(p);
 		if (p.phase === 'done' || p.error) break;
 	}
@@ -189,9 +189,14 @@ describe('stale items', () => {
 	it('removes an item that left Discogs only when its phase completes; an interrupted sync deletes nothing', async () => {
 		await syncToDone(mockClient());
 		const dropped = (path: string, data: any) => {
-			if (path.endsWith('/collection/folders/0/releases'))
+			if (path.endsWith('/collection/folders/0/releases')) {
 				data.releases = data.releases.filter((i: any) => i.instance_id !== 7000005);
-			if (path.endsWith('/wants')) data.wants = data.wants.filter((i: any) => i.id !== 600003);
+				data.pagination.items -= 1; // Discogs reports the new total on every page
+			}
+			if (path.endsWith('/wants')) {
+				data.wants = data.wants.filter((i: any) => i.id !== 600003);
+				data.pagination.items -= 1;
+			}
 		};
 		const failPage2 = failOnce(isCollectionPage(2), () => new DiscogsError(500, 'x'));
 		const client = hooked(failPage2, dropped);
@@ -212,13 +217,214 @@ describe('stale items', () => {
 	});
 });
 
+const POISON = { pagination: { page: 1 } }; // an unexpected 200 body
+
+describe('validation before any write', () => {
+	const seenZero = async () =>
+		(await n('SELECT COUNT(*) AS n FROM collection_items WHERE seen = 0')) +
+		(await n('SELECT COUNT(*) AS n FROM wants WHERE seen = 0'));
+	beforeEach(async () => {
+		await syncToDone(mockClient());
+	});
+
+	it.each([
+		['an empty object', () => ({})],
+		['no pagination', () => ({ releases: [] })],
+		['no releases array', () => ({ pagination: { page: 1, pages: 2, items: 150 } })],
+		['pages 0 with items', () => ({ pagination: { page: 1, pages: 0, items: 150 }, releases: [] })],
+		['garbled pages', () => ({ pagination: { page: 1, pages: 'x', items: 150 }, releases: [] })],
+		['a different page than requested', () => ({ pagination: { page: 2, pages: 2, items: 150 }, releases: [] })]
+	])('collection page 1 with %s fails as unknown and keeps everything', async (_name, body) => {
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/collection/folders/0/releases')) {
+				for (const k of Object.keys(data)) delete data[k];
+				Object.assign(data, body());
+			}
+		});
+		const steps = await syncToDone(client);
+		expect(steps.at(-1)).toMatchObject({ phase: 'collection', page: 1, error: 'unknown' });
+		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect(await seenZero()).toBe(0);
+	});
+
+	it('wants page 1 answering a bare pagination fails as unknown and keeps the wantlist', async () => {
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/wants')) {
+				for (const k of Object.keys(data)) delete data[k];
+				Object.assign(data, POISON);
+			}
+		});
+		const steps = await syncToDone(client);
+		expect(steps.at(-1)).toMatchObject({ phase: 'wants', page: 1, error: 'unknown' });
+		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect(await seenZero()).toBe(0);
+	});
+
+	it('an item without ids fails the whole step and nothing is written', async () => {
+		await db.prepare("UPDATE releases SET title = 'Untouched' WHERE id BETWEEN 500000 AND 500099").run();
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/collection/folders/0/releases') && data.pagination.page === 1)
+				delete data.releases[3].instance_id;
+		});
+		const steps = await syncToDone(client);
+		expect(steps.at(-1)).toMatchObject({ phase: 'collection', page: 1, error: 'unknown' });
+		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect(await seenZero()).toBe(0);
+		expect(await n("SELECT COUNT(*) AS n FROM releases WHERE title = 'Untouched'")).toBe(100);
+	});
+
+	it('a wantlist item without a release id fails the step', async () => {
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/wants')) delete data.wants[0].basic_information.id;
+		});
+		const steps = await syncToDone(client);
+		expect(steps.at(-1)).toMatchObject({ phase: 'wants', error: 'unknown' });
+		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+	});
+
+	it('a genuinely empty collection (items 0) removes every collection row', async () => {
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/collection/folders/0/releases')) {
+				data.pagination = { page: 1, pages: 1, items: 0, per_page: 100, urls: {} };
+				data.releases = [];
+			}
+		});
+		const steps = await syncToDone(client);
+		expect(steps.at(-1)!.phase).toBe('done');
+		expect(await getCounts(db, user.id)).toEqual({ collection: 0, wants: 12 });
+	});
+});
+
+describe('sweep guard', () => {
+	it('deletes nothing when the rows seen do not match pagination.items (items shifted between pages)', async () => {
+		await syncToDone(mockClient());
+		let firstPage: any[] = [];
+		const client = hooked(undefined, (path, data) => {
+			if (!path.endsWith('/collection/folders/0/releases')) return;
+			// Page 1 returns A,B; page 2 returns B,C (B moved); Discogs says 4 items in total.
+			data.pagination.items = 4;
+			if (data.pagination.page === 1) {
+				firstPage = data.releases.slice(0, 2);
+				data.releases = firstPage;
+			} else {
+				data.releases = [firstPage[1], { ...data.releases[0] }];
+			}
+		});
+		const steps = await syncToDone(client);
+		expect(steps.at(-1)!.phase).toBe('done');
+		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+	});
+
+	it('an interrupted wants phase deletes nothing; the sweep happens when its last page lands', async () => {
+		await syncToDone(mockClient());
+		let rest: any[] = [];
+		const split = (path: string, data: any, q?: Record<string, string | number>) => {
+			if (!path.endsWith('/wants')) return;
+			if (q!.page === 1) rest = data.wants.filter((i: any) => i.id !== 600003); // gone from Discogs
+			data.pagination = { page: q!.page, pages: 2, items: rest.length, per_page: 6, urls: {} };
+			data.wants = q!.page === 1 ? rest.slice(0, 6) : rest.slice(6);
+		};
+		const client = hooked(
+			failOnce((p, q) => p.endsWith('/wants') && q?.page === 2, () => new DiscogsError(500, 'x')),
+			split
+		);
+		const steps = await syncToDone(client);
+		expect(steps.at(-1)).toMatchObject({ phase: 'wants', page: 2, error: 'discogs_unavailable' });
+		expect(await n('SELECT COUNT(*) AS n FROM wants')).toBe(12);
+		await syncToDone(client);
+		expect(await n('SELECT COUNT(*) AS n FROM wants')).toBe(11);
+		expect(await n('SELECT COUNT(*) AS n FROM wants WHERE release_id = 600003')).toBe(0);
+	});
+});
+
+describe('stale resume', () => {
+	const failedAtPage2 = async () => {
+		const client = hooked(failOnce(isCollectionPage(2), () => new DiscogsError(500, 'x')));
+		await syncToDone(client);
+		expect((await getSyncState(db, user.id))!).toMatchObject({ phase: 'collection', page: 2 });
+		return Date.now();
+	};
+
+	it('resumes the same page while the state is younger than 15 minutes', async () => {
+		const t = await failedAtPage2();
+		const p = await runSyncStep(db, mockClient(), user, t + 14 * 60_000);
+		expect(p).toMatchObject({ phase: 'wants', error: null }); // page 2 done, not a restart
+	});
+
+	it('restarts from folders (fresh markers) when the state is older than 15 minutes', async () => {
+		const t = await failedAtPage2();
+		const p = await runSyncStep(db, mockClient(), user, t + 16 * 60_000);
+		expect(p).toEqual({ phase: 'collection', page: 1, pages: null, error: null }); // folders step ran
+	});
+});
+
+describe('lock fencing', () => {
+	it('a step whose lock was taken over writes no state and does not release the newer lock', async () => {
+		const stolen = new Date(Date.now() + 1000).toISOString();
+		const client = hooked(async () => {
+			await db
+				.prepare("UPDATE sync_state SET locked_at = ?, phase = 'wants', page = 3, pages = 5 WHERE user_id = ?")
+				.bind(stolen, user.id)
+				.run();
+		});
+		await expect(runSyncStep(db, client, user)).rejects.toBeInstanceOf(SyncBusyError);
+		const row = await db
+			.prepare('SELECT phase, page, pages, error, locked_at FROM sync_state WHERE user_id = ?')
+			.bind(user.id)
+			.first();
+		expect(row).toEqual({ phase: 'wants', page: 3, pages: 5, error: null, locked_at: stolen });
+	});
+
+	it('a late failure does not write the error or release the newer lock either', async () => {
+		const stolen = new Date(Date.now() + 1000).toISOString();
+		const client = hooked(async () => {
+			await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stolen, user.id).run();
+			throw new DiscogsError(500, 'x');
+		});
+		await runSyncStep(db, client, user);
+		const row = await db.prepare('SELECT error, locked_at FROM sync_state WHERE user_id = ?').bind(user.id).first();
+		expect(row).toEqual({ error: null, locked_at: stolen });
+	});
+});
+
+describe('statement budget', () => {
+	it('a 100-item collection page issues at most 40 statements, each binding at most 100 parameters', async () => {
+		await runSyncStep(db, mockClient(), user); // folders
+		const binds: number[] = [];
+		let prepares = 0;
+		const counting = {
+			prepare(sql: string) {
+				prepares++;
+				const real = db.prepare(sql);
+				return new Proxy(real, {
+					get(t, p) {
+						if (p === 'bind')
+							return (...a: unknown[]) => {
+								binds.push(a.length);
+								return t.bind(...a);
+							};
+						const v = (t as any)[p];
+						return typeof v === 'function' ? v.bind(t) : v;
+					}
+				});
+			},
+			batch: (stmts: D1PreparedStatement[]) => db.batch(stmts)
+		} as unknown as D1Database;
+		const p = await runSyncStep(counting, mockClient(), user); // collection page 1: 100 items
+		expect(p).toMatchObject({ phase: 'collection', page: 2, error: null });
+		expect(await n('SELECT COUNT(*) AS n FROM collection_items')).toBe(100);
+		expect(prepares).toBeLessThanOrEqual(40);
+		expect(Math.max(...binds)).toBeLessThanOrEqual(100);
+	});
+});
+
 describe('concurrency guard', () => {
 	it('refuses a second step while the lock is fresh and lets a stale lock through', async () => {
 		await runSyncStep(db, mockClient(), user); // creates the row
 		const now = new Date();
 		await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(now.toISOString(), user.id).run();
 		await expect(runSyncStep(db, mockClient(), user)).rejects.toBeInstanceOf(SyncBusyError);
-		const stale = new Date(now.getTime() - 11_000).toISOString();
+		const stale = new Date(now.getTime() - 31_000).toISOString();
 		await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stale, user.id).run();
 		expect((await runSyncStep(db, mockClient(), user)).phase).toBe('collection');
 	});

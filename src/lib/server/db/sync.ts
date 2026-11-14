@@ -29,15 +29,19 @@ export async function getSyncState(db: D1Database, userId: number): Promise<Sync
 }
 
 /**
- * Takes the per-user step lock. A fresh sync starts when there is no row or the phase is `done`; a previous
- * error is cleared so the same page is retried. Returns null when another step holds a lock younger than
- * `staleBefore` (an ISO instant), which also covers two callers racing to create the row.
+ * Takes the per-user step lock; `now` doubles as the lock token that fences every later write of the step.
+ * A fresh sync starts when there is no row, the phase is `done`, or the state is older than
+ * `resumeAfter` (an ISO instant: resuming a stale sync would trust page numbers and `seen` markers of a
+ * list that has moved on). Otherwise a previous error is cleared so the same page is retried. Returns null
+ * when another step holds a lock younger than `lockStaleBefore`, which also covers two callers racing to
+ * create the row.
  */
 export async function claimSyncStep(
 	db: D1Database,
 	userId: number,
 	now: string,
-	staleBefore: string
+	lockStaleBefore: string,
+	resumeAfter: string
 ): Promise<SyncState | null> {
 	const created = await db
 		.prepare(
@@ -50,31 +54,50 @@ export async function claimSyncStep(
 	const claimed = await db
 		.prepare(
 			`UPDATE sync_state SET locked_at = ?1, updated_at = ?1, error = NULL,
-			   phase = CASE WHEN phase = 'done' THEN 'folders' ELSE phase END,
-			   page = CASE WHEN phase = 'done' THEN 1 ELSE page END,
-			   pages = CASE WHEN phase = 'done' THEN NULL ELSE pages END
+			   phase = CASE WHEN phase = 'done' OR updated_at < ?4 THEN 'folders' ELSE phase END,
+			   page = CASE WHEN phase = 'done' OR updated_at < ?4 THEN 1 ELSE page END,
+			   pages = CASE WHEN phase = 'done' OR updated_at < ?4 THEN NULL ELSE pages END
 			 WHERE user_id = ?2 AND (locked_at IS NULL OR locked_at < ?3)`
 		)
-		.bind(now, userId, staleBefore)
+		.bind(now, userId, lockStaleBefore, resumeAfter)
 		.run();
 	if (claimed.meta.changes === 0) return null;
 	return getSyncState(db, userId);
 }
 
-/** Releases the lock and records the failure; phase and page stay so the next call retries the same step. */
-export async function failSyncStep(db: D1Database, userId: number, code: string, now: string): Promise<void> {
+/**
+ * Releases the lock and records the failure; phase and page stay so the next call retries the same step.
+ * Only applies while `lock` is still the one this step claimed.
+ */
+export async function failSyncStep(
+	db: D1Database,
+	userId: number,
+	code: string,
+	now: string,
+	lock: string
+): Promise<void> {
 	await db
-		.prepare('UPDATE sync_state SET error = ?, updated_at = ?, locked_at = NULL WHERE user_id = ?')
-		.bind(code, now, userId)
+		.prepare('UPDATE sync_state SET error = ?, updated_at = ?, locked_at = NULL WHERE user_id = ? AND locked_at = ?')
+		.bind(code, now, userId, lock)
 		.run();
 }
 
-function advance(db: D1Database, userId: number, next: Next, now: string) {
+// Fenced: applies only while this step still holds the lock it claimed. A step whose lock was taken over
+// changes nothing and leaves the newer lock alone; its row upserts are idempotent and may stand.
+function advance(db: D1Database, userId: number, next: Next, now: string, lock: string) {
 	return db
 		.prepare(
-			'UPDATE sync_state SET phase = ?, page = ?, pages = ?, error = NULL, updated_at = ?, locked_at = NULL WHERE user_id = ?'
+			'UPDATE sync_state SET phase = ?, page = ?, pages = ?, error = NULL, updated_at = ?, locked_at = NULL WHERE user_id = ? AND locked_at = ?'
 		)
-		.bind(next.phase, next.page, next.pages, now, userId);
+		.bind(next.phase, next.page, next.pages, now, userId, lock);
+}
+
+const HOLDS_LOCK = 'EXISTS (SELECT 1 FROM sync_state WHERE user_id = ? AND locked_at = ?)';
+
+/** Runs the batch atomically; true when its final (fenced) state update applied. */
+async function applied(db: D1Database, statements: D1PreparedStatement[]): Promise<boolean> {
+	const results = await db.batch(statements);
+	return results[results.length - 1].meta.changes === 1;
 }
 
 export interface FolderInput {
@@ -89,52 +112,78 @@ export async function commitFolders(
 	userId: number,
 	folders: FolderInput[],
 	next: Next,
-	now: string
-): Promise<void> {
-	await db.batch([
+	now: string,
+	lock: string
+): Promise<boolean> {
+	return applied(db, [
 		db.prepare('DELETE FROM folders WHERE user_id = ?').bind(userId),
 		...folders.map((f) =>
 			db
 				.prepare('INSERT INTO folders (user_id, id, name, count) VALUES (?, ?, ?, ?)')
 				.bind(userId, f.id, f.name, f.count)
 		),
-		advance(db, userId, next, now)
+		advance(db, userId, next, now, lock)
 	]);
 }
 
+// D1 allows at most 100 bound parameters per statement, and the free plan counts statements per Worker
+// invocation, so rows go in multi-row statements: 8 releases x 12 params, 20 items x 5, 30 wants x 3.
+const RELEASES_PER_STATEMENT = 8;
+const ITEMS_PER_STATEMENT = 20;
+const WANTS_PER_STATEMENT = 30;
+
+function chunks<T>(rows: T[], size: number): T[][] {
+	const out: T[][] = [];
+	for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
+	return out;
+}
+
+/** Last row wins: a multi-row upsert must not carry the same key twice. */
+function uniqueBy<T>(rows: T[], key: (r: T) => number): T[] {
+	return [...new Map(rows.map((r) => [key(r), r])).values()];
+}
+
+const placeholders = (rows: number, perRow: string) => Array(rows).fill(perRow).join(', ');
+
 // country and enriched_at are not in basic_information: they are never written here, so a value
 // filled in later (by the enrichment job) survives every re-sync.
-function upsertRelease(db: D1Database, r: ReleaseSummary) {
-	return db
-		.prepare(
-			`INSERT INTO releases (id, master_id, title, artist, year, format, format_text, genres, styles, label, thumb, search_text)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(id) DO UPDATE SET master_id = excluded.master_id, title = excluded.title,
-			   artist = excluded.artist, year = excluded.year, format = excluded.format,
-			   format_text = excluded.format_text, genres = excluded.genres, styles = excluded.styles,
-			   label = excluded.label, thumb = excluded.thumb, search_text = excluded.search_text`
-		)
-		.bind(
-			r.id,
-			r.masterId,
-			r.title,
-			r.artist,
-			r.year,
-			r.format,
-			r.formatText,
-			JSON.stringify(r.genres),
-			JSON.stringify(r.styles),
-			r.label,
-			r.thumb,
-			normalizeText(`${r.title} ${r.artist}`)
-		);
+function upsertReleases(db: D1Database, releases: ReleaseSummary[]) {
+	return chunks(uniqueBy(releases, (r) => r.id), RELEASES_PER_STATEMENT).map((rows) =>
+		db
+			.prepare(
+				`INSERT INTO releases (id, master_id, title, artist, year, format, format_text, genres, styles, label, thumb, search_text)
+				 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')}
+				 ON CONFLICT(id) DO UPDATE SET master_id = excluded.master_id, title = excluded.title,
+				   artist = excluded.artist, year = excluded.year, format = excluded.format,
+				   format_text = excluded.format_text, genres = excluded.genres, styles = excluded.styles,
+				   label = excluded.label, thumb = excluded.thumb, search_text = excluded.search_text`
+			)
+			.bind(
+				...rows.flatMap((r) => [
+					r.id,
+					r.masterId,
+					r.title,
+					r.artist,
+					r.year,
+					r.format,
+					r.formatText,
+					JSON.stringify(r.genres),
+					JSON.stringify(r.styles),
+					r.label,
+					r.thumb,
+					normalizeText(`${r.title} ${r.artist}`)
+				])
+			)
+	);
 }
 
 export interface PageCommit {
 	/** First page of the phase: mark the user's existing rows as not yet seen. */
 	first: boolean;
-	/** Last page of the phase: remove the rows still not seen. */
+	/** Last page of the phase: remove the rows still not seen, if the count of seen rows is consistent. */
 	last: boolean;
+	/** `pagination.items` of this response: the sweep only runs when exactly this many rows were seen. */
+	total: number;
 	next: Next;
 }
 
@@ -145,29 +194,54 @@ export interface CollectionEntry {
 	dateAdded: string;
 }
 
-/** Writes one collection page (one row per instance). An interrupted phase never deletes anything. */
+/**
+ * Writes one collection page (one row per instance) in one atomic batch. An interrupted phase never
+ * deletes anything, and neither does a phase whose seen-count disagrees with the total Discogs reports.
+ * Returns false when this step no longer holds the lock (nothing of the state was written).
+ */
 export async function commitCollectionPage(
 	db: D1Database,
 	userId: number,
 	entries: CollectionEntry[],
 	c: PageCommit,
-	now: string
-): Promise<void> {
-	await db.batch([
-		...(c.first ? [db.prepare('UPDATE collection_items SET seen = 0 WHERE user_id = ?').bind(userId)] : []),
-		...entries.flatMap((e) => [
-			upsertRelease(db, e.release),
-			db
-				.prepare(
-					`INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added, seen)
-					 VALUES (?, ?, ?, ?, ?, 1)
-					 ON CONFLICT(user_id, instance_id) DO UPDATE SET release_id = excluded.release_id,
-					   folder_id = excluded.folder_id, date_added = excluded.date_added, seen = 1`
-				)
-				.bind(userId, e.instanceId, e.release.id, e.folderId, e.dateAdded)
-		]),
-		...(c.last ? [db.prepare('DELETE FROM collection_items WHERE user_id = ? AND seen = 0').bind(userId)] : []),
-		advance(db, userId, c.next, now)
+	now: string,
+	lock: string
+): Promise<boolean> {
+	const items = chunks(uniqueBy(entries, (e) => e.instanceId), ITEMS_PER_STATEMENT).map((rows) =>
+		db
+			.prepare(
+				`INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added, seen)
+				 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, 1)')}
+				 ON CONFLICT(user_id, instance_id) DO UPDATE SET release_id = excluded.release_id,
+				   folder_id = excluded.folder_id, date_added = excluded.date_added, seen = 1`
+			)
+			.bind(...rows.flatMap((e) => [userId, e.instanceId, e.release.id, e.folderId, e.dateAdded]))
+	);
+	return applied(db, [
+		...(c.first
+			? [
+					db
+						.prepare(`UPDATE collection_items SET seen = 0 WHERE user_id = ? AND ${HOLDS_LOCK}`)
+						.bind(userId, userId, lock)
+				]
+			: []),
+		...upsertReleases(
+			db,
+			entries.map((e) => e.release)
+		),
+		...items,
+		...(c.last
+			? [
+					db
+						.prepare(
+							`DELETE FROM collection_items WHERE user_id = ?1 AND seen = 0
+							 AND (SELECT COUNT(*) FROM collection_items WHERE user_id = ?1 AND seen = 1) = ?2
+							 AND EXISTS (SELECT 1 FROM sync_state WHERE user_id = ?1 AND locked_at = ?3)`
+						)
+						.bind(userId, c.total, lock)
+				]
+			: []),
+		advance(db, userId, c.next, now, lock)
 	]);
 }
 
@@ -181,27 +255,50 @@ export async function commitWantsPage(
 	userId: number,
 	entries: WantEntry[],
 	c: PageCommit,
-	now: string
-): Promise<void> {
-	await db.batch([
-		...(c.first ? [db.prepare('UPDATE wants SET seen = 0 WHERE user_id = ?').bind(userId)] : []),
-		...entries.flatMap((e) => [
-			upsertRelease(db, e.release),
-			db
-				.prepare(
-					`INSERT INTO wants (user_id, release_id, date_added, seen) VALUES (?, ?, ?, 1)
-					 ON CONFLICT(user_id, release_id) DO UPDATE SET date_added = excluded.date_added, seen = 1`
-				)
-				.bind(userId, e.release.id, e.dateAdded)
-		]),
-		...(c.last ? [db.prepare('DELETE FROM wants WHERE user_id = ? AND seen = 0').bind(userId)] : []),
-		advance(db, userId, c.next, now)
+	now: string,
+	lock: string
+): Promise<boolean> {
+	const wants = chunks(uniqueBy(entries, (e) => e.release.id), WANTS_PER_STATEMENT).map((rows) =>
+		db
+			.prepare(
+				`INSERT INTO wants (user_id, release_id, date_added, seen) VALUES ${placeholders(rows.length, '(?, ?, ?, 1)')}
+				 ON CONFLICT(user_id, release_id) DO UPDATE SET date_added = excluded.date_added, seen = 1`
+			)
+			.bind(...rows.flatMap((e) => [userId, e.release.id, e.dateAdded]))
+	);
+	return applied(db, [
+		...(c.first
+			? [db.prepare(`UPDATE wants SET seen = 0 WHERE user_id = ? AND ${HOLDS_LOCK}`).bind(userId, userId, lock)]
+			: []),
+		...upsertReleases(
+			db,
+			entries.map((e) => e.release)
+		),
+		...wants,
+		...(c.last
+			? [
+					db
+						.prepare(
+							`DELETE FROM wants WHERE user_id = ?1 AND seen = 0
+							 AND (SELECT COUNT(*) FROM wants WHERE user_id = ?1 AND seen = 1) = ?2
+							 AND EXISTS (SELECT 1 FROM sync_state WHERE user_id = ?1 AND locked_at = ?3)`
+						)
+						.bind(userId, c.total, lock)
+				]
+			: []),
+		advance(db, userId, c.next, now, lock)
 	]);
 }
 
 /** Stores the collection value, stamps users.last_sync_at and marks the sync done. */
-export async function commitValue(db: D1Database, userId: number, v: CollectionValue, now: string): Promise<void> {
-	await db.batch([
+export async function commitValue(
+	db: D1Database,
+	userId: number,
+	v: CollectionValue,
+	now: string,
+	lock: string
+): Promise<boolean> {
+	return applied(db, [
 		db
 			.prepare(
 				`INSERT INTO collection_value (user_id, minimum, median, maximum, fetched_at) VALUES (?, ?, ?, ?, ?)
@@ -209,7 +306,7 @@ export async function commitValue(db: D1Database, userId: number, v: CollectionV
 				   maximum = excluded.maximum, fetched_at = excluded.fetched_at`
 			)
 			.bind(userId, v.minimum, v.median, v.maximum, now),
-		db.prepare('UPDATE users SET last_sync_at = ? WHERE id = ?').bind(now, userId),
-		advance(db, userId, { phase: 'done', page: 1, pages: null }, now)
+		db.prepare(`UPDATE users SET last_sync_at = ? WHERE id = ? AND ${HOLDS_LOCK}`).bind(now, userId, userId, lock),
+		advance(db, userId, { phase: 'done', page: 1, pages: null }, now, lock)
 	]);
 }

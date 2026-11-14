@@ -98,7 +98,8 @@
 					return;
 				}
 				if (p.phase === 'done') {
-					await invalidateAll();
+					// The sync is complete; failing to refresh the page data must not look like a sync error.
+					await invalidateAll().catch(() => {});
 					return;
 				}
 			}

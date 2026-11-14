@@ -24,9 +24,11 @@ export interface SyncProgress {
 
 export const PER_PAGE = 100;
 /** A step lock older than this is considered abandoned (the Worker died mid-step). */
-export const LOCK_TTL_MS = 10_000;
+export const LOCK_TTL_MS = 30_000;
+/** An unfinished sync not touched for this long restarts from `folders` instead of resuming. */
+export const RESUME_MAX_AGE_MS = 15 * 60_000;
 
-/** Another step for the same user is still running. */
+/** Another step for the same user is running, or took over this step's lock. */
 export class SyncBusyError extends Error {
 	constructor() {
 		super('sync step already running');
@@ -34,7 +36,7 @@ export class SyncBusyError extends Error {
 	}
 }
 
-/** A failed Discogs call, reduced to a short stable code (never raw error text). */
+/** A failed step, reduced to a short stable code (never raw error text). */
 class SyncFailure extends Error {
 	code: string;
 	constructor(code: string) {
@@ -56,101 +58,125 @@ async function discogs<T>(client: DiscogsClient, path: string, query?: Record<st
 	}
 }
 
-interface Listing {
-	pagination?: { pages?: number };
-	releases?: unknown[];
-	wants?: unknown[];
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+type Rec = Record<string, unknown>;
+const isRecord = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, fallback: string) => (typeof v === 'string' && v ? v : fallback);
-const hasReleaseId = (item: Record<string, unknown>): item is Record<string, unknown> & {
-	basic_information: Record<string, unknown>;
-} => isRecord(item.basic_information) && typeof item.basic_information.id === 'number';
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+const invalid = () => new SyncFailure('unknown');
 
-function pageInfo(data: Listing, page: number) {
-	const pages = Math.max(0, Math.floor(Number(data.pagination?.pages) || 0));
-	return { pages, last: page >= pages };
+/**
+ * Validates a listing response before anything is written. A page is valid when `pagination.page` is the
+ * page asked for, `pagination.items` is a count, the list exists, and either `pages >= 1` or the list is
+ * genuinely empty (`items === 0`). Anything else (an unexpected 200 body) fails the step: it must never be
+ * read as "no more data", because the end of a phase sweeps rows that were not seen.
+ */
+function listing(data: unknown, page: number, key: 'releases' | 'wants') {
+	if (!isRecord(data) || !isRecord(data.pagination)) throw invalid();
+	const { page: got, pages, items: total } = data.pagination;
+	const list = data[key];
+	if (got !== page || !isInt(pages) || pages < 0 || !isInt(total) || total < 0 || !Array.isArray(list)) throw invalid();
+	if (pages < 1 && !(total === 0 && list.length === 0)) throw invalid();
+	if (page > Math.max(pages, 1)) throw invalid();
+	return { rows: list, total, pages: Math.max(pages, 1), last: page >= pages };
 }
 
-/** Runs exactly one Discogs call and persists its result. Throws SyncBusyError when a step is in flight. */
-export async function runSyncStep(db: D1Database, client: DiscogsClient, user: User): Promise<SyncProgress> {
-	const start = Date.now();
+/** An item must carry its ids; one that does not fails the whole step (it would be swept as unseen). */
+function basicOf(item: unknown): Rec {
+	if (!isRecord(item) || !isRecord(item.basic_information) || !isInt(item.basic_information.id)) throw invalid();
+	return item.basic_information;
+}
+
+/**
+ * Runs exactly one Discogs call and persists its result. Throws SyncBusyError when another step is in
+ * flight or took over this step's lock. `nowMs` is injectable for tests.
+ */
+export async function runSyncStep(
+	db: D1Database,
+	client: DiscogsClient,
+	user: User,
+	nowMs: number = Date.now()
+): Promise<SyncProgress> {
+	const lock = new Date(nowMs).toISOString();
 	const state = await claimSyncStep(
 		db,
 		user.id,
-		new Date(start).toISOString(),
-		new Date(start - LOCK_TTL_MS).toISOString()
+		lock,
+		new Date(nowMs - LOCK_TTL_MS).toISOString(),
+		new Date(nowMs - RESUME_MAX_AGE_MS).toISOString()
 	);
 	if (!state) throw new SyncBusyError();
 	const name = encodeURIComponent(user.username);
+	let applied = true;
 	try {
-		const now = new Date().toISOString();
 		switch (state.phase) {
 			case 'folders': {
 				const data = await discogs<{ folders?: unknown[] }>(client, `/users/${name}/collection/folders`);
 				// Folder 0 is Discogs' virtual "All"; the app has its own all-folders view.
 				const folders = (data.folders ?? [])
 					.filter(isRecord)
-					.filter((f) => typeof f.id === 'number' && f.id !== 0)
+					.filter((f) => isInt(f.id) && f.id !== 0)
 					.map((f) => ({ id: f.id as number, name: str(f.name, String(f.id)), count: Number(f.count) || 0 }));
-				await commitFolders(db, user.id, folders, { phase: 'collection', page: 1, pages: null }, now);
+				applied = await commitFolders(db, user.id, folders, { phase: 'collection', page: 1, pages: null }, lock, lock);
 				break;
 			}
 			case 'collection': {
-				const data = await discogs<Listing>(client, `/users/${name}/collection/folders/0/releases`, {
+				const data = await discogs<unknown>(client, `/users/${name}/collection/folders/0/releases`, {
 					per_page: PER_PAGE,
 					page: state.page
 				});
-				const { pages, last } = pageInfo(data, state.page);
-				const entries: CollectionEntry[] = [];
-				for (const item of (data.releases ?? []).filter(isRecord)) {
-					if (typeof item.instance_id !== 'number' || !hasReleaseId(item)) continue;
-					entries.push({
-						release: toReleaseSummary(item.basic_information),
-						instanceId: item.instance_id,
-						folderId: typeof item.folder_id === 'number' ? item.folder_id : 1,
-						dateAdded: str(item.date_added, now)
-					});
-				}
-				await commitCollectionPage(
+				const { rows, total, pages, last } = listing(data, state.page, 'releases');
+				const entries: CollectionEntry[] = rows.map((item) => {
+					const basic = basicOf(item);
+					const r = item as Rec;
+					if (!isInt(r.instance_id)) throw invalid();
+					return {
+						release: toReleaseSummary(basic),
+						instanceId: r.instance_id,
+						folderId: isInt(r.folder_id) ? r.folder_id : 1,
+						dateAdded: str(r.date_added, lock)
+					};
+				});
+				applied = await commitCollectionPage(
 					db,
 					user.id,
 					entries,
 					{
 						first: state.page === 1,
 						last,
+						total,
 						next: last
 							? { phase: 'wants', page: 1, pages: null }
 							: { phase: 'collection', page: state.page + 1, pages }
 					},
-					now
+					lock,
+					lock
 				);
 				break;
 			}
 			case 'wants': {
-				const data = await discogs<Listing>(client, `/users/${name}/wants`, {
+				const data = await discogs<unknown>(client, `/users/${name}/wants`, {
 					per_page: PER_PAGE,
 					page: state.page
 				});
-				const { pages, last } = pageInfo(data, state.page);
-				const entries: WantEntry[] = [];
-				for (const item of (data.wants ?? []).filter(isRecord)) {
-					if (!hasReleaseId(item)) continue;
-					entries.push({ release: toReleaseSummary(item.basic_information), dateAdded: str(item.date_added, now) });
-				}
-				await commitWantsPage(
+				const { rows, total, pages, last } = listing(data, state.page, 'wants');
+				const entries: WantEntry[] = rows.map((item) => ({
+					release: toReleaseSummary(basicOf(item)),
+					dateAdded: str((item as Rec).date_added, lock)
+				}));
+				applied = await commitWantsPage(
 					db,
 					user.id,
 					entries,
 					{
 						first: state.page === 1,
 						last,
+						total,
 						next: last
 							? { phase: 'value', page: 1, pages: null }
 							: { phase: 'wants', page: state.page + 1, pages }
 					},
-					now
+					lock,
+					lock
 				);
 				break;
 			}
@@ -159,11 +185,12 @@ export async function runSyncStep(db: D1Database, client: DiscogsClient, user: U
 					client,
 					`/users/${name}/collection/value`
 				);
-				await commitValue(
+				applied = await commitValue(
 					db,
 					user.id,
 					{ minimum: str(v.minimum, '-'), median: str(v.median, '-'), maximum: str(v.maximum, '-') },
-					now
+					lock,
+					lock
 				);
 				break;
 			}
@@ -172,8 +199,9 @@ export async function runSyncStep(db: D1Database, client: DiscogsClient, user: U
 		}
 	} catch (err) {
 		const code = err instanceof SyncFailure ? err.code : 'unknown';
-		await failSyncStep(db, user.id, code, new Date().toISOString());
+		await failSyncStep(db, user.id, code, lock, lock);
 		return { ...state, error: code };
 	}
+	if (!applied) throw new SyncBusyError();
 	return (await getSyncState(db, user.id))!;
 }

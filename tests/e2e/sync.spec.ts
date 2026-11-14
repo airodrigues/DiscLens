@@ -109,3 +109,17 @@ test('a user without a token sees a hint instead of a progress bar', async ({ pa
 	await expect(page.getByTestId('sync-progress')).toBeHidden();
 	await expect(page.getByTestId('sync-button')).toBeEnabled();
 });
+
+test('a 401 from Discogs during sync ends the session and answers 401 JSON', async ({ page, context }) => {
+	await mockLogin(page);
+	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 15_000 });
+	const res = await page.request.post('/disclens/api/sync/step', {
+		headers: { origin: 'http://localhost:4173', 'x-mock-discogs-status': '401' }
+	});
+	expect(res.status()).toBe(401);
+	expect(await res.json()).toEqual({ error: 'unauthorized' });
+	// The session is gone: the next call is anonymous.
+	expect((await page.request.get('/disclens/api/me')).status()).toBe(401);
+	await context.addCookies([{ name: 'dl_dev_user', value: '9001', domain: 'localhost', path: '/' }]);
+	expect((await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } })).status()).toBe(204);
+});
