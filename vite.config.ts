@@ -1,5 +1,6 @@
 import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
@@ -7,9 +8,25 @@ import { defineConfig } from 'vite';
 export default defineConfig({
 	plugins: [
 		tailwindcss(),
+		paraglideVitePlugin({
+			project: './project.inlang',
+			outdir: './src/lib/paraglide',
+			emitTsDeclarations: true,
+			strategy: ['url', 'cookie', 'baseLocale'],
+			// pt has no prefix, en lives under /en; everything sits below the /disclens base path.
+			urlPatterns: [
+				{
+					pattern: '/disclens/:path(.*)?',
+					localized: [
+						['en', '/disclens/en/:path(.*)?'],
+						['pt', '/disclens/:path(.*)?']
+					]
+				}
+			]
+		}),
 		sveltekit({
 			adapter: adapter(),
-			paths: { base: '/disclens' }
+			paths: { base: '/disclens', relative: false }
 		})
 	]
 });

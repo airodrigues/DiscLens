@@ -1,0 +1,62 @@
+import { expect, test } from '@playwright/test';
+
+// The Playwright webServer runs with DEV_USER_ID=1 (user "demo").
+test('desktop shows sidebar, hides bottom bar', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/disclens/dashboard');
+	await expect(
+		page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: /Painel/ })
+	).toBeVisible();
+	await expect(page.getByTestId('bottom-bar')).toBeHidden();
+});
+
+test('mobile shows bottom bar with 4 targets >= 44px and no horizontal scroll', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/disclens/dashboard');
+	const links = page.getByTestId('bottom-bar').getByRole('link');
+	await expect(links).toHaveCount(4);
+	for (const l of await links.all()) expect((await l.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+});
+
+test('english under /en', async ({ page }) => {
+	await page.goto('/disclens/en/dashboard');
+	await expect(page.getByRole('link', { name: /Collection/ }).first()).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
+test('logged-out home offers Discogs login', async ({ page, context }) => {
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', url: 'http://localhost:4173' }]);
+	await page.goto('/disclens');
+	await expect(page.getByRole('link', { name: /Conectar com Discogs/ })).toHaveAttribute(
+		'href',
+		/\/disclens\/auth\/login$/
+	);
+	await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+});
+
+test('logged-out screens redirect to the landing page', async ({ page, context }) => {
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', url: 'http://localhost:4173' }]);
+	await page.goto('/disclens/collection');
+	await expect(page).toHaveURL(/\/disclens\/?$/);
+});
+
+test('logged-in home redirects to the dashboard', async ({ page }) => {
+	await page.goto('/disclens');
+	await expect(page).toHaveURL(/\/disclens\/dashboard$/);
+});
+
+test('first visit with English Accept-Language lands on /en', async ({ browser }) => {
+	const ctx = await browser.newContext({
+		locale: 'en-US',
+		extraHTTPHeaders: { 'Accept-Language': 'en-US,en;q=0.9' }
+	});
+	await ctx.addCookies([{ name: 'dl_dev_user', value: '0', url: 'http://localhost:4173' }]);
+	const page = await ctx.newPage();
+	await page.goto('/disclens');
+	await expect(page).toHaveURL(/\/disclens\/en$/);
+	await expect(page.getByRole('link', { name: /Connect with Discogs/ })).toBeVisible();
+	await ctx.close();
+});

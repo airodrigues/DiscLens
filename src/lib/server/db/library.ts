@@ -179,3 +179,14 @@ export async function getRandomItem(db: D1Database, userId: number): Promise<Col
 		.first<CollectionRow>();
 	return row ? toCollectionItem(row) : null;
 }
+
+export async function getCounts(
+	db: D1Database,
+	userId: number
+): Promise<{ collection: number; wants: number }> {
+	const [c, w] = await db.batch<{ n: number }>([
+		db.prepare('SELECT COUNT(*) AS n FROM collection_items WHERE user_id = ?').bind(userId),
+		db.prepare('SELECT COUNT(*) AS n FROM wants WHERE user_id = ?').bind(userId)
+	]);
+	return { collection: c.results[0]?.n ?? 0, wants: w.results[0]?.n ?? 0 };
+}

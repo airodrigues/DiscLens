@@ -5,3 +5,5 @@ node_modules
 test-results
 playwright-report
 .superpowers
+src/lib/paraglide
+project.inlang/cache
