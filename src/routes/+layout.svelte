@@ -14,6 +14,11 @@
 
 	let { data, children } = $props();
 
+	// Marks the document once client code is running; e2e tests wait for it before typing into SSR forms.
+	$effect(() => {
+		document.documentElement.dataset.hydrated = '';
+	});
+
 	// '/disclens/en/dashboard' -> 'dashboard'
 	const current = $derived(
 		deLocalizeHref(page.url.pathname).slice(basePath().length).split('/').filter(Boolean)[0] ?? ''

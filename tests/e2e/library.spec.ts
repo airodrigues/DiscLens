@@ -46,6 +46,8 @@ test('search ignores accents: "mare" finds Grupo Maré', async ({ page }) => {
 
 test('the filter form works as a plain GET form', async ({ page }) => {
 	await page.goto('/disclens/collection');
+	// Svelte resets the SSR input's value when it hydrates; typing earlier loses the text.
+	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByRole('searchbox').fill('mare');
 	await page.getByRole('button', { name: 'Filtrar' }).click();
 	await expect(page).toHaveURL(/[?&]q=mare/);
@@ -100,6 +102,7 @@ test('page past the end falls back to the last page', async ({ page, context }) 
 test('view toggle switches to list and is remembered', async ({ page }) => {
 	await page.goto('/disclens/collection');
 	await expect(page.getByTestId('release-grid')).toBeVisible();
+	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByRole('button', { name: 'Lista' }).click();
 	await expect(page.getByTestId('release-list')).toBeVisible();
 	await expect(items(page)).toHaveCount(60);

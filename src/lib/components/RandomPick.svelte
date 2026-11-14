@@ -11,6 +11,11 @@
 	const pick = $derived(override ?? initial);
 	let busy = $state(false);
 	let failed = $state(false);
+	// The server-rendered button has no click handler until hydration; keep it disabled until mounted.
+	let mounted = $state(false);
+	$effect(() => {
+		mounted = true;
+	});
 
 	async function another() {
 		busy = true;
@@ -44,7 +49,7 @@
 			</div>
 		</div>
 		<div>
-			<Button variant="primary" onclick={another} disabled={busy}>{m.dash_pick_again()}</Button>
+			<Button variant="primary" onclick={another} disabled={busy || !mounted}>{m.dash_pick_again()}</Button>
 		</div>
 		{#if failed}<p role="alert" class="m-0 text-[14px] text-muted">{m.dash_pick_error()}</p>{/if}
 	{:else}

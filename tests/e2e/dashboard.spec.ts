@@ -23,8 +23,11 @@ test('"Sortear outro" keeps a non-empty pick', async ({ page }) => {
 	await page.goto('/disclens/dashboard');
 	const title = page.getByTestId('pick-title');
 	await expect(title).not.toBeEmpty();
+	const button = page.getByRole('button', { name: 'Sortear outro' });
+	// Server-rendered button stays disabled until the component hydrates (no dead click).
+	await expect(button).toBeEnabled();
 	const responded = page.waitForResponse((r) => r.url().includes('/api/random') && r.ok());
-	await page.getByRole('button', { name: 'Sortear outro' }).click();
+	await button.click();
 	await responded;
 	await expect(title).not.toBeEmpty();
 });
