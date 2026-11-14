@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { encrypt } from '../../src/lib/server/crypto';
-import { digErrorResponse } from '../../src/lib/server/dig';
+import { DigFailure, digErrorResponse } from '../../src/lib/server/dig';
 import { DiscogsError } from '../../src/lib/server/discogs/client';
 import { createSession, SESSION_COOKIE } from '../../src/lib/server/session';
 import { GET as getLibrary } from '../../src/routes/api/library/+server';
@@ -142,11 +142,25 @@ describe('GET /api/search', () => {
 });
 
 describe('error mapping', () => {
-	it('429 -> 503 rate_limited and a network error -> 503 discogs_unavailable', async () => {
-		const limited = await digErrorResponse(new DiscogsError(429, 'x'), db, fakeCookies());
+	it('429 -> 503 rate_limited and a failed Discogs call -> 503 discogs_unavailable', async () => {
+		const limited = await digErrorResponse(new DiscogsError(429, 'x'), db, fakeCookies(), 'search');
 		expect([limited.status, await limited.json()]).toEqual([503, { error: 'rate_limited' }]);
-		const net = await digErrorResponse(new TypeError('fetch failed'), db, fakeCookies());
+		const net = await digErrorResponse(new DigFailure(503, 'discogs_unavailable'), db, fakeCookies(), 'search');
 		expect([net.status, await net.json()]).toEqual([503, { error: 'discogs_unavailable' }]);
+	});
+	it('a non-Discogs error is a 500 unknown and logs only the stage and the error name', async () => {
+		const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const secret = 'D1_ERROR: oauth_token=SECRETTOKEN123 cookie=dl_session';
+			const res = await digErrorResponse(new Error(secret), db, fakeCookies(), 'release');
+			expect([res.status, await res.json()]).toEqual([500, { error: 'unknown' }]);
+			expect(spy).toHaveBeenCalledTimes(1);
+			const line = String(spy.mock.calls[0].join(' '));
+			expect(line).toBe('[disclens:dig] release failed name=Error');
+			expect(line).not.toContain('SECRET');
+		} finally {
+			spy.mockRestore();
+		}
 	});
 });
 

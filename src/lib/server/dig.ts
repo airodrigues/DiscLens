@@ -3,6 +3,7 @@ import type { Cookies } from '@sveltejs/kit';
 import { matchRelease, type LibraryEntry } from '../match';
 import type { ReleaseDetail, ReleaseSummary, ReleaseWithStatus } from '../types';
 import { getUserWithToken } from './db/users';
+import { digFailureLine } from './log';
 import { destroySession } from './session';
 import { clientFor, DiscogsError, type DiscogsClient, type DiscogsEnv } from './discogs/client';
 import { forcedMockFail, forcedMockStatus } from './discogs/mock';
@@ -21,7 +22,7 @@ export class DigFailure extends Error {
 	}
 }
 
-/** Maps any error thrown by a Discogs call to a DigFailure; non-Discogs errors are network failures. */
+/** Maps an error thrown by a Discogs call to a DigFailure; anything but a DiscogsError there is a network failure. */
 export function toFailure(err: unknown): DigFailure {
 	if (err instanceof DigFailure) return err;
 	if (err instanceof DiscogsError) {
@@ -63,10 +64,23 @@ export async function digClientFor(
 
 /**
  * JSON answer for a failed dig request. `unauthorized` (Discogs revoked the token) also ends the session; the
- * page then navigates to the landing URL with ?auth=expired.
+ * page then navigates to the landing URL with ?auth=expired. Failures of the Discogs call arrive already mapped
+ * (DigFailure); anything else (D1, a bug) is a 500 `unknown`, logged with its class name only.
  */
-export async function digErrorResponse(err: unknown, db: D1Database, cookies: Cookies): Promise<Response> {
-	const f = toFailure(err);
+export async function digErrorResponse(
+	err: unknown,
+	db: D1Database,
+	cookies: Cookies,
+	stage: 'search' | 'release'
+): Promise<Response> {
+	const f = err instanceof DigFailure || err instanceof DiscogsError ? toFailure(err) : undefined;
+	if (!f) {
+		console.error(digFailureLine(stage, err));
+		return new Response(JSON.stringify({ error: 'unknown' }), {
+			status: 500,
+			headers: { 'content-type': 'application/json' }
+		});
+	}
 	if (f.code === 'unauthorized') await destroySession(db, cookies);
 	return new Response(JSON.stringify({ error: f.code }), {
 		status: f.status,

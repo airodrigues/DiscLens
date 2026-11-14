@@ -12,6 +12,6 @@ export const GET: RequestHandler = async ({ locals, cookies, request, url }) => 
 		const client = await digClientFor(env, env.DB, locals.user.id, request);
 		return json(await searchReleases(client, params, await getLibrary(env.DB, locals.user.id)));
 	} catch (err) {
-		return digErrorResponse(err, env.DB, cookies);
+		return digErrorResponse(err, env.DB, cookies, 'search');
 	}
 };

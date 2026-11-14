@@ -11,6 +11,6 @@ export const GET: RequestHandler = async ({ locals, cookies, request, params }) 
 		const library = await getLibrary(env.DB, locals.user.id);
 		return json(await getReleaseDetail(env.DB, client, locals.user.currency, Number(params.id), library));
 	} catch (err) {
-		return digErrorResponse(err, env.DB, cookies);
+		return digErrorResponse(err, env.DB, cookies, 'release');
 	}
 };
