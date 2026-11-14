@@ -58,10 +58,10 @@
 					hreflang={locale}
 					aria-current={getLocale() === locale ? 'true' : undefined}
 					onclick={(e) => switchTo(e, locale)}
-					class="flex min-h-11 min-w-11 items-center justify-center uppercase no-underline {getLocale() ===
+					class="flex min-h-11 min-w-11 items-center justify-center uppercase {getLocale() ===
 					locale
-						? 'text-accent'
-						: 'text-ink'}"
+						? 'text-accent underline underline-offset-4'
+						: 'text-ink no-underline'}"
 				>
 					{locale}
 				</a>

@@ -38,3 +38,21 @@ test.describe('landing page', () => {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	});
 });
+
+test('language switch links are >= 44px and mark the current language', async ({ page, context }) => {
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', url: 'http://localhost:4173' }]);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/disclens');
+	const nav = page.getByRole('navigation', { name: 'Idioma' });
+	for (const link of await nav.getByRole('link').all()) {
+		const box = (await link.boundingBox())!;
+		expect(box.width).toBeGreaterThanOrEqual(44);
+		expect(box.height).toBeGreaterThanOrEqual(44);
+	}
+	const current = nav.locator('[aria-current="true"]');
+	await expect(current).toHaveCount(1);
+	await expect(current).toHaveText('pt');
+	// Non-colour cue: the current language is underlined, the other is not.
+	await expect(current).toHaveCSS('text-decoration-line', 'underline');
+	await expect(nav.getByRole('link', { name: 'en' })).toHaveCSS('text-decoration-line', 'none');
+});
