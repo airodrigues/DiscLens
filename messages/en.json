@@ -93,5 +93,17 @@
 	"want_empty_action": "Go to settings",
 	"want_for_sale": "{count} for sale",
 	"want_no_price": "No price checked yet",
-	"want_list_label": "Wantlist records"
+	"want_list_label": "Wantlist records",
+	"settings_account_label": "Discogs username",
+	"settings_profile_link": "View profile on Discogs",
+	"settings_sync_label": "Sync",
+	"settings_last_sync": "Last sync",
+	"settings_session_label": "Session",
+	"settings_sign_out": "Sign out",
+	"settings_danger_title": "Delete my data",
+	"settings_danger_body": "Removes the account data stored by DiscLens. Nothing changes on Discogs.",
+	"settings_danger_summary": "Delete my data…",
+	"settings_danger_confirm": "This is permanent: your data is removed from DiscLens and cannot be recovered.",
+	"settings_danger_action": "Delete permanently",
+	"settings_footer": "Data provided by Discogs"
 }
