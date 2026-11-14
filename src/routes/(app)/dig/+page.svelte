@@ -201,7 +201,7 @@
 
 <div class="mx-auto flex w-full max-w-[560px] flex-col gap-4">
 	<header class="flex flex-col gap-3.5">
-		<h1 class="m-0 text-[32px] font-extrabold tracking-[-0.03em]">{m.page_dig()}</h1>
+		<h1 class="m-0 text-[32px] font-extrabold tracking-[-0.03em] lg:text-[56px] lg:leading-none">{m.page_dig()}</h1>
 		<form role="search" onsubmit={onSubmit} class="flex gap-2">
 			<label
 				class="box-border flex h-[52px] min-w-0 flex-1 items-center gap-2.5 rounded-[2px] border border-ink px-3.5 focus-within:border-accent"

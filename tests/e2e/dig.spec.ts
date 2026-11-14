@@ -171,3 +171,13 @@ test('Escape closes the scanner and returns focus to the camera button', async (
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(camera).toBeFocused();
 });
+
+test('at 1440px the Garimpo heading has the same size as the wantlist heading', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const size = (p: Page) => p.getByRole('heading', { level: 1 }).evaluate((h) => getComputedStyle(h).fontSize);
+	await page.goto('/disclens/wantlist');
+	const wantlist = await size(page);
+	await open(page);
+	expect(wantlist).toBe('56px');
+	expect(await size(page)).toBe(wantlist);
+});
