@@ -1,10 +1,15 @@
+import { execSync } from 'node:child_process';
 import { expect, test, type Page } from '@playwright/test';
 
 // Mock mode, seed user 1 (BRL): its collection is releases 1001..1060 and its wantlist 2001..2012. The
-// search fixtures are built around that data (see src/lib/server/discogs/fixtures/search.json). Opening a release
-// stores its price in release_prices, so the wantlist release 2001 uses the seed's own price (82, 5 copies):
-// library.spec.ts runs after this file and expects those numbers.
+// search fixtures are built around that data (see src/lib/server/discogs/fixtures/search.json). Opening a
+// release stores its price in release_prices; the suite runs with one worker, so afterAll re-runs the seed
+// to restore the seed state and no other spec ever sees the rows written here.
 test.use({ viewport: { width: 390, height: 844 } });
+
+test.afterAll(() => {
+	execSync('npm run db:seed:local', { stdio: 'ignore' });
+});
 
 async function open(page: Page) {
 	await page.goto('/disclens/dig');
