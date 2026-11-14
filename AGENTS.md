@@ -14,7 +14,7 @@ O dono fala português do Brasil — responda em português. Código, identifica
 |---|---|
 | `docs/superpowers/specs/2026-11-14-disclens-design.md` | Design aprovado. É a autoridade: em conflito, vale o design. |
 | `docs/superpowers/plans/2026-11-14-disclens-fase1.md` | Plano de implementação: 15 tarefas em 4 fases, com interfaces, testes e valores exatos. |
-| https://claude.ai/artifact/891aoUKh92MfsmQ8rV4yxk | Mockups. Só a direção **A** ("Matriz") vale; a B foi descartada. |
+| `docs/design/mockups/` (e https://claude.ai/artifact/891aoUKh92MfsmQ8rV4yxk) | Mockups da direção **A** ("Matriz"): o HTML é a especificação visual (medidas, cores, tipografia). A direção B foi descartada. |
 | `.superpowers/sdd/2026-11-14-disclens-fase1/progress.md` | Diário de execução (local, fora do git): decisões tomadas e tarefas concluídas. |
 
 ## Stack
@@ -56,8 +56,8 @@ npm run check    # verificação de tipos
 
 Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.superpowers/`, fora do git).
 
-- [ ] Tarefa 1 — Projeto, deploy local e esqueleto de testes (em andamento)
-- [ ] Tarefa 2 — Esquema D1, dados de exemplo, acesso a dados
+- [x] Tarefa 1 — Projeto, deploy local e esqueleto de testes
+- [x] Tarefa 2 — Esquema D1, dados de exemplo, acesso a dados
 - [ ] Tarefa 3 — Sistema visual, casca do app, i18n
 - [ ] Tarefa 4 — Agregações do painel
 - [ ] Tarefa 5 — Painel
