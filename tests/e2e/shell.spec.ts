@@ -74,3 +74,20 @@ test('primary link keeps a readable label on hover', async ({ page, context }) =
 	await expect(link).toHaveCSS('color', 'rgb(13, 13, 12)');
 	await expect(link).toHaveCSS('background-color', 'rgb(255, 200, 61)');
 });
+
+test('desktop sidebar stays fixed to the viewport on long pages', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/disclens/collection');
+	const nav = page.getByRole('navigation', { name: 'Principal' });
+	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+	await expect(nav.getByRole('link', { name: 'Sincronizar dados' })).toBeInViewport();
+	const box = (await nav.boundingBox())!;
+	expect(box.height).toBe(900);
+	expect(box.y).toBe(0);
+	// The rail carrying the right border spans the whole page, not just the first viewport.
+	const rail = (await page.getByTestId('sidebar-rail').boundingBox())!;
+	expect(rail.height).toBeGreaterThanOrEqual(
+		await page.evaluate(() => document.documentElement.scrollHeight)
+	);
+});

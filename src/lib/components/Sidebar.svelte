@@ -16,9 +16,10 @@
 	]);
 </script>
 
+<div data-testid="sidebar-rail" class="hidden w-[264px] shrink-0 border-r border-line lg:block">
 <nav
 	aria-label={m.nav_main()}
-	class="sticky top-0 hidden h-screen w-[264px] shrink-0 flex-col gap-10 border-r border-line px-7 py-8 lg:flex"
+	class="sticky top-0 flex h-screen h-dvh flex-col gap-10 overflow-y-auto px-7 py-8"
 >
 	<a href={href('/dashboard')} class="flex items-center gap-2.5 text-ink no-underline hover:text-ink">
 		<Logo />
@@ -50,3 +51,4 @@
 		<Button variant="outline" href={href('/settings')}>{m.sync_button()}</Button>
 	</div>
 </nav>
+</div>
