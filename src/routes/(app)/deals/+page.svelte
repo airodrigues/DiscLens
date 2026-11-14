@@ -7,10 +7,10 @@
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
 
 	let { data } = $props();
-	const count = $derived(data.enoughHistory ? data.deals.length : data.wantCount);
+	const count = $derived(data.view === 'collecting' ? data.wantCount : data.deals.length);
 </script>
 
-{#if data.wantCount === 0}
+{#if data.view === 'empty'}
 	<EmptyState
 		title={m.want_empty_title()}
 		body={m.want_empty_body()}
@@ -26,7 +26,7 @@
 			{count.toLocaleString(intlLocale())}
 		</span>
 	</h1>
-	{#if !data.enoughHistory}
+	{#if data.view === 'collecting'}
 		<p class="m-0 font-mono text-[12px] text-muted" data-testid="collecting-note">
 			{m.deals_collecting()}
 		</p>
@@ -37,7 +37,7 @@
 				</li>
 			{/each}
 		</ul>
-	{:else if data.deals.length === 0}
+	{:else if data.view === 'none'}
 		<EmptyState title={m.deals_none_title()} body={m.deals_none_body()} />
 	{:else}
 		<ul

@@ -8,7 +8,7 @@ const WINDOW_DAYS = 30;
 const DROP_THRESHOLD = 0.9;
 
 /** 'YYYY-MM-DD' shifted by `days` (UTC). */
-function shiftDay(day: string, days: number): string {
+export function shiftDay(day: string, days: number): string {
 	const d = new Date(`${day}T00:00:00Z`);
 	d.setUTCDate(d.getUTCDate() + days);
 	return d.toISOString().slice(0, 10);
@@ -82,4 +82,13 @@ export function findDeals(
 export function hasEnoughHistory(histories: Map<number, PricePoint[]>): boolean {
 	for (const points of histories.values()) if (points.length >= MIN_DAYS) return true;
 	return false;
+}
+
+export type DealsView = 'deals' | 'collecting' | 'none' | 'empty';
+
+/** Which deals-page state to show: any deal wins; otherwise depends on how much history exists. */
+export function dealsView(dealCount: number, enoughHistory: boolean, wantCount: number): DealsView {
+	if (wantCount === 0) return 'empty';
+	if (dealCount > 0) return 'deals';
+	return enoughHistory ? 'none' : 'collecting';
 }

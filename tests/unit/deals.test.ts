@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateDeal, findDeals, hasEnoughHistory } from '../../src/lib/deals';
+import { dealsView, evaluateDeal, findDeals, hasEnoughHistory, shiftDay } from '../../src/lib/deals';
 import type { PricePoint, WantItem } from '../../src/lib/types';
 
 const TODAY = '2026-06-30';
@@ -196,5 +196,29 @@ describe('hasEnoughHistory', () => {
 	it('is false otherwise', () => {
 		expect(hasEnoughHistory(new Map([[1, earlier(6, 1)], [2, []]]))).toBe(false);
 		expect(hasEnoughHistory(new Map())).toBe(false);
+	});
+});
+
+describe('dealsView', () => {
+	it('shows deals whenever any exist, even with short history', () => {
+		expect(dealsView(1, false, 5)).toBe('deals');
+		expect(dealsView(2, true, 5)).toBe('deals');
+	});
+	it('collects history when there are no deals and history is short', () => {
+		expect(dealsView(0, false, 5)).toBe('collecting');
+	});
+	it('reports no opportunities when history is enough but nothing qualifies', () => {
+		expect(dealsView(0, true, 5)).toBe('none');
+	});
+	it('is empty when the wantlist is empty', () => {
+		expect(dealsView(0, false, 0)).toBe('empty');
+		expect(dealsView(0, true, 0)).toBe('empty');
+	});
+});
+
+describe('shiftDay', () => {
+	it('shifts a UTC day string in both directions', () => {
+		expect(shiftDay('2026-03-01', -1)).toBe('2026-02-28');
+		expect(shiftDay('2026-12-31', 1)).toBe('2027-01-01');
 	});
 });
