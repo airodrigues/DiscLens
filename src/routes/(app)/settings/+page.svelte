@@ -2,6 +2,8 @@
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale, localizeHref, setLocale, locales } from '#lib/paraglide/runtime.js';
+	import { onMount } from 'svelte';
+	import { invalidateAll, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Button from '#lib/components/Button.svelte';
@@ -10,6 +12,135 @@
 	import { relativeTime } from '#lib/time.js';
 
 	let { data } = $props();
+
+	interface Progress {
+		phase: 'folders' | 'collection' | 'wants' | 'value' | 'done';
+		page: number;
+		pages: number | null;
+		error: string | null;
+	}
+
+	let running = $state(false);
+	let started = $state(false);
+	let noToken = $state(false);
+	let progress = $state<Progress | null>(null);
+	let errorCode = $state<string | null>(null);
+	// Page counts learnt during the run, for the overall bar (calls done / calls expected).
+	let collectionPages = $state<number | null>(null);
+	let wantsPages = $state<number | null>(null);
+	let barMax = $state(0);
+	// The server-rendered button has no handler until hydration; keep it disabled until mounted.
+	let mounted = $state(false);
+
+	const BUSY_WAIT_MS = 1000;
+	const BUSY_TRIES = 30;
+	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+	function record(p: Progress) {
+		progress = p;
+		if (p.phase === 'collection' && p.pages !== null) collectionPages = p.pages;
+		if (p.phase === 'wants' && p.pages !== null) wantsPages = p.pages;
+		if (p.phase === 'wants' && collectionPages === null) collectionPages = 1;
+		// Completed calls: folders 1, collection pages, wants pages, value 1. Unknown counts count as 1 page.
+		const c = collectionPages ?? 1;
+		const w = wantsPages ?? 1;
+		const total = 1 + c + w + 1;
+		const done =
+			p.phase === 'folders'
+				? 0
+				: p.phase === 'collection'
+					? 1 + (p.page - 1)
+					: p.phase === 'wants'
+						? 1 + c + (p.page - 1)
+						: p.phase === 'value'
+							? 1 + c + w
+							: total;
+		barMax = Math.max(barMax, Math.round((done / total) * 100));
+	}
+
+	async function runSync() {
+		running = true;
+		started = true;
+		if (!errorCode) {
+			// A fresh run starts the bar over; a retry after an error keeps going from where it was.
+			progress = null;
+			collectionPages = null;
+			wantsPages = null;
+			barMax = 0;
+		}
+		errorCode = null;
+		noToken = false;
+		let busyTries = 0;
+		try {
+			for (;;) {
+				const res = await fetch(resolve('/api/sync/step'), { method: 'POST' });
+				if (res.status === 401) {
+					window.location.assign(`${href('/')}?auth=expired`);
+					return;
+				}
+				if (res.status === 409) {
+					const body = (await res.json().catch(() => ({}))) as { error?: string };
+					if (body.error === 'no_token') {
+						noToken = true;
+						started = false;
+						return;
+					}
+					// busy: another step (another tab) is running; wait and ask again.
+					if (++busyTries > BUSY_TRIES) throw new Error('busy');
+					await sleep(BUSY_WAIT_MS);
+					continue;
+				}
+				if (!res.ok) throw new Error(String(res.status));
+				const p = (await res.json()) as Progress;
+				record(p);
+				if (p.error) {
+					errorCode = p.error;
+					return;
+				}
+				if (p.phase === 'done') {
+					await invalidateAll();
+					return;
+				}
+			}
+		} catch {
+			errorCode = 'unknown';
+		} finally {
+			running = false;
+		}
+	}
+
+	onMount(() => {
+		mounted = true;
+		const url = new URL(window.location.href);
+		if (url.searchParams.get('sync') === '1') {
+			url.searchParams.delete('sync');
+			replaceState(url, {});
+			void runSync();
+		}
+	});
+
+	const statusText = $derived.by(() => {
+		if (errorCode === 'rate_limited') return m.sync_error_rate_limited();
+		if (errorCode === 'discogs_unavailable') return m.sync_error_unavailable();
+		if (errorCode) return m.sync_error_generic();
+		const p = progress;
+		if (!p) return m.sync_phase_folders();
+		const known = p.pages !== null && p.pages > 0;
+		switch (p.phase) {
+			case 'folders':
+				return m.sync_phase_folders();
+			case 'collection':
+				return known
+					? m.sync_phase_collection_page({ page: p.page, pages: p.pages! })
+					: m.sync_phase_collection();
+			case 'wants':
+				return known ? m.sync_phase_wants_page({ page: p.page, pages: p.pages! }) : m.sync_phase_wants();
+			case 'value':
+				return m.sync_phase_value();
+			default:
+				return m.sync_complete();
+		}
+	});
 
 	let deleting = $state(false);
 	let deleteFailed = $state(false);
@@ -61,9 +192,39 @@
 			{data.lastSyncAt ? relativeTime(data.lastSyncAt, intlLocale(), m.time_now()) : m.sync_never()}
 		</p>
 		<div>
-			<Button variant="primary" type="button" data-testid="sync-button">{m.sync_button()}</Button>
+			<Button
+				variant="primary"
+				type="button"
+				data-testid="sync-button"
+				disabled={running || !mounted}
+				onclick={runSync}>{running ? m.sync_running() : m.sync_button()}</Button
+			>
 		</div>
-		<div data-testid="sync-progress" hidden></div>
+		{#if noToken}
+			<p data-testid="sync-no-token" role="status" class="m-0 text-[15px] text-muted">{m.sync_no_token()}</p>
+		{/if}
+		<div data-testid="sync-progress" hidden={!started} class="flex flex-col gap-2">
+			<div
+				role="progressbar"
+				aria-label={m.sync_progress_label()}
+				aria-valuemin="0"
+				aria-valuemax="100"
+				aria-valuenow={barMax}
+				class="h-[2px] w-full bg-line"
+			>
+				<div class="h-full bg-accent transition-[width] duration-300" style:width="{barMax}%"></div>
+			</div>
+			<p data-testid="sync-status" aria-live="polite" class="m-0 font-mono text-[12px] text-muted">
+				{statusText}
+			</p>
+			{#if errorCode}
+				<div>
+					<Button variant="outline" type="button" data-testid="sync-retry" disabled={running} onclick={runSync}
+						>{m.sync_retry()}</Button
+					>
+				</div>
+			{/if}
+		</div>
 	</section>
 
 	<section data-testid="settings-language" aria-labelledby="settings-language-title" class={section}>

@@ -8,6 +8,13 @@
 	let { initial }: { initial: CollectionItem | null } = $props();
 
 	let override = $state<CollectionItem | null>(null);
+	// New data from the server (e.g. after a sync) replaces a locally picked record.
+	let lastInitialId: number | null | undefined;
+	$effect.pre(() => {
+		const id = initial?.instanceId ?? null;
+		if (lastInitialId !== undefined && id !== lastInitialId) override = null;
+		lastInitialId = id;
+	});
 	const pick = $derived(override ?? initial);
 	let busy = $state(false);
 	let failed = $state(false);

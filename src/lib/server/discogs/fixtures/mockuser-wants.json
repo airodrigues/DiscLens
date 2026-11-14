@@ -1,0 +1,645 @@
+[
+	{
+		"id": 600000,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-01-10T09:00:00-07:00",
+		"basic_information": {
+			"id": 600000,
+			"master_id": 800200,
+			"master_url": "https://api.discogs.com/masters/800200",
+			"resource_url": "https://api.discogs.com/releases/600000",
+			"thumb": "https://i.discogs.com/mock-600000.jpg",
+			"cover_image": "https://i.discogs.com/mock-600000-full.jpg",
+			"title": "Midnight Garden",
+			"year": 1970,
+			"formats": [
+				{
+					"name": "Vinyl",
+					"qty": "1",
+					"descriptions": [
+						"LP",
+						"Album"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 2",
+					"catno": "ML-300",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5002,
+					"resource_url": "https://api.discogs.com/labels/5002"
+				}
+			],
+			"artists": [
+				{
+					"name": "Pavement",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7000,
+					"resource_url": "https://api.discogs.com/artists/7000"
+				}
+			],
+			"genres": [
+				"Rock"
+			],
+			"styles": [
+				"Ambient",
+				"Downtempo"
+			]
+		}
+	},
+	{
+		"id": 600001,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-02-11T09:00:00-07:00",
+		"basic_information": {
+			"id": 600001,
+			"master_id": 800201,
+			"master_url": "https://api.discogs.com/masters/800201",
+			"resource_url": "https://api.discogs.com/releases/600001",
+			"thumb": "https://i.discogs.com/mock-600001.jpg",
+			"cover_image": "https://i.discogs.com/mock-600001-full.jpg",
+			"title": "Golden Letters",
+			"year": 1977,
+			"formats": [
+				{
+					"name": "CD",
+					"qty": "1",
+					"descriptions": [
+						"Album"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 3",
+					"catno": "ML-301",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5003,
+					"resource_url": "https://api.discogs.com/labels/5003"
+				}
+			],
+			"artists": [
+				{
+					"name": "Cocteau Twins",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7001,
+					"resource_url": "https://api.discogs.com/artists/7001"
+				}
+			],
+			"genres": [
+				"Electronic"
+			],
+			"styles": [
+				"Indie Rock"
+			]
+		}
+	},
+	{
+		"id": 600002,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-03-12T09:00:00-07:00",
+		"basic_information": {
+			"id": 600002,
+			"master_id": 800202,
+			"master_url": "https://api.discogs.com/masters/800202",
+			"resource_url": "https://api.discogs.com/releases/600002",
+			"thumb": "https://i.discogs.com/mock-600002.jpg",
+			"cover_image": "https://i.discogs.com/mock-600002-full.jpg",
+			"title": "Silent Echoes",
+			"year": 1984,
+			"formats": [
+				{
+					"name": "Vinyl",
+					"qty": "1",
+					"descriptions": [
+						"7\"",
+						"45 RPM",
+						"Single"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 4",
+					"catno": "ML-302",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5004,
+					"resource_url": "https://api.discogs.com/labels/5004"
+				}
+			],
+			"artists": [
+				{
+					"name": "Nina Simone",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7002,
+					"resource_url": "https://api.discogs.com/artists/7002"
+				}
+			],
+			"genres": [
+				"Jazz"
+			],
+			"styles": [
+				"Ambient",
+				"Downtempo"
+			]
+		}
+	},
+	{
+		"id": 600003,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-04-13T09:00:00-07:00",
+		"basic_information": {
+			"id": 600003,
+			"master_id": 800203,
+			"master_url": "https://api.discogs.com/masters/800203",
+			"resource_url": "https://api.discogs.com/releases/600003",
+			"thumb": "https://i.discogs.com/mock-600003.jpg",
+			"cover_image": "https://i.discogs.com/mock-600003-full.jpg",
+			"title": "Electric River",
+			"year": 1991,
+			"formats": [
+				{
+					"name": "Cassette",
+					"qty": "1",
+					"descriptions": [
+						"Album"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 5",
+					"catno": "ML-303",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5005,
+					"resource_url": "https://api.discogs.com/labels/5005"
+				}
+			],
+			"artists": [
+				{
+					"name": "Gilberto Gil",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7003,
+					"resource_url": "https://api.discogs.com/artists/7003"
+				}
+			],
+			"genres": [
+				"Funk / Soul"
+			],
+			"styles": [
+				"Indie Rock"
+			]
+		}
+	},
+	{
+		"id": 600004,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-05-14T09:00:00-07:00",
+		"basic_information": {
+			"id": 600004,
+			"master_id": 800204,
+			"master_url": "https://api.discogs.com/masters/800204",
+			"resource_url": "https://api.discogs.com/releases/600004",
+			"thumb": "https://i.discogs.com/mock-600004.jpg",
+			"cover_image": "https://i.discogs.com/mock-600004-full.jpg",
+			"title": "Velvet Harbour",
+			"year": 1998,
+			"formats": [
+				{
+					"name": "Vinyl",
+					"qty": "1",
+					"descriptions": [
+						"12\"",
+						"33 ⅓ RPM",
+						"EP"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 0",
+					"catno": "ML-304",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5000,
+					"resource_url": "https://api.discogs.com/labels/5000"
+				}
+			],
+			"artists": [
+				{
+					"name": "Boards of Canada",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7004,
+					"resource_url": "https://api.discogs.com/artists/7004"
+				}
+			],
+			"genres": [
+				"Latin",
+				"Pop"
+			],
+			"styles": [
+				"Ambient",
+				"Downtempo"
+			]
+		}
+	},
+	{
+		"id": 600005,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-06-15T09:00:00-07:00",
+		"basic_information": {
+			"id": 600005,
+			"master_id": 800205,
+			"master_url": "https://api.discogs.com/masters/800205",
+			"resource_url": "https://api.discogs.com/releases/600005",
+			"thumb": "https://i.discogs.com/mock-600005.jpg",
+			"cover_image": "https://i.discogs.com/mock-600005-full.jpg",
+			"title": "Broken Season",
+			"year": 2005,
+			"formats": [
+				{
+					"name": "Vinyl",
+					"qty": "1",
+					"descriptions": [
+						"LP",
+						"Album"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 1",
+					"catno": "ML-305",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5001,
+					"resource_url": "https://api.discogs.com/labels/5001"
+				}
+			],
+			"artists": [
+				{
+					"name": "Os Mutantes",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7005,
+					"resource_url": "https://api.discogs.com/artists/7005"
+				}
+			],
+			"genres": [
+				"Rock"
+			],
+			"styles": [
+				"Indie Rock"
+			]
+		}
+	},
+	{
+		"id": 600006,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-07-16T09:00:00-07:00",
+		"basic_information": {
+			"id": 600006,
+			"master_id": 800206,
+			"master_url": "https://api.discogs.com/masters/800206",
+			"resource_url": "https://api.discogs.com/releases/600006",
+			"thumb": "https://i.discogs.com/mock-600006.jpg",
+			"cover_image": "https://i.discogs.com/mock-600006-full.jpg",
+			"title": "Distant Orbit",
+			"year": 2012,
+			"formats": [
+				{
+					"name": "CD",
+					"qty": "1",
+					"descriptions": [
+						"Album"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 2",
+					"catno": "ML-306",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5002,
+					"resource_url": "https://api.discogs.com/labels/5002"
+				}
+			],
+			"artists": [
+				{
+					"name": "Can",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7006,
+					"resource_url": "https://api.discogs.com/artists/7006"
+				}
+			],
+			"genres": [
+				"Electronic"
+			],
+			"styles": [
+				"Ambient",
+				"Downtempo"
+			]
+		}
+	},
+	{
+		"id": 600007,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-08-17T09:00:00-07:00",
+		"basic_information": {
+			"id": 600007,
+			"master_id": 800207,
+			"master_url": "https://api.discogs.com/masters/800207",
+			"resource_url": "https://api.discogs.com/releases/600007",
+			"thumb": "https://i.discogs.com/mock-600007.jpg",
+			"cover_image": "https://i.discogs.com/mock-600007-full.jpg",
+			"title": "Neon Signals",
+			"year": 2019,
+			"formats": [
+				{
+					"name": "Vinyl",
+					"qty": "1",
+					"descriptions": [
+						"7\"",
+						"45 RPM",
+						"Single"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 3",
+					"catno": "ML-307",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5003,
+					"resource_url": "https://api.discogs.com/labels/5003"
+				}
+			],
+			"artists": [
+				{
+					"name": "Stereolab",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7007,
+					"resource_url": "https://api.discogs.com/artists/7007"
+				}
+			],
+			"genres": [
+				"Jazz"
+			],
+			"styles": [
+				"Indie Rock"
+			]
+		}
+	},
+	{
+		"id": 600008,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-09-18T09:00:00-07:00",
+		"basic_information": {
+			"id": 600008,
+			"master_id": 800208,
+			"master_url": "https://api.discogs.com/masters/800208",
+			"resource_url": "https://api.discogs.com/releases/600008",
+			"thumb": "https://i.discogs.com/mock-600008.jpg",
+			"cover_image": "https://i.discogs.com/mock-600008-full.jpg",
+			"title": "Crimson Machine",
+			"year": 1976,
+			"formats": [
+				{
+					"name": "Cassette",
+					"qty": "1",
+					"descriptions": [
+						"Album"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 4",
+					"catno": "ML-308",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5004,
+					"resource_url": "https://api.discogs.com/labels/5004"
+				}
+			],
+			"artists": [
+				{
+					"name": "Joni Mitchell",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7008,
+					"resource_url": "https://api.discogs.com/artists/7008"
+				}
+			],
+			"genres": [
+				"Funk / Soul"
+			],
+			"styles": [
+				"Ambient",
+				"Downtempo"
+			]
+		}
+	},
+	{
+		"id": 600009,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-01-19T09:00:00-07:00",
+		"basic_information": {
+			"id": 600009,
+			"master_id": 800209,
+			"master_url": "https://api.discogs.com/masters/800209",
+			"resource_url": "https://api.discogs.com/releases/600009",
+			"thumb": "https://i.discogs.com/mock-600009.jpg",
+			"cover_image": "https://i.discogs.com/mock-600009-full.jpg",
+			"title": "Hollow Window",
+			"year": 1983,
+			"formats": [
+				{
+					"name": "Vinyl",
+					"qty": "1",
+					"descriptions": [
+						"12\"",
+						"33 ⅓ RPM",
+						"EP"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 5",
+					"catno": "ML-309",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5005,
+					"resource_url": "https://api.discogs.com/labels/5005"
+				}
+			],
+			"artists": [
+				{
+					"name": "Sade",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7009,
+					"resource_url": "https://api.discogs.com/artists/7009"
+				}
+			],
+			"genres": [
+				"Latin",
+				"Pop"
+			],
+			"styles": [
+				"Indie Rock"
+			]
+		}
+	},
+	{
+		"id": 600010,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-02-10T09:00:00-07:00",
+		"basic_information": {
+			"id": 600010,
+			"master_id": 800210,
+			"master_url": "https://api.discogs.com/masters/800210",
+			"resource_url": "https://api.discogs.com/releases/600010",
+			"thumb": "https://i.discogs.com/mock-600010.jpg",
+			"cover_image": "https://i.discogs.com/mock-600010-full.jpg",
+			"title": "Midnight Garden",
+			"year": 1990,
+			"formats": [
+				{
+					"name": "Vinyl",
+					"qty": "1",
+					"descriptions": [
+						"LP",
+						"Album"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 0",
+					"catno": "ML-310",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5000,
+					"resource_url": "https://api.discogs.com/labels/5000"
+				}
+			],
+			"artists": [
+				{
+					"name": "Pavement",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7000,
+					"resource_url": "https://api.discogs.com/artists/7000"
+				}
+			],
+			"genres": [
+				"Rock"
+			],
+			"styles": [
+				"Ambient",
+				"Downtempo"
+			]
+		}
+	},
+	{
+		"id": 600011,
+		"rating": 0,
+		"notes": "",
+		"date_added": "2025-03-11T09:00:00-07:00",
+		"basic_information": {
+			"id": 600011,
+			"master_id": 800211,
+			"master_url": "https://api.discogs.com/masters/800211",
+			"resource_url": "https://api.discogs.com/releases/600011",
+			"thumb": "https://i.discogs.com/mock-600011.jpg",
+			"cover_image": "https://i.discogs.com/mock-600011-full.jpg",
+			"title": "Golden Letters",
+			"year": 1997,
+			"formats": [
+				{
+					"name": "CD",
+					"qty": "1",
+					"descriptions": [
+						"Album"
+					]
+				}
+			],
+			"labels": [
+				{
+					"name": "Mock Label 1",
+					"catno": "ML-311",
+					"entity_type": "1",
+					"entity_type_name": "Label",
+					"id": 5001,
+					"resource_url": "https://api.discogs.com/labels/5001"
+				}
+			],
+			"artists": [
+				{
+					"name": "Cocteau Twins",
+					"anv": "",
+					"join": "",
+					"role": "",
+					"tracks": "",
+					"id": 7001,
+					"resource_url": "https://api.discogs.com/artists/7001"
+				}
+			],
+			"genres": [
+				"Electronic"
+			],
+			"styles": [
+				"Indie Rock"
+			]
+		}
+	}
+]

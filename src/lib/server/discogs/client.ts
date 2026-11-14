@@ -1,7 +1,7 @@
 // The only module that talks to api.discogs.com. Relative imports only: a separate cron Worker
 // imports this folder, so bindings arrive as parameters, never via $app/* or cloudflare:workers.
 import { decrypt } from '../crypto';
-import { MOCK_VERIFIER, createMockFetch } from './mock';
+import { MOCK_VERIFIER, createMockFetch, type MockFail } from './mock';
 
 export const USER_AGENT = 'DiscLens/1.0 +https://toolcraftweb.com/disclens';
 const BASE = 'https://api.discogs.com';
@@ -129,6 +129,8 @@ export function createDiscogsClient(
 export interface ClientOptions extends Transport {
 	/** Mock mode only: make every call fail with this status. */
 	mockStatus?: number;
+	/** Mock mode only: make one page of the collection or wantlist fail. */
+	mockFail?: MockFail;
 }
 
 export async function clientFor(
@@ -142,7 +144,7 @@ export async function clientFor(
 		consumerKey: env.DISCOGS_CONSUMER_KEY,
 		consumerSecret: env.DISCOGS_CONSUMER_SECRET,
 		token,
-		fetch: mock ? createMockFetch(opts.mockStatus) : opts.fetch,
+		fetch: mock ? createMockFetch(opts.mockStatus, opts.mockFail) : opts.fetch,
 		sleep: opts.sleep
 	});
 }

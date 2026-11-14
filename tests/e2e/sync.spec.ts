@@ -1,0 +1,111 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Mock mode: the sync reads the fixture collection of "mockuser" (150 items over 2 pages of 100, a wantlist
+// of 12). Playwright runs one spec file at a time (workers: 1), so user 9001 is never deleted by the auth
+// specs while a sync spec is using it; every test removes the account again when it is done.
+test.describe.configure({ mode: 'serial' });
+
+test.beforeEach(async ({ context }) => {
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+});
+
+test.afterEach(async ({ page }) => {
+	await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } });
+});
+
+/** Slows every step (1.2 s) so the intermediate status lines can be observed. */
+async function slowSteps(page: Page, extraHeaders: () => Record<string, string> = () => ({})) {
+	await page.route('**/api/sync/step', async (route) => {
+		await new Promise((r) => setTimeout(r, 1200));
+		await route.continue({ headers: { ...route.request().headers(), ...extraHeaders() } });
+	});
+}
+
+/** Remembers every distinct text the status line shows, so a short-lived line cannot be missed by polling. */
+async function recordStatuses(page: Page) {
+	await page.addInitScript(() => {
+		const seen: string[] = [];
+		(window as unknown as { __statuses: string[] }).__statuses = seen;
+		new MutationObserver(() => {
+			const t = document.querySelector('[data-testid="sync-status"]')?.textContent?.trim();
+			if (t && seen.at(-1) !== t) seen.push(t);
+		}).observe(document, { subtree: true, childList: true, characterData: true });
+	});
+}
+const statuses = (page: Page) => page.evaluate(() => (window as unknown as { __statuses: string[] }).__statuses);
+
+async function mockLogin(page: Page) {
+	await page.goto('/disclens');
+	await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
+}
+
+async function expectDashboardSynced(page: Page) {
+	await page.goto('/disclens/dashboard');
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('150');
+	await expect(page.getByTestId('sidebar-rail')).not.toContainText('Ainda não sincronizado');
+}
+
+test('login auto-starts the sync, shows page progress and ends with the collection loaded', async ({ page }) => {
+	await slowSteps(page);
+	await recordStatuses(page);
+	await mockLogin(page);
+	const status = page.getByTestId('sync-status');
+	await expect(page.getByTestId('sync-progress')).toBeVisible();
+	await expect(page.getByTestId('sync-button')).toHaveText('Sincronizando…');
+	await expect(page.getByTestId('sync-button')).toBeDisabled();
+	await expect(status).toHaveText('Sincronização concluída', { timeout: 20_000 });
+	const seen = await statuses(page);
+	expect(seen[0]).toBe('Pastas');
+	expect(seen.at(-1)).toBe('Sincronização concluída');
+	expect(seen).toEqual(expect.arrayContaining(['Coleção: página 2 de 2', 'Wantlist', 'Valor da coleção']));
+	await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+	await expect(page.getByTestId('sync-button')).toHaveText('Sincronizar dados');
+	await expect(page.getByTestId('sync-button')).toBeEnabled();
+	await expect(page).toHaveURL(/\/disclens\/settings$/); // ?sync=1 is gone from the address
+	await expectDashboardSynced(page);
+});
+
+test('an injected 500 on collection page 2 shows the error and "Tentar de novo" resumes', async ({ page }) => {
+	await slowSteps(page, () => ({ 'x-mock-discogs-fail': 'collection:2:500' }));
+	await mockLogin(page);
+	await expect(page.getByTestId('sync-status')).toHaveText('Discogs não respondeu. Tente de novo.');
+	const retry = page.getByTestId('sync-retry');
+	await expect(retry).toBeVisible();
+	await expect(page.getByTestId('sync-button')).toBeEnabled();
+	await page.unroute('**/api/sync/step');
+	await retry.click();
+	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 15_000 });
+	await expect(retry).toBeHidden();
+	await expectDashboardSynced(page);
+});
+
+test('a second run from the button starts over and finishes again', async ({ page }) => {
+	await mockLogin(page);
+	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 15_000 });
+	// A second run from the button starts from scratch and finishes again.
+	await page.getByTestId('sync-button').click();
+	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 15_000 });
+});
+
+test('the endpoint needs a same-origin Origin header and a stored token', async ({ page, context }) => {
+	// Seed user "demo" (dev fallback): signed in, but without a Discogs token.
+	await context.addCookies([{ name: 'dl_dev_user', value: '1', domain: 'localhost', path: '/' }]);
+	expect((await page.request.post('/disclens/api/sync/step')).status()).toBe(403);
+	const foreign = await page.request.post('/disclens/api/sync/step', { headers: { origin: 'https://evil.example' } });
+	expect(foreign.status()).toBe(403);
+	const noToken = await page.request.post('/disclens/api/sync/step', { headers: { origin: 'http://localhost:4173' } });
+	expect(noToken.status()).toBe(409);
+	expect(await noToken.json()).toEqual({ error: 'no_token' });
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+	const anon = await page.request.post('/disclens/api/sync/step', { headers: { origin: 'http://localhost:4173' } });
+	expect(anon.status()).toBe(401);
+});
+
+test('a user without a token sees a hint instead of a progress bar', async ({ page, context }) => {
+	await context.addCookies([{ name: 'dl_dev_user', value: '1', domain: 'localhost', path: '/' }]);
+	await page.goto('/disclens/settings');
+	await page.getByTestId('sync-button').click();
+	await expect(page.getByTestId('sync-no-token')).toContainText('Conecte-se com o Discogs');
+	await expect(page.getByTestId('sync-progress')).toBeHidden();
+	await expect(page.getByTestId('sync-button')).toBeEnabled();
+});

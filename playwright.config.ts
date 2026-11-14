@@ -4,6 +4,8 @@ const PORT = 4173;
 
 export default defineConfig({
 	testDir: 'tests/e2e',
+	// The auth and sync specs share the mock user (id 9001) and one local D1: run spec files one at a time.
+	workers: 1,
 	use: { baseURL: `http://localhost:${PORT}`, locale: 'pt-BR' },
 	projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
 	webServer: {

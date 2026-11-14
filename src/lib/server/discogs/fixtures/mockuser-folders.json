@@ -1,0 +1,22 @@
+{
+	"folders": [
+		{
+			"id": 0,
+			"name": "All",
+			"count": 150,
+			"resource_url": "https://api.discogs.com/users/mockuser/collection/folders/0"
+		},
+		{
+			"id": 1,
+			"name": "Uncategorized",
+			"count": 75,
+			"resource_url": "https://api.discogs.com/users/mockuser/collection/folders/1"
+		},
+		{
+			"id": 2,
+			"name": "Favorites",
+			"count": 75,
+			"resource_url": "https://api.discogs.com/users/mockuser/collection/folders/2"
+		}
+	]
+}

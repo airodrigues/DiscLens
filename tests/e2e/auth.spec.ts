@@ -11,7 +11,8 @@ test.beforeEach(async ({ context }) => {
 async function mockLogin(page: Page) {
 	await page.goto('/disclens');
 	await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
-	await expect(page).toHaveURL(/\/disclens\/settings\?sync=1$/);
+	// The settings page drops ?sync=1 from the address once it starts the sync.
+	await expect(page).toHaveURL(/\/disclens\/settings(\?sync=1)?$/);
 }
 
 test('mock login lands on settings with the mock username and secure cookies', async ({ page, context }) => {

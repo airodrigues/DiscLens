@@ -1,0 +1,261 @@
+import { env } from 'cloudflare:workers';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { getCollection, getCounts, getFolders, getCollectionValue, getWants } from '../../src/lib/server/db/library';
+import { getSyncState } from '../../src/lib/server/db/sync';
+import { upsertUser } from '../../src/lib/server/db/users';
+import {
+	DiscogsError,
+	createDiscogsClient,
+	type DiscogsClient
+} from '../../src/lib/server/discogs/client';
+import { createMockFetch, forcedMockFail, parseMockFail } from '../../src/lib/server/discogs/mock';
+import { runSyncStep, SyncBusyError, type SyncProgress } from '../../src/lib/server/sync';
+import type { User } from '../../src/lib/types';
+import { migrate } from './helpers';
+
+const db = env.DB;
+const user: User = { id: 9001, username: 'mockuser', currency: 'BRL', locale: 'pt' };
+
+const mockClient = (): DiscogsClient =>
+	createDiscogsClient({ consumerKey: 'k', consumerSecret: 's', fetch: createMockFetch() });
+
+/** The fixture-backed client with hooks: `before` may throw, `after` may edit the parsed response. */
+function hooked(
+	before?: (path: string, query?: Record<string, string | number>) => void,
+	after?: (path: string, data: any) => void
+): DiscogsClient {
+	const base = mockClient();
+	return {
+		async get<T>(path: string, query?: Record<string, string | number>) {
+			before?.(path, query);
+			const res = await base.get<T>(path, query);
+			after?.(path, res.data);
+			return res;
+		}
+	};
+}
+
+const failOnce = (match: (path: string, q?: Record<string, string | number>) => boolean, make: () => unknown) => {
+	let done = false;
+	return (path: string, q?: Record<string, string | number>) => {
+		if (!done && match(path, q)) {
+			done = true;
+			throw make();
+		}
+	};
+};
+const isCollectionPage = (n: number) => (p: string, q?: Record<string, string | number>) =>
+	p.endsWith('/collection/folders/0/releases') && q?.page === n;
+
+async function syncToDone(client: DiscogsClient, max = 20): Promise<SyncProgress[]> {
+	const seen: SyncProgress[] = [];
+	for (let i = 0; i < max; i++) {
+		const p = await runSyncStep(db, client, user);
+		seen.push(p);
+		if (p.phase === 'done' || p.error) break;
+	}
+	return seen;
+}
+
+const n = async (sql: string) => (await db.prepare(sql).first<{ n: number }>())!.n;
+
+beforeAll(() => migrate(db));
+beforeEach(async () => {
+	await db.batch([db.prepare('DELETE FROM users'), db.prepare('DELETE FROM releases')]);
+	await upsertUser(db, { id: user.id, username: user.username, currency: 'BRL', tokenEnc: 'x' });
+});
+
+describe('full sync against the fixtures', () => {
+	it('walks folders, 2 collection pages, 1 wants page and the value, then is done', async () => {
+		const steps = await syncToDone(mockClient());
+		expect(steps.map((s) => `${s.phase}:${s.page}/${s.pages}`)).toEqual([
+			'collection:1/null',
+			'collection:2/2',
+			'wants:1/null',
+			'value:1/null',
+			'done:1/null'
+		]);
+		expect(steps.every((s) => s.error === null)).toBe(true);
+		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect(await getFolders(db, user.id)).toHaveLength(2);
+		expect(await getCollectionValue(db, user.id)).toEqual({
+			minimum: 'R$ 1.200,00',
+			median: 'R$ 3.400,00',
+			maximum: 'R$ 9.800,00'
+		});
+		const u = await db.prepare('SELECT last_sync_at FROM users WHERE id = ?').bind(user.id).first<{ last_sync_at: string }>();
+		expect(u!.last_sync_at).toBeTruthy();
+		expect(await getSyncState(db, user.id)).toMatchObject({ phase: 'done', error: null });
+	});
+
+	it('keeps one row per collection instance of the same release', async () => {
+		await syncToDone(mockClient());
+		const { results } = await db
+			.prepare('SELECT instance_id FROM collection_items WHERE release_id = 500000 ORDER BY instance_id')
+			.all<{ instance_id: number }>();
+		expect(results.map((r) => r.instance_id)).toEqual([7000000, 7000149]);
+		expect(await n('SELECT COUNT(*) AS n FROM releases WHERE id BETWEEN 500000 AND 500149')).toBe(149);
+	});
+
+	it('normalizes releases and writes search_text so accent-less search finds them', async () => {
+		await syncToDone(mockClient());
+		const find = async (q: string) => (await getCollection(db, user.id, { q })).items.map((i) => i.id);
+		expect(await find('cancao do mar')).toEqual([500005]);
+		expect(await find('bjork')).toEqual([500006]);
+		expect(await find('nirvana')).toEqual([500003]);
+		const { items } = await getCollection(db, user.id, { q: 'cancao' });
+		expect(items[0]).toMatchObject({ title: 'Canção do Mar', artist: 'Zé Ramalho', format: expect.any(String) });
+		const rows = await db
+			.prepare('SELECT id, artist, year, thumb, master_id, label, format_text FROM releases WHERE id IN (500001, 500002, 500003, 500004)')
+			.all<{ id: number; artist: string; year: number | null; thumb: string | null; master_id: number | null; label: string | null; format_text: string }>();
+		const by = Object.fromEntries(rows.results.map((r) => [r.id, r]));
+		expect(by[500001]).toMatchObject({ year: null, master_id: null });
+		expect(by[500002].artist).toBe('Caetano Veloso, Gal Costa');
+		expect(by[500003].artist).toBe('Nirvana');
+		expect(by[500004].thumb).toBeNull();
+		expect(by[500001].label).toMatch(/^Mock Label/);
+		expect(by[500001].format_text).toMatch(/^(Vinyl|CD|Cassette)/);
+	});
+
+	it('syncs the wantlist with the item date_added', async () => {
+		await syncToDone(mockClient());
+		const wants = await getWants(db, user.id, 'BRL');
+		expect(wants).toHaveLength(12);
+		expect(wants.every((w) => /^\d{4}-\d\d-\d\dT/.test(w.dateAdded))).toBe(true);
+	});
+});
+
+describe('upsert rules', () => {
+	it('never overwrites country or enriched_at on a re-sync, but refreshes the rest', async () => {
+		await syncToDone(mockClient());
+		await db
+			.prepare("UPDATE releases SET country = 'Brazil', enriched_at = '2026-01-01T00:00:00Z', title = 'Old title' WHERE id = 500010")
+			.run();
+		await syncToDone(mockClient());
+		const r = await db
+			.prepare('SELECT country, enriched_at, title, search_text FROM releases WHERE id = 500010')
+			.first<{ country: string; enriched_at: string; title: string; search_text: string }>();
+		expect(r!.country).toBe('Brazil');
+		expect(r!.enriched_at).toBe('2026-01-01T00:00:00Z');
+		expect(r!.title).not.toBe('Old title');
+		expect(r!.search_text).toContain(r!.title.toLowerCase());
+	});
+});
+
+describe('errors and resuming', () => {
+	it('page 2 failing with 500 keeps phase and page, keeps page 1, and the next call resumes there', async () => {
+		const client = hooked(failOnce(isCollectionPage(2), () => new DiscogsError(500, 'boom secret-text')));
+		const first = await syncToDone(client);
+		const failed = first.at(-1)!;
+		expect(failed).toEqual({ phase: 'collection', page: 2, pages: 2, error: 'discogs_unavailable' });
+		expect(JSON.stringify(failed)).not.toContain('secret-text');
+		expect(await getCounts(db, user.id)).toMatchObject({ collection: 100 });
+		expect(await getSyncState(db, user.id)).toMatchObject({ phase: 'collection', page: 2, error: 'discogs_unavailable' });
+		const rest = await syncToDone(client);
+		expect(rest[0]).toMatchObject({ phase: 'wants', error: null }); // page 2 retried and passed
+		expect(rest.at(-1)).toMatchObject({ phase: 'done', error: null });
+		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+	});
+
+	it.each([
+		[new DiscogsError(429, 'x'), 'rate_limited'],
+		[new DiscogsError(503, 'x'), 'discogs_unavailable'],
+		[new DiscogsError(401, 'x'), 'unauthorized'],
+		[new DiscogsError(404, 'x'), 'unknown'],
+		[new TypeError('fetch failed'), 'discogs_unavailable']
+	])('maps %o to %s', async (err, code) => {
+		const p = await runSyncStep(db, hooked(() => { throw err; }), user);
+		expect(p).toEqual({ phase: 'folders', page: 1, pages: null, error: code });
+		expect((await getSyncState(db, user.id))!.error).toBe(code);
+	});
+
+	it('clears the error on the next call', async () => {
+		await runSyncStep(db, hooked(() => { throw new DiscogsError(429, 'x'); }), user);
+		const p = await runSyncStep(db, mockClient(), user);
+		expect(p).toEqual({ phase: 'collection', page: 1, pages: null, error: null });
+	});
+
+	it('a failure while writing is reported as unknown without raw text', async () => {
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/collection/folders')) data.folders = [{ id: 1, name: 'A', count: 1 }, { id: 1, name: 'dup', count: 1 }];
+		});
+		const p = await runSyncStep(db, client, user);
+		expect(p.error).toBe('unknown');
+		expect(await getFolders(db, user.id)).toEqual([]); // the batch rolled back
+	});
+});
+
+describe('stale items', () => {
+	it('removes an item that left Discogs only when its phase completes; an interrupted sync deletes nothing', async () => {
+		await syncToDone(mockClient());
+		const dropped = (path: string, data: any) => {
+			if (path.endsWith('/collection/folders/0/releases'))
+				data.releases = data.releases.filter((i: any) => i.instance_id !== 7000005);
+			if (path.endsWith('/wants')) data.wants = data.wants.filter((i: any) => i.id !== 600003);
+		};
+		const failPage2 = failOnce(isCollectionPage(2), () => new DiscogsError(500, 'x'));
+		const client = hooked(failPage2, dropped);
+
+		await runSyncStep(db, client, user); // folders
+		await runSyncStep(db, client, user); // collection page 1, item already gone from Discogs
+		expect(await n('SELECT COUNT(*) AS n FROM collection_items WHERE instance_id = 7000005')).toBe(1);
+		const failed = await runSyncStep(db, client, user); // page 2 fails
+		expect(failed.error).toBe('discogs_unavailable');
+		expect(await n('SELECT COUNT(*) AS n FROM collection_items')).toBe(150);
+
+		const last = await syncToDone(client);
+		expect(last.at(-1)!.phase).toBe('done');
+		expect(await n('SELECT COUNT(*) AS n FROM collection_items')).toBe(149);
+		expect(await n('SELECT COUNT(*) AS n FROM collection_items WHERE instance_id = 7000005')).toBe(0);
+		expect(await n('SELECT COUNT(*) AS n FROM wants')).toBe(11);
+		expect(await n('SELECT COUNT(*) AS n FROM releases WHERE id = 500005')).toBe(1); // releases are shared, kept
+	});
+});
+
+describe('concurrency guard', () => {
+	it('refuses a second step while the lock is fresh and lets a stale lock through', async () => {
+		await runSyncStep(db, mockClient(), user); // creates the row
+		const now = new Date();
+		await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(now.toISOString(), user.id).run();
+		await expect(runSyncStep(db, mockClient(), user)).rejects.toBeInstanceOf(SyncBusyError);
+		const stale = new Date(now.getTime() - 11_000).toISOString();
+		await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stale, user.id).run();
+		expect((await runSyncStep(db, mockClient(), user)).phase).toBe('collection');
+	});
+
+	it('two simultaneous first steps: exactly one wins', async () => {
+		const results = await Promise.allSettled([
+			runSyncStep(db, mockClient(), user),
+			runSyncStep(db, mockClient(), user)
+		]);
+		expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+		const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+		expect(rejected.reason).toBeInstanceOf(SyncBusyError);
+	});
+
+	it('does not hold the lock after an error, so retrying right away works', async () => {
+		await runSyncStep(db, hooked(() => { throw new DiscogsError(500, 'x'); }), user);
+		await expect(runSyncStep(db, mockClient(), user)).resolves.toMatchObject({ error: null });
+	});
+});
+
+describe('mock failure injection', () => {
+	it('parses the spec and ignores it unless mock mode is on', () => {
+		expect(parseMockFail('collection:2:500')).toEqual({ kind: 'collection', page: 2, status: 500 });
+		expect(parseMockFail('wants:1:429')).toEqual({ kind: 'wants', page: 1, status: 429 });
+		expect(parseMockFail('collection:2:200')).toBeUndefined();
+		expect(parseMockFail('junk')).toBeUndefined();
+		expect(forcedMockFail('1', 'collection:2:500')).toBeDefined();
+		expect(forcedMockFail(undefined, 'collection:2:500')).toBeUndefined();
+		expect(forcedMockFail('0', 'collection:2:500')).toBeUndefined();
+	});
+
+	it('makes only the chosen page fail', async () => {
+		const f = createMockFetch(undefined, parseMockFail('collection:2:500'));
+		const client = createDiscogsClient({ consumerKey: 'k', consumerSecret: 's', fetch: f });
+		const path = '/users/mockuser/collection/folders/0/releases';
+		await expect(client.get(path, { per_page: 100, page: 1 })).resolves.toBeTruthy();
+		await expect(client.get(path, { per_page: 100, page: 2 })).rejects.toMatchObject({ status: 500 });
+		await expect(client.get('/users/mockuser/wants', { per_page: 100, page: 1 })).resolves.toBeTruthy();
+	});
+});
