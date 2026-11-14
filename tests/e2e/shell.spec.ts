@@ -63,12 +63,14 @@ test('first visit with English Accept-Language lands on /en', async ({ browser }
 
 test('primary link keeps a readable label on hover', async ({ page, context }) => {
 	await context.addCookies([{ name: 'dl_dev_user', value: '0', url: 'http://localhost:4173' }]);
+	// Reduced motion makes colour transitions instant; otherwise the first poll reads the
+	// pre-transition colour and the test cannot fail.
+	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/disclens');
 	const link = page.getByRole('link', { name: /Conectar com Discogs/ });
 	await link.hover();
-	const { color, background } = await link.evaluate((el) => {
-		const s = getComputedStyle(el);
-		return { color: s.color, background: s.backgroundColor };
-	});
-	expect(color).not.toBe(background);
+	// Wait until the hover styles are actually applied (hover:brightness-110) before reading colours.
+	await expect(link).toHaveCSS('filter', 'brightness(1.1)');
+	await expect(link).toHaveCSS('color', 'rgb(13, 13, 12)');
+	await expect(link).toHaveCSS('background-color', 'rgb(255, 200, 61)');
 });
