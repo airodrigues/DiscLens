@@ -34,8 +34,10 @@ body {
 	font-family: var(--font-sans);
 }
 
-a:hover {
-	color: var(--color-accent);
+@layer base {
+	a:hover {
+		color: var(--color-accent);
+	}
 }
 
 :focus-visible {

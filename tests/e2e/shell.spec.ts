@@ -60,3 +60,15 @@ test('first visit with English Accept-Language lands on /en', async ({ browser }
 	await expect(page.getByRole('link', { name: /Connect with Discogs/ })).toBeVisible();
 	await ctx.close();
 });
+
+test('primary link keeps a readable label on hover', async ({ page, context }) => {
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', url: 'http://localhost:4173' }]);
+	await page.goto('/disclens');
+	const link = page.getByRole('link', { name: /Conectar com Discogs/ });
+	await link.hover();
+	const { color, background } = await link.evaluate((el) => {
+		const s = getComputedStyle(el);
+		return { color: s.color, background: s.backgroundColor };
+	});
+	expect(color).not.toBe(background);
+});
