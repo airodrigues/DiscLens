@@ -58,6 +58,30 @@ test('logout returns to landing and protected pages then redirect there', async 
 	await expect(page).toHaveURL(/\/disclens\/?$/);
 });
 
+test('logging out while a sync step is in flight never ends at ?auth=expired', async ({ page }) => {
+	// Order the race: the first sync step is held until the server has destroyed the session, and the logout
+	// redirect is held a moment longer, so the step's 401 reaches the page before the redirect commits.
+	let step = 0;
+	let sessionDestroyed!: () => void;
+	const destroyed = new Promise<void>((r) => (sessionDestroyed = r));
+	await page.route('**/api/sync/step', async (route) => {
+		if (step++ === 0) await destroyed;
+		await route.continue().catch(() => {});
+	});
+	await page.route('**/auth/logout', async (route) => {
+		const response = await route.fetch({ maxRedirects: 0 });
+		sessionDestroyed();
+		await new Promise((r) => setTimeout(r, 1500));
+		await route.fulfill({ response }).catch(() => {});
+	});
+	await mockLogin(page);
+	await expect.poll(() => step).toBeGreaterThan(0);
+	await page.getByTestId('settings-session').getByRole('button', { name: 'Sair' }).click();
+	await expect(page).toHaveURL(/\/disclens\/?$/, { timeout: 10_000 });
+	await page.waitForTimeout(1000);
+	await expect(page).toHaveURL(/\/disclens\/?$/);
+});
+
 test('GET on the logout route is refused and keeps the session', async ({ page }) => {
 	await mockLogin(page);
 	const res = await page.request.get('/disclens/auth/logout', { maxRedirects: 0 });

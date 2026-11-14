@@ -36,6 +36,13 @@
 	const BUSY_TRIES = 30;
 	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+	// Aborted when the user logs out, deletes the account or leaves the page: the loop then stops and ignores any
+	// answer (a 401 caused by our own logout must never navigate to ?auth=expired).
+	let syncAbort: AbortController | undefined;
+	function stopSync() {
+		syncAbort?.abort();
+	}
+
 	function record(p: Progress) {
 		progress = p;
 		if (p.phase === 'collection' && p.pages !== null) collectionPages = p.pages;
@@ -59,6 +66,9 @@
 	}
 
 	async function runSync() {
+		syncAbort?.abort();
+		const abort = (syncAbort = new AbortController());
+		const stopped = () => abort.signal.aborted;
 		running = true;
 		started = true;
 		if (!errorCode) {
@@ -73,7 +83,8 @@
 		let busyTries = 0;
 		try {
 			for (;;) {
-				const res = await fetch(resolve('/api/sync/step'), { method: 'POST' });
+				const res = await fetch(resolve('/api/sync/step'), { method: 'POST', signal: abort.signal });
+				if (stopped()) return;
 				if (res.status === 401) {
 					window.location.assign(`${href('/')}?auth=expired`);
 					return;
@@ -88,10 +99,12 @@
 					// busy: another step (another tab) is running; wait and ask again.
 					if (++busyTries > BUSY_TRIES) throw new Error('busy');
 					await sleep(BUSY_WAIT_MS);
+					if (stopped()) return;
 					continue;
 				}
 				if (!res.ok) throw new Error(String(res.status));
 				const p = (await res.json()) as Progress;
+				if (stopped()) return;
 				record(p);
 				if (p.error) {
 					errorCode = p.error;
@@ -104,9 +117,9 @@
 				}
 			}
 		} catch {
-			errorCode = 'unknown';
+			if (!stopped()) errorCode = 'unknown';
 		} finally {
-			running = false;
+			if (syncAbort === abort) running = false;
 		}
 	}
 
@@ -118,6 +131,7 @@
 			replaceState(url, {});
 			void runSync();
 		}
+		return stopSync;
 	});
 
 	const statusText = $derived.by(() => {
@@ -147,6 +161,7 @@
 	let deleteFailed = $state(false);
 
 	async function deleteAccount() {
+		stopSync();
 		deleting = true;
 		deleteFailed = false;
 		try {
@@ -250,7 +265,7 @@
 
 	<section data-testid="settings-session" aria-labelledby="settings-session-title" class={section}>
 		<h2 id="settings-session-title" class="m-0"><MonoLabel>{m.settings_session_label()}</MonoLabel></h2>
-		<form method="POST" action={href('/auth/logout')}>
+		<form method="POST" action={href('/auth/logout')} onsubmit={stopSync}>
 			<Button variant="outline" type="submit">{m.settings_sign_out()}</Button>
 		</form>
 	</section>
