@@ -10,36 +10,57 @@
 		event.preventDefault();
 		setLocale(locale);
 	}
+
+	const features = $derived([
+		{ title: m.landing_f1_title(), body: m.landing_f1_body() },
+		{ title: m.landing_f2_title(), body: m.landing_f2_body() },
+		{ title: m.landing_f3_title(), body: m.landing_f3_body() }
+	]);
 </script>
 
 <svelte:head><title>DiscLens</title></svelte:head>
 
-<main class="mx-auto flex min-h-screen max-w-[640px] flex-col justify-center gap-8 px-5 py-10">
+<main class="mx-auto flex min-h-screen w-full max-w-[720px] flex-col justify-center gap-10 px-5 py-10 lg:py-16">
 	<div class="flex items-center gap-2.5">
 		<Logo />
 		<span class="text-[20px] font-extrabold tracking-[-0.02em]">DiscLens</span>
 	</div>
-	<h1 class="m-0 text-[40px] leading-none font-extrabold tracking-[-0.03em] lg:text-[56px]">
-		DiscLens
+	<h1 class="m-0 text-[40px] leading-none font-extrabold tracking-[-0.03em] lg:text-[64px]">
+		{m.landing_title()}
 	</h1>
-	<p class="m-0 max-w-prose text-[18px] text-muted">{m.landing_tagline()}</p>
-	<div>
+	<p class="m-0 max-w-[56ch] text-[18px] leading-normal text-muted">{m.landing_lead()}</p>
+	<div class="flex flex-col items-start gap-3">
 		<Button variant="primary" href={href('/auth/login')}>{m.landing_login()}</Button>
+		<p class="m-0 font-mono text-[12px] leading-normal text-muted">{m.landing_readonly()}</p>
 	</div>
-	<nav aria-label={m.language()} class="flex gap-2 border-t border-line pt-4 font-mono text-[12px]">
-		{#each locales as locale (locale)}
-			<a
-				href={localizeHref(page.url.pathname, { locale })}
-				hreflang={locale}
-				aria-current={getLocale() === locale ? 'true' : undefined}
-				onclick={(e) => switchTo(e, locale)}
-				class="flex min-h-11 min-w-11 items-center justify-center uppercase no-underline {getLocale() ===
-				locale
-					? 'text-accent'
-					: 'text-ink'}"
-			>
-				{locale}
-			</a>
+	<ol data-testid="landing-features" class="m-0 flex list-none flex-col border-t border-line p-0">
+		{#each features as feature, i (i)}
+			<li class="grid grid-cols-[auto_1fr] gap-x-5 border-b border-line py-5">
+				<span class="font-mono text-[12px] leading-[1.7] text-muted">0{i + 1}</span>
+				<div class="flex flex-col gap-1">
+					<span class="text-[16px] font-semibold">{feature.title}</span>
+					<span class="text-[15px] leading-normal text-muted">{feature.body}</span>
+				</div>
+			</li>
 		{/each}
-	</nav>
+	</ol>
+	<footer class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+		<nav aria-label={m.language()} class="flex gap-2 font-mono text-[12px]">
+			{#each locales as locale (locale)}
+				<a
+					href={localizeHref(page.url.pathname, { locale })}
+					hreflang={locale}
+					aria-current={getLocale() === locale ? 'true' : undefined}
+					onclick={(e) => switchTo(e, locale)}
+					class="flex min-h-11 min-w-11 items-center justify-center uppercase no-underline {getLocale() ===
+					locale
+						? 'text-accent'
+						: 'text-ink'}"
+				>
+					{locale}
+				</a>
+			{/each}
+		</nav>
+		<p class="m-0 font-mono text-[12px] text-muted">{m.landing_credit()}</p>
+	</footer>
 </main>
