@@ -74,6 +74,9 @@
 			if (!video || !stream) return;
 			video.srcObject = stream;
 			await video.play().catch(() => {});
+			// Disposed while play() was pending: onMount's cleanup already ran, so no timer may be created now.
+			if (disposed) return stopCamera();
+			if (timer) clearInterval(timer);
 			let busy = false;
 			timer = setInterval(async () => {
 				if (busy || !video || video.readyState < 2) return;
