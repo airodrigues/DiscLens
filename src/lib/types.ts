@@ -64,3 +64,10 @@ export interface CollectionFilter {
 	/** 1-based. */
 	page?: number;
 }
+
+/** A wantlist item worth flagging, with why. `dropPct` is set for reason 'drop'. */
+export interface Deal {
+	want: WantItem;
+	reason: 'drop' | 'lowest' | 'back';
+	dropPct: number | null;
+}

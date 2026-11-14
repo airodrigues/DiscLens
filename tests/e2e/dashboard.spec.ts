@@ -1,0 +1,69 @@
+import { expect, test } from '@playwright/test';
+
+// The Playwright webServer runs with DEV_USER_ID=1 (user "demo", 60 items); user 2 is empty.
+test('dashboard shows totals, value and every breakdown section', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/disclens/dashboard');
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('60');
+	await expect(page.getByText('R$ 86.400,00')).toBeVisible();
+	await expect(page.getByText('R$ 52.100,00')).toBeVisible();
+	await expect(page.getByText('R$ 141.900,00')).toBeVisible();
+	for (const name of ['Por década', 'Por gênero', 'Formatos', 'Países de prensagem']) {
+		await expect(page.getByRole('heading', { name })).toBeVisible();
+	}
+	await expect(page.getByRole('heading', { name: 'Oportunidades na wantlist' })).toBeVisible();
+	for (const img of await page.getByRole('img').all()) {
+		expect(((await img.getAttribute('aria-label')) ?? '').length).toBeGreaterThan(0);
+	}
+	const text = await page.locator('main').innerText();
+	expect(text).not.toMatch(/NaN|undefined|null/);
+});
+
+test('"Sortear outro" keeps a non-empty pick', async ({ page }) => {
+	await page.goto('/disclens/dashboard');
+	const title = page.getByTestId('pick-title');
+	await expect(title).not.toBeEmpty();
+	const responded = page.waitForResponse((r) => r.url().includes('/api/random') && r.ok());
+	await page.getByRole('button', { name: 'Sortear outro' }).click();
+	await responded;
+	await expect(title).not.toBeEmpty();
+});
+
+test('GET /api/random returns an item for the user and 401 when logged out', async ({
+	request,
+	context
+}) => {
+	const ok = await request.get('/disclens/api/random');
+	expect(ok.status()).toBe(200);
+	expect((await ok.json()).title).toBeTruthy();
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', url: 'http://localhost:4173' }]);
+	const denied = await context.request.get('/disclens/api/random');
+	expect(denied.status()).toBe(401);
+});
+
+test('no horizontal scroll at 390px', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/disclens/dashboard');
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('60');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+});
+
+test('english dashboard uses English headings', async ({ page }) => {
+	await page.goto('/disclens/en/dashboard');
+	await expect(page.getByRole('heading', { name: 'By decade' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('records');
+});
+
+test('user without items sees the empty state and no NaN', async ({ page, context }) => {
+	await context.addCookies([{ name: 'dl_dev_user', value: '2', url: 'http://localhost:4173' }]);
+	await page.goto('/disclens/dashboard');
+	await expect(page.getByRole('main').getByRole('link', { name: /configurações|settings/i })).toHaveAttribute(
+		'href',
+		/\/settings$/
+	);
+	await expect(page.getByRole('heading', { name: 'Por década' })).toHaveCount(0);
+	const text = await page.locator('main').innerText();
+	expect(text).not.toMatch(/NaN|undefined|null/);
+});
