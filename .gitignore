@@ -1,0 +1,7 @@
+node_modules
+.svelte-kit
+.wrangler
+.dev.vars
+test-results
+playwright-report
+.superpowers
