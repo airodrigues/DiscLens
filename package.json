@@ -14,6 +14,7 @@
 		"check": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"test": "vitest run --passWithNoTests",
 		"e2e": "playwright test",
+		"shots": "node scripts/screenshots.mjs",
 		"db:migrate:local": "wrangler d1 migrations apply DB --local",
 		"db:seed:local": "wrangler d1 execute DB --local --file seed/dev.sql",
 		"db:seed:gen": "node scripts/gen-seed.mjs"
