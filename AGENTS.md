@@ -75,6 +75,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Checkpoint 3 — revisão final (visual e textos aprovados)
 - [x] Revisão do branch inteiro e leva de correções
 - [ ] Tarefa 15 — Publicação (só com autorização do dono)
+- [x] Painel v2 — mapa de prensagem, paleta nova, gráficos coloridos (2026-11-15)
 
 ## Decisões já tomadas fora do plano
 
@@ -111,20 +112,15 @@ Todas as tarefas de implementação, os três checkpoints e a revisão do branch
 
 E-mail de contato do produto, quando for exibido em algum lugar: `contact@toolcraftweb.com`. Os commits usam o e-mail pessoal do dono (decisão dele).
 
-## Próximo trabalho: redesenho do painel (pedido do dono em 2026-11-15)
+## Painel v2 (redesenho pedido pelo dono em 2026-11-15) — implementado
 
-O dono testou com a conta real e achou que o painel "não pegou 100%". A direção A continua, mas ele quer o painel mais rico. Mockup v2 feito em 2026-11-15, aguardando aprovação do dono: https://claude.ai/artifact/JoTfZGgDL6zwuCCiSDjes1 (painel desktop, mapa no celular, paleta nova, componente do mapa). Ainda NÃO implementado. Fluxo: primeiro mockup (artifact) para ele aprovar, depois plano curto, depois implementação por subagentes baratos.
+Mockup aprovado pelo dono: https://claude.ai/artifact/JoTfZGgDL6zwuCCiSDjes1 (cópia em `docs/design/mockups/painel-v2/`). Plano: `docs/superpowers/plans/2026-11-15-painel-v2.md`. Diário: `.superpowers/sdd/2026-11-15-painel-v2/progress.md`.
 
-Pedidos dele, nas palavras dele:
-- Uma seção com mapa-múndi na tela inicial, pintando os países "de onde são as bandas da minha coleção": quanto mais, mais forte a cor; ao passar o mouse ou tocar no país, aparece o número.
-- Fundo cinza bem escuro em vez de preto.
-- Barras mais coloridas ("estão todas brancas").
-
-Pontos já levantados para o desenho:
-- DECIDIDO pelo dono: o mapa usa o país de PRENSAGEM do disco (`releases.country`, preenchido pela tarefa agendada), porque a API do Discogs não tem o país de origem do artista. A tela precisa dizer isso claramente (título e uma linha de explicação, em pt e en). Origem do artista por outra fonte (MusicBrainz) fica fora por enquanto.
-- O Discogs usa nomes como "UK", "US", "Europe", "USSR", "Yugoslavia": é preciso uma tabela nome → código ISO e uma lista ao lado do mapa para o que não é um país atual (Europe, Worldwide, países extintos) e para leitura sem depender de cor ou de toque.
-- Mapa em SVG próprio, sem biblioteca: contornos simplificados do Natural Earth (domínio público) gerados uma vez em arquivo estático; escala de uma cor só (do destaque), com o número no toque/hover e foco por teclado.
-- Mudar o fundo e colorir as barras altera os tokens visuais da seção "Regras que valem para toda tarefa" e o arquivo de constraints: definir a paleta nova no mockup (fundo cinza escuro, linhas, 6–8 cores de série com contraste conferido) e só depois atualizar tokens, telas e capturas. DECIDIDO pelo dono: a paleta nova vale para o site inteiro.
-- No teste local (`npm run dev:real`) a tarefa agendada não roda sozinha; sem ela os países ficam vazios. Para preencher: `npm run cron:dev` em outro terminal.
-
-Teste real do dono (2026-11-15): login, sincronização e preço no Garimpo na moeda do perfil funcionaram, "tudo 100%". A suposição sobre a moeda está confirmada. Falta só um teste automático para o redirecionamento externo do login (commit 73cd48e) — incluir na próxima leva.
+Decisões:
+- Paleta nova no site inteiro (ver "Visual" nas regras). Cor de gênero = posição no top 6 de gêneros do usuário (1º → s1 … 6º → s6; o resto é "Outros" em `bar`). Formatos: s7, s8, series3, bar, "Outros" em series4. `slotClass()` em `src/lib/genre-colors.ts` usa classes literais (o Tailwind não gera classes montadas em tempo de execução).
+- Gênero principal de um disco = o primeiro do array `genres` (texto). As colunas por década e a cor dos estilos usam ele.
+- Mapa = país de PRENSAGEM (`releases.country`); a tela diz que não é a origem do artista. Tabela Discogs → ISO em `src/lib/countries.ts` (`placeCountries`, `mapStep`, `countryName`). Regiões ("Europe", "UK & Europe"…), países extintos (USSR, Yugoslavia, Czechoslovakia…), nomes desconhecidos e países sem contorno no mapa 110m (Hong Kong, Singapura…) vão para a lista "Fora do mapa". DECIDIDO pelo dono: a Alemanha Oriental ("German Democratic Republic (GDR)") conta na Alemanha, com a nota "inclui N da Alemanha Oriental" na leitura e no nome acessível; URSS, Iugoslávia e Tchecoslováquia ficam fora do mapa porque não dá para saber o país atual da fábrica.
+- Contornos: `npm run map:gen` (`scripts/gen-world-map.mjs`, world-atlas 2.0.2 / Natural Earth 110m, projeção Natural Earth 1) gera `static/geo/world-110m.json` e `src/lib/geo/map-ids.json`, ambos no git. O navegador busca o arquivo; o servidor só renderiza textos e listas (nada de SVG no Worker).
+- Consultas: tudo continua num único `db.batch()` em `getDashboardFacets` (uma ida ao D1). Década × gênero substituiu a consulta de décadas; entraram estilos (janela `ROW_NUMBER`), meses (24, a partir de `today`), artistas, selos e todos os países (limite 250). São quatro varreduras a mais da coleção por visita ao painel: depois de publicar, acompanhar as linhas lidas do D1 por dia (item 7 da lista acima).
+- Foco no mapa: o caminho focado/selecionado é destacado por um contorno sobreposto (não reordena o DOM); o retângulo do `:focus-visible` global fica desligado nos países.
+- Pendência anterior que continua: teste automático para o redirecionamento externo do login (commit 73cd48e).
