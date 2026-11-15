@@ -40,16 +40,35 @@ async function tick() {
 }
 
 const timer = setInterval(tick, EVERY_MS);
-setTimeout(tick, 8_000);
+const first = setTimeout(tick, 8_000);
 
+let stopping = false;
 function stop() {
+	if (stopping) return;
+	stopping = true;
 	clearInterval(timer);
-	if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
-	else child.kill('SIGTERM');
+	clearTimeout(first);
+	console.log('[cron:real] stopping…');
+	if (process.platform === 'win32') {
+		spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
+		// Backstop: whatever still listens on the port (workerd can outlive its parent on Windows).
+		spawnSync('powershell', ['-NoProfile', '-Command',
+			`Get-NetTCPConnection -LocalPort ${PORT} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`]);
+	} else child.kill('SIGTERM');
 	process.exit(0);
 }
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
+// Read the keyboard directly so Ctrl+C, q or x always stop (on Windows the console signal can be swallowed by npm/wrangler).
+if (process.stdin.isTTY) {
+	process.stdin.setRawMode(true);
+	process.stdin.resume();
+	process.stdin.on('data', (buf) => {
+		const k = buf.toString();
+		if (k === '\u0003' || k === 'q' || k === 'x') stop();
+	});
+	console.log('[cron:real] running — press Ctrl+C, q or x to stop.');
+}
 child.on('exit', (code) => {
 	clearInterval(timer);
 	process.exit(code ?? 0);
