@@ -38,14 +38,37 @@ function fakeFetch(reply: (c: Call, n: number) => Reply | void = () => {}) {
 			'x-discogs-ratelimit-remaining': String(r.remaining ?? 50)
 		};
 		const status = r.status ?? 200;
-		const body = r.body ?? { country: 'Brazil', lowest_price: call.id / 10, num_for_sale: 3 };
+		const body = { id: call.id, ...(r.body ?? { country: 'Brazil', lowest_price: call.id / 10, num_for_sale: 3 }) };
 		return new Response(status === 200 ? JSON.stringify(body) : '{}', { status, headers });
 	}) as typeof fetch;
 	return { calls, fetch: fetchFn };
 }
 
+/** The test database, but any prepared statement binding more than 100 parameters fails (D1's limit). */
+const strictDb = new Proxy(db, {
+	get(target, prop) {
+		const v = Reflect.get(target, prop, target);
+		if (prop !== 'prepare') return typeof v === 'function' ? v.bind(target) : v;
+		return (sql: string) => {
+			const stmt = target.prepare(sql);
+			return new Proxy(stmt, {
+				get(t, p) {
+					const m = Reflect.get(t, p, t);
+					if (p === 'bind') {
+						return (...args: unknown[]) => {
+							if (args.length > 100) throw new Error(`statement binds ${args.length} parameters`);
+							return t.bind(...args);
+						};
+					}
+					return typeof m === 'function' ? m.bind(t) : m;
+				}
+			});
+		};
+	}
+});
+
 const tickEnv = { DB: db, DISCOGS_CONSUMER_KEY: 'ck', DISCOGS_CONSUMER_SECRET: 'cs', TOKEN_ENC_KEY: TEST_KEY_B64 };
-const run = (f: ReturnType<typeof fakeFetch>, budget?: number, database: D1Database = db, at: Date = NOW) =>
+const run = (f: ReturnType<typeof fakeFetch>, budget?: number, database: D1Database = strictDb, at: Date = NOW) =>
 	runTick({ ...tickEnv, DB: database }, at, budget, { fetch: f.fetch, sleep: async () => {} });
 
 async function addUser(id: number, currency: string, withToken = true) {
@@ -650,7 +673,7 @@ describe('backoff for failing fetches', () => {
 		expect(await backoff(1)).toBeNull();
 	});
 
-	it.each([403, 400, 404])('a %i settles the release: marked enriched, empty price row, no backoff, no retry', async (status) => {
+	it.each([404, 410])('a %i settles the release: marked enriched, empty price row, no backoff, no retry', async (status) => {
 		await addUser(1, 'BRL');
 		await addRelease(1);
 		await owns(1, 1);
@@ -697,12 +720,12 @@ describe('backoff for failing fetches', () => {
 		expect(f.calls).toHaveLength(1);
 	});
 
-	it('a 200 without lowest_price and num_for_sale keeps the stored price, counts as a failure and backs off', async () => {
+	it('a 200 whose id is not the requested one keeps the stored price, counts as a failure and backs off', async () => {
 		await addUser(1, 'BRL');
 		await addRelease(1, ago(2));
 		await owns(1, 1);
 		await price(1, 'BRL', ago(10));
-		const f = fakeFetch(() => ({ body: { country: 'UK' } }));
+		const f = fakeFetch(() => ({ body: { id: 999999, country: 'UK', lowest_price: 5, num_for_sale: 2 } }));
 		const r = await run(f);
 		expect(r).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
 		expect(await db.prepare('SELECT lowest_price, num_for_sale, checked_at FROM release_prices WHERE release_id = 1').first()).toEqual({
@@ -772,7 +795,7 @@ describe('read cost', () => {
 		await snapshot(1, 'BRL', TODAY);
 		const c = counting();
 		await run(fakeFetch(), 40, c.db, NOW);
-		expect(c.stats.prepares).toBeLessThanOrEqual(6);
+		expect(c.stats.prepares).toBeLessThanOrEqual(7);
 	});
 
 	it('the collection price phases keep round-robin across users over their bounded windows', async () => {
@@ -825,5 +848,242 @@ describe('a failing final write', () => {
 		expect(r).toMatchObject({ enriched: 0, priced: 0 });
 		expect(spy.mock.calls.map((a) => a.join(' '))).toContain('[disclens:tick] write_failed');
 		expect(await enrichedCount()).toBe(0);
+	});
+});
+
+describe('failures that are not 404 or 410 back off', () => {
+	it.each([403, 400, 422])('a %i backs the pair off, never overwrites a stored price and does not mark the release', async (status) => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await owns(1, 1);
+		await price(1, 'BRL', ago(10));
+		const f = fakeFetch(() => ({ status }));
+		const r = await run(f);
+		expect(r).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
+		expect(await db.prepare('SELECT lowest_price, num_for_sale, checked_at FROM release_prices WHERE release_id = 1').first()).toEqual({
+			lowest_price: 1,
+			num_for_sale: 1,
+			checked_at: ago(10)
+		});
+		expect(await backoff(1)).toEqual({ fail_count: 1, retry_after: '2026-11-14T13:00:00.000Z' });
+	});
+
+	it('a 403 on a pending release leaves it pending (retried after the backoff)', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const f = fakeFetch(() => ({ status: 403 }));
+		await run(f);
+		expect(await enrichedCount()).toBe(0);
+		await run(f, 40, strictDb, at('2026-11-14T12:30:00.000Z'));
+		expect(f.calls).toHaveLength(1);
+		await run(f, 40, strictDb, at('2026-11-14T13:00:00.000Z'));
+		expect(f.calls).toHaveLength(2);
+	});
+});
+
+describe('response validity', () => {
+	it('a valid body without price fields means "none for sale": null price, 0 for sale, country kept, enriched', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await run(fakeFetch(() => ({ body: { country: 'UK' } })));
+		expect(await db.prepare('SELECT country, enriched_at FROM releases WHERE id = 1').first()).toEqual({ country: 'UK', enriched_at: NOW.toISOString() });
+		expect(await db.prepare('SELECT lowest_price, num_for_sale FROM release_prices WHERE release_id = 1').first()).toEqual({
+			lowest_price: null,
+			num_for_sale: 0
+		});
+		expect(await backoff(1)).toBeNull();
+	});
+
+	it.each([
+		['a different id', { id: 77, country: 'UK', lowest_price: 5, num_for_sale: 1 }],
+		['a string id', { id: '1', country: 'UK', lowest_price: 5, num_for_sale: 1 }],
+		['no id', { country: 'UK', lowest_price: 5, num_for_sale: 1 }]
+	])('a body with %s writes nothing and backs off', async (_n, body) => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const f = fakeFetch(() => ({ body }));
+		const raw = f.fetch;
+		const noIdMerge = (async (input: string | URL | Request, init?: RequestInit) => {
+			const res = await raw(input, init);
+			const parsed = (await res.json()) as Record<string, unknown>;
+			const fixed: Record<string, unknown> = { ...parsed, ...(body as Record<string, unknown>) };
+			if (!("id" in body)) delete fixed.id;
+			return new Response(JSON.stringify(fixed), { status: 200, headers: res.headers });
+		}) as typeof fetch;
+		const r = await runTick({ ...tickEnv, DB: strictDb }, NOW, 40, { fetch: noIdMerge, sleep: async () => {} });
+		expect(r).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
+		expect(await count('SELECT COUNT(*) AS n FROM release_prices')).toBe(0);
+		expect(await enrichedCount()).toBe(0);
+		expect(await backoff(1)).toMatchObject({ fail_count: 1 });
+	});
+});
+
+describe('constant-parameter selection', () => {
+	async function seedThirtyUsers() {
+		const rows: D1PreparedStatement[] = [];
+		const rel = (id: number, enriched: string | null) =>
+			db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, enriched_at) VALUES (?, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]', ?)").bind(id, enriched);
+		const item = (user: number, id: number) =>
+			db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (?, ?, ?, 1, 'x')").bind(user, id, id);
+		for (let u = 1; u <= 30; u++) await addUser(u, u % 2 ? 'BRL' : 'EUR');
+		for (let u = 1; u <= 30; u++) {
+			const base = u * 10;
+			rows.push(rel(base + 1, null), item(u, base + 1)); // priority 1
+			rows.push(rel(base + 2, ago(2)), db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (?, ?, 'x')").bind(u, base + 2)); // priority 2
+			rows.push(rel(base + 3, ago(2)), item(u, base + 3)); // priority 3: never priced
+			rows.push(rel(base + 4, ago(2)), item(u, base + 4)); // priority 4: stale
+			rows.push(db.prepare("INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (?, ?, 1, 1, ?)").bind(base + 4, u % 2 ? 'BRL' : 'EUR', ago(10)));
+		}
+		await db.batch(rows);
+	}
+
+	it('30 token-holding users with work in every priority: no D1 error, every priority runs', async () => {
+		await seedThirtyUsers();
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const f = fakeFetch();
+		const r = await run(f, 200);
+		expect(errors).not.toHaveBeenCalled();
+		expect(r).toEqual({ enriched: 30, priced: 120, stoppedBy: 'empty' });
+		expect(f.calls).toHaveLength(120);
+		expect(await count('SELECT COUNT(*) AS n FROM releases WHERE enriched_at IS NULL')).toBe(0);
+		expect(await count('SELECT COUNT(*) AS n FROM price_snapshots WHERE day = ?', TODAY)).toBe(30); // the priority 2 wants
+		expect(await count('SELECT COUNT(*) AS n FROM release_prices WHERE checked_at = ?', NOW.toISOString())).toBe(120);
+	});
+
+	it('30 users within the statement budget at budget 40, and fair across users', async () => {
+		await seedThirtyUsers();
+		const c = counting();
+		const f = fakeFetch();
+		await run(f, 40, c.db);
+		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
+		// priority 1 alone has 30 pending items, one per user: all served, none twice
+		expect(new Set(f.calls.slice(0, 30).map((x) => x.token)).size).toBe(30);
+	});
+
+	it('a user with a huge backlog does not starve 29 others in any priority', async () => {
+		await seedThirtyUsers();
+		const rows: D1PreparedStatement[] = [];
+		for (let i = 0; i < 300; i++) {
+			const id = 100000 + i;
+			rows.push(
+				db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles) VALUES (?, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]')").bind(id),
+				db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (1, ?, ?, 1, 'x')").bind(id, id)
+			);
+		}
+		await db.batch(rows);
+		const f = fakeFetch();
+		await run(f, 40);
+		const served = new Set(f.calls.map((x) => x.token));
+		expect(served.size).toBe(30);
+	});
+
+	it('a D1 error in one selection is logged with its phase and later priorities still run', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1); // priority 2
+		await addRelease(2, ago(2));
+		await owns(1, 2); // priority 3
+		const flaky = new Proxy(strictDb, {
+			get(target, prop) {
+				const v = Reflect.get(target, prop, target);
+				if (prop === 'prepare') {
+					return (sql: string) => {
+						if (sql.includes('price_snapshots s WHERE')) throw new Error('boom secret');
+						return target.prepare(sql);
+					};
+				}
+				return typeof v === 'function' ? v.bind(target) : v;
+			}
+		});
+		const f = fakeFetch();
+		await run(f, 40, flaky);
+		expect(f.calls.map((x) => x.id)).toEqual([2]);
+		expect(errors.mock.calls.map((a) => a.join(' '))).toContain('[disclens:tick] d1_error=p2');
+	});
+});
+
+describe('priority 1 guard', () => {
+	const offMark = at('2026-11-14T12:07:00.000Z');
+
+	it.each([
+		[
+			'held only by a user without a token',
+			async () => {
+				await addUser(1, 'BRL', false);
+				await addRelease(1);
+				await owns(1, 1);
+			}
+		],
+		[
+			'held by nobody',
+			async () => {
+				await addUser(1, 'BRL');
+				await addRelease(1);
+			}
+		],
+		[
+			'whose only serviceable pair is in backoff',
+			async () => {
+				await addUser(1, 'BRL');
+				await addRelease(1);
+				await owns(1, 1);
+				await setBackoff(1, 1, '2026-11-14T13:00:00.000Z');
+			}
+		]
+	])('an unenriched release %s does not trigger the priority 1 selection', async (_n, setup) => {
+		await setup();
+		const c = counting();
+		const f = fakeFetch();
+		expect(await run(f, 40, c.db, offMark)).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
+		expect(c.stats.prepares).toBeLessThanOrEqual(2);
+		expect(f.calls).toHaveLength(0);
+	});
+
+	it('a release serviceable by a second user is picked up while the first user has no token', async () => {
+		await addUser(1, 'BRL', false);
+		await addUser(2, 'EUR');
+		await addRelease(1);
+		await owns(1, 1);
+		await owns(2, 1);
+		const f = fakeFetch();
+		await run(f, 40, strictDb, offMark);
+		expect(f.calls.map((x) => [x.token, x.currency])).toEqual([['tok-2', 'EUR']]);
+	});
+
+	it('a pair in backoff for one currency does not hide the release from a user with another currency', async () => {
+		await addUser(1, 'BRL');
+		await addUser(2, 'EUR');
+		await addRelease(1);
+		await owns(1, 1);
+		await owns(2, 1);
+		await setBackoff(1, 1, '2026-11-14T13:00:00.000Z', 'BRL');
+		const f = fakeFetch();
+		await run(f, 40, strictDb, offMark);
+		expect(f.calls.map((x) => [x.token, x.currency])).toEqual([['tok-2', 'EUR']]);
+	});
+});
+
+describe('pruning old backoff rows', () => {
+	it('a 10-minute tick deletes rows whose retry_after is over 30 days in the past, and only those', async () => {
+		await addUser(1, 'BRL');
+		await setBackoff(1, 5, '2026-10-01T00:00:00.000Z'); // 44 days ago
+		await setBackoff(2, 5, '2026-10-20T00:00:00.000Z'); // 25 days ago
+		await setBackoff(3, 5, '2026-11-20T00:00:00.000Z'); // future
+		await run(fakeFetch());
+		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff')).toBe(2);
+		expect(await backoff(1)).toBeNull();
+	});
+
+	it('off the 10-minute mark nothing is pruned', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await setBackoff(1, 5, '2026-10-01T00:00:00.000Z');
+		await run(fakeFetch(), 40, strictDb, at('2026-11-14T12:07:00.000Z'));
+		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff')).toBe(1);
 	});
 });
