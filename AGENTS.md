@@ -19,7 +19,7 @@ O dono fala português do Brasil — responda em português. Código, identifica
 
 ## Stack
 
-SvelteKit 2 / Svelte 5 + TypeScript, `adapter-cloudflare` (Cloudflare Worker com assets, base path `/disclens`), Tailwind CSS v4, Paraglide (pt/en), Cloudflare D1, Vitest, Playwright. Um segundo Worker pequeno (`workers/cron`) roda a tarefa agendada.
+SvelteKit 3 / Svelte 5 + TypeScript, `adapter-cloudflare` (Cloudflare Worker com assets, base path `/disclens`), Tailwind CSS v4, Paraglide (pt/en), Cloudflare D1, Vitest, Playwright. Um segundo Worker pequeno (`workers/cron`) roda a tarefa agendada.
 
 ## Regras que valem para toda tarefa
 
@@ -69,10 +69,10 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Tarefa 10 — Sincronização
 - [x] Tarefa 11 — Garimpo
 - [x] Checkpoint 2 — Garimpo e login (revisão visual feita; teste com conta real do dono fica para antes da publicação: `npm run db:migrate:real` + `npm run dev:real`, http://localhost:5180/disclens/)
-- [ ] Tarefa 12 — Tarefa agendada (enriquecimento e preços)
+- [ ] Tarefa 12 — Tarefa agendada (enriquecimento e preços) — implementada; última rodada de revisão em andamento
 - [x] Tarefa 13 — PWA e Garimpo offline
-- [ ] Tarefa 14 — Textos, estados, acessibilidade
-- [ ] Checkpoint 3 — revisão final
+- [x] Tarefa 14 — Textos, estados, acessibilidade
+- [x] Checkpoint 3 — revisão final (visual e textos aprovados)
 - [ ] Tarefa 15 — Publicação (só com autorização do dono)
 
 ## Decisões já tomadas fora do plano
@@ -88,3 +88,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - Sondagem da API real (ver `docs/discogs-findings.md`): com as chaves do app, `curr_abbr` é ignorado em `/releases/{id}`. Toda consulta de preço usa o token de um usuário (o do próprio usuário no Garimpo; o de alguém que deseja o disco na tarefa agendada). Suposição a confirmar com login real no Checkpoint 2: a resposta vem na moeda do perfil Discogs desse usuário.
 - Segurança: "Sair" é só POST (formulário); `DELETE /api/account` e `POST /api/sync/step` exigem `Origin` igual ao do app; `encrypt`/`decrypt` recebem contexto (`'user-token'` ou `'oauth-cookie'`); dados simulados do Discogs ficam em `src/lib/server/discogs/fixtures/`.
 - Na publicação: criar regra de limite de requisições na Cloudflare para `/disclens/auth/login`.
+- Tarefa agendada (`src/lib/server/jobs/tick.ts`): laço por usuário guiado pela tabela `job_state` (migrations 0006–0008). Até 6 usuários por execução, orçamento de 40 consultas ao Discogs, prioridades P1 enriquecer → P2 preço diário da wantlist → P3 nunca precificado → P4 preço antigo (P2–P4 só nos minutos múltiplos de 10). `retry_at` agenda nova tentativa de itens em espera; `reset_at` protege contra corrida com a sincronização; 401 marca `auth_failed_at` por 24 h. Limite conhecido: cerca de 864 atendimentos de preço por dia. Não voltar a seleções globais entre todos os usuários (estouram limites do D1).
+- Offline: só o Garimpo é guardado no aparelho; a página guardada só é usada quando a rede falha; cópia local e página expiram em 30 dias; tudo é apagado ao sair, ao apagar a conta ou quando a sessão some. Residual aceito e documentado no README: sessão encerrada com o aparelho offline.
+- Clone limpo: `npm ci` roda `prepare` (gera `src/lib/paraglide`, que fica fora do git). Na publicação, não instalar com `--omit=dev`.
+- Nunca rodar dois processos de `npm run e2e`/build ao mesmo tempo (porta e D1 local compartilhados).
