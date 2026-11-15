@@ -79,3 +79,29 @@ about 50 outbound requests per invocation); at most about 13 D1 statements per t
 - Local D1 reads per day: an idle tick reads only the pending releases (indexed), today's wants and the
   collection items whose price is stale. The stale-collection check scans `collection_items` every minute, which
   grows with the collection size; watch D1 "rows read" on the free plan (5M per day) once libraries are large.
+
+### Read cost (fix round 1)
+
+Design: priority 1 (enrichment) runs on every tick behind a one-row guard
+(`SELECT 1 FROM releases WHERE enriched_at IS NULL LIMIT 1`, uses `idx_releases_enriched_at`). Priorities 2 to 4
+(daily want snapshots, collection releases never priced, stale collection prices) only run on ticks whose UTC
+minute is divisible by 10. Phases 3 and 4 look at a bounded window of 100 candidates per user (the stale ones
+through the new `idx_release_prices_checked_at`), with the round-robin numbering applied to that window only, so a
+large collection is never sorted as a whole. Pairs in `fetch_backoff` are skipped by every phase.
+
+Statements per tick (D1 statements, not Discogs calls):
+
+| Tick | Statements |
+| --- | --- |
+| Nothing pending, minute not divisible by 10 | 1 (the guard) |
+| Nothing pending, minute divisible by 10 (idle) | 5: guard, users, wants, never-priced, stale |
+| Work at budget 40 (all priority 1) | about 12: guard, users, 1 to 3 selections, then 2 enrich updates, 3 price upserts, up to 3 snapshot upserts, 1 backoff delete |
+| 40 failing items | about 6: the same reads plus 2 backoff upserts |
+
+Rough rows read per day for one user with 5,000 collection items and 1,000 wants, everything already enriched and
+priced (the steady state): 1,296 non-10 ticks x about 1 row (guard) = 1.3k; 144 idle 10-minute ticks x about
+18k rows (wants 1,000 + snapshot lookups 1,000 + backoff lookups, collection scan 5,000 + `release_prices` lookups
+5,000 + backoff lookups, stale index scan 0) = about 2.6M. Total about 2.6M of the free plan's 5M rows read per day,
+almost all from the never-priced scan of `collection_items`; before this change the same state read about 7M.
+More users add their own collection and wants to those scans, so a few thousand more items would exceed the free
+limit: the next lever is running the never-priced phase hourly instead of every 10 minutes.
