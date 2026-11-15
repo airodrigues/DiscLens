@@ -4,6 +4,14 @@ import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
+// Windows: a lowercase drive letter in the cwd (z:... , as some shells report it) makes the Paraglide plugin resolve
+// runtime.js as Z:/... while app code imports z:/.... The SSR bundle then holds two runtime copies and the request locale
+// (AsyncLocalStorage) only reaches one of them, so server-rendered messages fall back to pt. Normalizing the drive letter
+// before anything resolves paths avoids it, whatever the shell.
+if (process.platform === 'win32' && /^[a-z]:/.test(process.cwd())) {
+	process.chdir(process.cwd()[0].toUpperCase() + process.cwd().slice(1));
+}
+
 // SvelteKit 3 no longer reads svelte.config.js; kit options go to the plugin.
 export default defineConfig({
 	plugins: [

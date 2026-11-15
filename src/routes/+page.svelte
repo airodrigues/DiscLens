@@ -21,18 +21,20 @@
 				: null
 	);
 
+	// Same source as Seo.svelte (explicit locale), so the visible text and the JSON-LD cannot diverge.
+	const locale = $derived(getLocale());
 	const features = $derived([
-		{ title: m.landing_f1_title(), body: m.landing_f1_body() },
-		{ title: m.landing_f2_title(), body: m.landing_f2_body() },
-		{ title: m.landing_f3_title(), body: m.landing_f3_body() },
-		{ title: m.landing_f4_title(), body: m.landing_f4_body() },
-		{ title: m.landing_f5_title(), body: m.landing_f5_body() }
+		{ title: m.landing_f1_title({}, { locale }), body: m.landing_f1_body({}, { locale }) },
+		{ title: m.landing_f2_title({}, { locale }), body: m.landing_f2_body({}, { locale }) },
+		{ title: m.landing_f3_title({}, { locale }), body: m.landing_f3_body({}, { locale }) },
+		{ title: m.landing_f4_title({}, { locale }), body: m.landing_f4_body({}, { locale }) },
+		{ title: m.landing_f5_title({}, { locale }), body: m.landing_f5_body({}, { locale }) }
 	]);
 	const faq = $derived([
-		{ q: m.faq_q1(), a: m.faq_a1() },
-		{ q: m.faq_q2(), a: m.faq_a2() },
-		{ q: m.faq_q3(), a: m.faq_a3() },
-		{ q: m.faq_q4(), a: m.faq_a4() }
+		{ q: m.faq_q1({}, { locale }), a: m.faq_a1({}, { locale }) },
+		{ q: m.faq_q2({}, { locale }), a: m.faq_a2({}, { locale }) },
+		{ q: m.faq_q3({}, { locale }), a: m.faq_a3({}, { locale }) },
+		{ q: m.faq_q4({}, { locale }), a: m.faq_a4({}, { locale }) }
 	]);
 </script>
 

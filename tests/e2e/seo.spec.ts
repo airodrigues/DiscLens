@@ -8,9 +8,10 @@ const COPY = {
 		path: '/disclens',
 		title: 'DiscLens for Discogs — painel, mapa e garimpo da sua coleção de discos',
 		description:
-			'Conecte sua coleção do Discogs e veja décadas, gêneros e países de prensagem, consulte discos na loja mesmo sem internet e acompanhe quedas de preço da wantlist.',
-		canonical: `${ORIGIN}/disclens`,
+			'Conecte sua coleção do Discogs e veja décadas, gêneros e países de prensagem, consulte discos na loja sem internet e acompanhe quedas de preço da wantlist.',
+		canonical: `${ORIGIN}/disclens/`,
 		locale: 'pt_BR',
+		h1: 'Enxergue sua coleção.',
 		faq: ['O DiscLens é do Discogs?', 'É grátis?', 'Altera minha conta do Discogs?', 'Funciona sem internet?']
 	},
 	en: {
@@ -20,6 +21,7 @@ const COPY = {
 			'Connect your Discogs collection to see decades, genres and pressing countries, check records in the shop even offline, and track wantlist price drops.',
 		canonical: `${ORIGIN}/disclens/en`,
 		locale: 'en_US',
+		h1: 'See your collection.',
 		faq: ['Is DiscLens made by Discogs?', 'Is it free?', 'Does it change my Discogs account?', 'Does it work offline?']
 	}
 } as const;
@@ -35,17 +37,16 @@ for (const [lang, c] of Object.entries(COPY)) {
 			await expect(page).toHaveTitle(c.title);
 			const meta = (sel: string) => page.locator(sel).first().getAttribute('content');
 			expect(await meta('meta[name="description"]')).toBe(c.description);
-			// The brief's pt description is 161 characters; Google truncates snippets by pixels, so verbatim copy wins.
-			expect(c.description.length).toBeLessThanOrEqual(161);
+			expect(c.description.length).toBeLessThanOrEqual(160);
 			await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', c.canonical);
 			const alts = await page.locator('link[rel="alternate"][hreflang]').evaluateAll((els) =>
 				els.map((e) => [e.getAttribute('hreflang'), e.getAttribute('href')])
 			);
 			expect(alts).toEqual(
 				expect.arrayContaining([
-					['pt-BR', `${ORIGIN}/disclens`],
+					['pt-BR', `${ORIGIN}/disclens/`],
 					['en', `${ORIGIN}/disclens/en`],
-					['x-default', `${ORIGIN}/disclens`]
+					['x-default', `${ORIGIN}/disclens/`]
 				])
 			);
 			expect(alts).toHaveLength(3);
@@ -65,8 +66,10 @@ for (const [lang, c] of Object.entries(COPY)) {
 		test('server HTML already carries the localized head (crawlers do not run scripts)', async ({ request }) => {
 			const html = await (await request.get(c.path.endsWith('/en') ? c.path : `${c.path}/`, { headers: { cookie: 'dl_dev_user=0', 'accept-language': 'pt-BR' } })).text();
 			expect(html).toContain(`<title>${c.title}</title>`);
-			expect(html).toContain(c.faq[0]);
-			expect(html).toContain(`href="${c.canonical}"`);
+			// The visible h1 (plain m.*() call, request-locale dependent) and FAQ must be in the right language in the raw HTML, not only the JSON-LD.
+			expect(html).toMatch(new RegExp(`<h1[^>]*>\\s*${c.h1}\\s*</h1>`));
+			expect(html).toContain(`>${c.faq[0]}</dt>`);
+			expect(html).toContain(`<link rel="canonical" href="${c.canonical}"`);
 		});
 
 		test('JSON-LD', async ({ page }) => {

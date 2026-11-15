@@ -6,8 +6,6 @@ O DiscLens vive em `https://toolcraftweb.com/disclens`, mas `robots.txt` e `site
 
 ```
 User-agent: *
-Allow: /disclens$
-Allow: /disclens/en$
 Disallow: /disclens/dashboard
 Disallow: /disclens/collection
 Disallow: /disclens/wantlist
@@ -28,7 +26,9 @@ Disallow: /disclens/en/auth/
 Sitemap: https://toolcraftweb.com/sitemap.xml
 ```
 
-As páginas logadas também enviam `<meta name="robots" content="noindex">`; o `Disallow` apenas evita rastreamento inútil.
+As páginas logadas também enviam `<meta name="robots" content="noindex">`. Com `Disallow`, o Google não rastreia essas páginas e portanto não chega a ler o `noindex`; isso é aceitável porque elas exigem login (não têm conteúdo público) e o `Disallow` evita rastreamento inútil. As páginas públicas (`/disclens/` e `/disclens/en`) não precisam de `Allow`: nada as bloqueia.
+
+A URL canônica do português é `https://toolcraftweb.com/disclens/` (com barra final), porque `/disclens` responde 308 para ela.
 
 ## sitemap.xml
 
@@ -36,16 +36,16 @@ As páginas logadas também enviam `<meta name="robots" content="noindex">`; o `
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
-    <loc>https://toolcraftweb.com/disclens</loc>
-    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://toolcraftweb.com/disclens"/>
+    <loc>https://toolcraftweb.com/disclens/</loc>
+    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://toolcraftweb.com/disclens/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://toolcraftweb.com/disclens/en"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://toolcraftweb.com/disclens"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://toolcraftweb.com/disclens/"/>
   </url>
   <url>
     <loc>https://toolcraftweb.com/disclens/en</loc>
-    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://toolcraftweb.com/disclens"/>
+    <xhtml:link rel="alternate" hreflang="pt-BR" href="https://toolcraftweb.com/disclens/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://toolcraftweb.com/disclens/en"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://toolcraftweb.com/disclens"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://toolcraftweb.com/disclens/"/>
   </url>
 </urlset>
 ```

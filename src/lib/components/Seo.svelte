@@ -9,7 +9,7 @@
 	const locale = $derived(getLocale());
 	const title = $derived(m.seo_title({}, { locale }));
 	const description = $derived(m.seo_description({}, { locale }));
-	const ptUrl = $derived(absoluteUrl(basePath()));
+	const ptUrl = $derived(absoluteUrl(`${basePath()}/`));
 	const enUrl = $derived(absoluteUrl(`${basePath()}/en`));
 	const isEn = $derived(getLocale() === 'en');
 	const canonical = $derived(isEn ? enUrl : ptUrl);
