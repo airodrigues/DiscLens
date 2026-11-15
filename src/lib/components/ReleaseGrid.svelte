@@ -11,9 +11,7 @@
 >
 	{#each items as r (r.instanceId)}
 		<li data-testid="release-item" class="min-w-0">
-			<div class="aspect-square w-full overflow-hidden [&>*]:!h-full [&>*]:!w-full">
-				<CoverThumb src={r.thumb} size={240} seed={r.id} />
-			</div>
+			<CoverThumb src={r.thumb} size={240} seed={r.id} fluid />
 			<div
 				class="mt-2 line-clamp-2 text-[14px] leading-[1.25] font-semibold [overflow-wrap:anywhere]"
 			>

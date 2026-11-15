@@ -18,7 +18,7 @@
 	<div
 		role="img"
 		aria-label={summary}
-		class="flex items-end gap-2.5 font-mono text-[12px] lg:gap-2.5"
+		class="flex items-end gap-2.5 font-mono text-[12px]"
 		style="height: {MAX_HEIGHT + 56}px"
 	>
 		{#each data as bucket, i (bucket.label)}

@@ -31,6 +31,8 @@ test('the scanner library and its WASM are served from the app origin', async ({
 	await expect(page.getByRole('dialog')).toBeVisible();
 	// The WASM is fetched when the detector decodes its first frame.
 	expect((await wasmResponse).status()).toBe(200);
+	// Everything the scanner pulls in has finished loading before the list of requests is judged.
+	await page.waitForLoadState('networkidle');
 	const origin = new URL(baseURL!).origin;
 	const external = urls.filter((u) => !u.startsWith('data:') && !u.startsWith('blob:') && new URL(u).origin !== origin);
 	expect(external).toEqual([]);

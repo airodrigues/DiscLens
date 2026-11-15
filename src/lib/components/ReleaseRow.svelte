@@ -55,7 +55,7 @@
 	{#if showPrice}
 		<div class="min-w-[64px] text-right font-mono">
 			{#if price === null || price === undefined}
-				<span class="text-[15px]" aria-label={m.want_no_price()}>—</span>
+				<span class="text-[15px]" aria-hidden="true">—</span><span class="sr-only">{m.want_no_price()}</span>
 			{:else}
 				<span class="text-[15px]">{formatPrice(price, currency)}</span>
 			{/if}

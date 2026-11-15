@@ -9,5 +9,5 @@
 >
 	<circle cx="14" cy="14" r="12.5" />
 	<circle cx="14" cy="14" r="8" />
-	<circle cx="14" cy="14" r="3.5" fill="#FFC83D" stroke="none" />
+	<circle cx="14" cy="14" r="3.5" class="fill-accent" stroke="none" />
 </svg>

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
-	import type { Bucket } from '#lib/stats.js';
+	import { percentLabels, type Bucket } from '#lib/stats.js';
 
 	let { data }: { data: Array<Bucket & { share: number }> } = $props();
 
@@ -21,8 +21,9 @@
 			}
 		];
 	});
-	const pct = (share: number) => `${Math.round(share * 100)}%`;
-	const summary = $derived(segments.map((s) => `${s.label}: ${pct(s.share)}`).join(', '));
+	// Rounded together so the shown numbers add up to 100.
+	const labels = $derived(percentLabels(segments.map((s) => s.share)));
+	const summary = $derived(segments.map((s, i) => `${s.label}: ${labels[i]}`).join(', '));
 </script>
 
 {#if segments.length === 0}
@@ -35,10 +36,10 @@
 			{/each}
 		</div>
 		<ul class="m-0 mt-3 flex list-none flex-wrap gap-x-5 gap-y-1.5 p-0 font-mono text-[12px]">
-			{#each segments as s (s.label)}
+			{#each segments as s, i (s.label)}
 				<li class="flex items-center gap-1.5">
 					<span class="inline-block h-2 w-2 {s.color}"></span>{s.label}
-					{pct(s.share)}
+					{labels[i]}
 				</li>
 			{/each}
 		</ul>

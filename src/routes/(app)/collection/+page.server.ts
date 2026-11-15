@@ -44,6 +44,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		({ items, total } = await getCollection(db, user.id, { ...filter, page }));
 	}
 
+	const formatCounts = byFormat(all);
 	const query = {
 		q: q ?? '',
 		folder: filter.folderId === undefined ? '' : String(filter.folderId),
@@ -61,7 +62,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		query,
 		active: Object.values(query).some((v) => v !== ''),
 		folders,
-		formats: FORMATS.filter((f) => byFormat(all).some((b) => b.label === f)).map((f) => ({ value: f, label: f })),
+		formats: FORMATS.filter((f) => formatCounts.some((b) => b.label === f)).map((f) => ({ value: f, label: f })),
 		decades: byDecade(all)
 			.buckets.filter((b) => b.count > 0)
 			.map((b) => ({ value: b.label.slice(0, -1), label: b.label })),

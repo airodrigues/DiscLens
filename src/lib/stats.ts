@@ -15,7 +15,26 @@ export interface Breakdown {
 function sortByCount(counts: Map<string, number>): Bucket[] {
 	return [...counts]
 		.map(([label, count]) => ({ label, count }))
-		.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+		.sort((a, b) => b.count - a.count || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+}
+
+/**
+ * Whole-number percentage labels for shares that add up to 1: rounded by the largest-remainder method so the shown
+ * numbers add up to 100, and a non-zero share is never shown as "0%" ("<1%" instead).
+ */
+export function percentLabels(shares: number[]): string[] {
+	const exact = shares.map((s) => Math.max(0, s) * 100);
+	const whole = exact.map(Math.floor);
+	let left = Math.round(exact.reduce((n, v) => n + v, 0)) - whole.reduce((n, v) => n + v, 0);
+	const byRemainder = exact
+		.map((v, i) => ({ i, rest: v - whole[i] }))
+		.sort((a, b) => b.rest - a.rest || a.i - b.i);
+	for (const { i } of byRemainder) {
+		if (left <= 0) break;
+		whole[i]++;
+		left--;
+	}
+	return whole.map((n, i) => (n === 0 && exact[i] > 0 ? '<1%' : `${n}%`));
 }
 
 export function byDecade(items: ReleaseSummary[]): Breakdown {
