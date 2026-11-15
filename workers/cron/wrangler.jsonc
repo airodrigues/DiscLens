@@ -5,6 +5,8 @@
 	"compatibility_date": "2026-11-14",
 	"compatibility_flags": ["nodejs_compat"],
 	"triggers": { "crons": ["* * * * *"] },
+	// Deliberately small to stay under the free plan's 10 ms CPU per invocation; raise without a code change.
+	"vars": { "TICK_BUDGET": "6", "TICK_USERS": "3" },
 	"d1_databases": [
 		{
 			"binding": "DB",

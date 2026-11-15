@@ -34,6 +34,19 @@ export const STALE_PRICE_DAYS = 7;
 export const SLOW_PHASE_EVERY_MINUTES = 10;
 /** Users served in one tick; the call budget is shared equally among them. */
 export const USERS_PER_TICK = 6;
+/** Sizes of a free-plan tick (10 ms CPU per invocation), the defaults of the cron Worker's TICK_BUDGET / TICK_USERS. */
+export const FREE_PLAN_BUDGET = 6;
+export const FREE_PLAN_USERS = 3;
+
+/** Reads the TICK_BUDGET and TICK_USERS vars: integers, clamped to 1..DEFAULT_BUDGET and 1..USERS_PER_TICK, defaults when missing or invalid. */
+export function parseTickSize(vars: { TICK_BUDGET?: unknown; TICK_USERS?: unknown }): { budget: number; users: number } {
+	const one = (raw: unknown, fallback: number, max: number) => {
+		const text = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
+		if (!/^[+-]?[0-9]+$/.test(text)) return fallback;
+		return Math.min(max, Math.max(1, Number(text)));
+	};
+	return { budget: one(vars.TICK_BUDGET, FREE_PLAN_BUDGET, DEFAULT_BUDGET), users: one(vars.TICK_USERS, FREE_PLAN_USERS, USERS_PER_TICK) };
+}
 /** A user whose token got a 401 (or could not be decrypted) is left alone this long. */
 const AUTH_RETRY_HOURS = 24;
 /** Backoff rows this long past their retry_after are deleted. */
@@ -51,7 +64,8 @@ const MARK_PER_STATEMENT = 90;
 const PRICES_PER_STATEMENT = 18; // 5 params per row
 const BACKOFF_PER_STATEMENT = 30; // 3 params per row + 1
 const CLEAR_PER_STATEMENT = 45; // 2 params per row
-const STATE_PER_STATEMENT = 9; // 10 params per row + 1
+const STATE_PER_STATEMENT = 10; // 9 params per row + 1
+const RETRY_PAIRS_PER_STATEMENT = 33; // 3 params per row
 
 /** 1 enrichment, 2 daily want snapshots, 3 collection releases never priced, 4 stale collection prices. */
 type Phase = 1 | 2 | 3 | 4;
@@ -116,7 +130,7 @@ const failCount = (release: string) =>
  * is due (`retry_at <= now`; off the slow ticks only once, while `served_at` is still before `retry_at`, so a due
  * retry waiting for the next slow tick is not picked every minute).
  */
-function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day: string; now: string }) {
+function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day: string; now: string; limit: number }) {
 	return db
 		.prepare(
 			`SELECT u.id, u.currency, u.token_enc, COALESCE(j.enrich_done, 0) AS enrich_done, COALESCE(j.snap_day, '') AS snap_day,
@@ -129,7 +143,7 @@ function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day:
 			        OR (j.retry_at IS NOT NULL AND j.retry_at <= ?5 AND (?2 = 1 OR COALESCE(j.served_at, '') < j.retry_at)))
 			 ORDER BY COALESCE(j.served_at, ''), u.id LIMIT ?4`
 		)
-		.bind(at.authCutoff, at.slow ? 1 : 0, at.day, USERS_PER_TICK, at.now)
+		.bind(at.authCutoff, at.slow ? 1 : 0, at.day, at.limit, at.now)
 		.all<PickedUser>();
 }
 
@@ -208,12 +222,13 @@ async function pendingBackoff(db: D1Database, user: PickedUser, now: string): Pr
 
 /** Everything a tick learned, written in a few multi-row statements at the end. */
 class Writes {
-	enrich: { id: number; country: string | null }[] = [];
-	marked: number[] = [];
+	/** One entry per release (the first fetch wins), even when several currencies fetched it. */
+	enrich = new Map<number, string | null>();
+	marked = new Set<number>();
 	prices = new Map<string, PriceRow>();
 	snapshots = new Map<string, PriceRow>();
 	/** Pairs whose fetch failed in a way worth retrying later (5xx, network, malformed body). */
-	failed = new Map<string, { releaseId: number; currency: string }>();
+	failed = new Map<string, { releaseId: number; currency: string; retryAfter: string }>();
 	/** Pairs that are settled (priced, or answered with a 4xx): their backoff row, if any, goes away. */
 	cleared = new Map<string, { releaseId: number; currency: string }>();
 	/** The served users' job_state rows. */
@@ -226,8 +241,8 @@ class Writes {
 		if (snapshot) this.snapshots.set(key, p);
 	}
 
-	addFailure(releaseId: number, currency: string) {
-		this.failed.set(`${releaseId}:${currency}`, { releaseId, currency });
+	addFailure(releaseId: number, currency: string, retryAfter: string) {
+		this.failed.set(`${releaseId}:${currency}`, { releaseId, currency, retryAfter });
 	}
 
 	statements(db: D1Database, now: Date, day: string, prune: boolean): D1PreparedStatement[] {
@@ -235,7 +250,7 @@ class Writes {
 		const out: D1PreparedStatement[] = [];
 		// country and enriched_at only: no other release column (search_text included) is touched, and a
 		// known country is kept when Discogs reports none.
-		for (const rows of chunks(this.enrich, ENRICH_PER_STATEMENT)) {
+		for (const rows of chunks([...this.enrich].map(([id, country]) => ({ id, country })), ENRICH_PER_STATEMENT)) {
 			out.push(
 				db
 					.prepare(
@@ -245,7 +260,7 @@ class Writes {
 					.bind(...rows.flatMap((r) => [r.id, r.country]), checkedAt, ...rows.map((r) => r.id))
 			);
 		}
-		for (const ids of chunks(this.marked, MARK_PER_STATEMENT)) {
+		for (const ids of chunks([...this.marked], MARK_PER_STATEMENT)) {
 			out.push(
 				db
 					.prepare(`UPDATE releases SET enriched_at = ? WHERE enriched_at IS NULL AND id IN (${placeholders(ids.length, '?')})`)
@@ -299,20 +314,23 @@ class Writes {
 					.bind(...rows.flatMap((r) => [r.releaseId, r.currency]))
 			);
 		}
-		// One multi-row upsert of the served users' state. auth_failed_at is null for a user that was served
-		// without a failure (it was null or older than 24 hours), which clears an old failure (a failure is written only while users.token_enc is still the token the tick picked: a
-		// login during the tick replaced it). A row whose stored
-		// reset_at is at or after this tick's start (a tie counts) was reset by a sync while the tick ran: it keeps the flags the
-		// sync left (decided inside the statement, not by a read) and only takes served_at; its retry_at is the
-		// earlier of the stored and the new one.
+		// One multi-row upsert of the served users' state. A row is written only while users.token_enc is still the
+		// token the tick picked: a user deleted or logged in again during the tick gets nothing (no foreign-key failure
+		// that would roll the whole batch back, no stale flags over a fresh login). auth_failed_at is null for a user
+		// that was served without a failure, which clears an old failure. A row whose stored reset_at is at or after this
+		// tick's start (a tie counts) was reset by a sync while the tick ran: it keeps the flags the sync left (decided
+		// inside the statement, not by a read) and only takes served_at; its retry_at is the earlier of the stored and
+		// the new one. Per row, columns: 1 id, 2 token, 3 auth_failed_at, 4 served_at, 5 to 8 flags, 9 retry_at.
 		for (const rows of chunks(this.states, STATE_PER_STATEMENT)) {
-			const start = `?${rows.length * 10 + 1}`;
+			const start = `?${rows.length * 9 + 1}`;
 			const keep = (col: string) => `${col} = CASE WHEN job_state.reset_at >= ${start} THEN job_state.${col} ELSE excluded.${col} END`;
 			out.push(
 				db
 					.prepare(
 						`INSERT INTO job_state (user_id, served_at, enrich_done, snap_day, unpriced_done, stale_day, retry_at, auth_failed_at)
-						 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?, CASE WHEN (SELECT token_enc FROM users WHERE id = ?) = ? THEN ? ELSE NULL END)')}
+						 SELECT column1, column4, column5, column6, column7, column8, column9, column3
+						 FROM (VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?, ?, ?)')})
+						 WHERE (SELECT token_enc FROM users WHERE id = column1) = column2
 						 ON CONFLICT(user_id) DO UPDATE SET served_at = excluded.served_at, ${keep('enrich_done')}, ${keep('snap_day')},
 						   ${keep('unpriced_done')}, ${keep('stale_day')},
 						   retry_at = CASE WHEN job_state.reset_at >= ${start}
@@ -323,18 +341,37 @@ class Writes {
 					.bind(
 						...rows.flatMap((r) => [
 							r.id,
+							r.tokenEnc,
+							r.authFailed ? checkedAt : null,
 							checkedAt,
 							r.enrichDone ? 1 : 0,
 							r.snapDay,
 							r.unpricedDone ? 1 : 0,
 							r.staleDay,
-							r.retryAt,
-							r.id,
-							r.tokenEnc,
-							r.authFailed ? checkedAt : null
+							r.retryAt
 						]),
 						checkedAt
 					)
+			);
+		}
+		// Other holders of a pair that failed in this tick: a user whose flags are done with no retry_at would never
+		// look at that pair again. Each such user's retry_at becomes the earlier of its own and the pair's retry_after
+		// (only rows that exist: a user without a job_state row is picked anyway). Driven from the holders of the
+		// failed releases through idx_collection_items_release / idx_wants_release.
+		for (const rows of chunks([...this.failed.values()], RETRY_PAIRS_PER_STATEMENT)) {
+			out.push(
+				db
+					.prepare(
+						`WITH f(release_id, currency, t) AS (VALUES ${placeholders(rows.length, '(?, ?, ?)')})
+						 UPDATE job_state SET retry_at = CASE WHEN job_state.retry_at IS NULL OR job_state.retry_at > m.t THEN m.t ELSE job_state.retry_at END
+						 FROM (SELECT u.id AS uid, MIN(h.t) AS t FROM (
+						         SELECT ci.user_id AS uid, f.t AS t, f.currency AS cur FROM f JOIN collection_items ci ON ci.release_id = f.release_id
+						         UNION ALL
+						         SELECT w.user_id, f.t, f.currency FROM f JOIN wants w ON w.release_id = f.release_id) h
+						       JOIN users u ON u.id = h.uid AND u.currency = h.cur GROUP BY u.id) m
+						 WHERE job_state.user_id = m.uid`
+					)
+					.bind(...rows.flatMap((r) => [r.releaseId, r.currency, r.retryAfter]))
 			);
 		}
 		if (prune) out.push(pruneBackoff(db, now));
@@ -382,8 +419,10 @@ export async function runTick(
 	env: TickEnv,
 	now: Date,
 	budget: number = DEFAULT_BUDGET,
-	transport: TickTransport = {}
+	transport: TickTransport = {},
+	usersPerTick: number = USERS_PER_TICK
 ): Promise<TickResult> {
+	const limit = Math.min(USERS_PER_TICK, Math.max(1, Math.floor(usersPerTick) || USERS_PER_TICK));
 	const db = env.DB;
 	const checkedAt = now.toISOString();
 	const day = checkedAt.slice(0, 10);
@@ -405,7 +444,7 @@ export async function runTick(
 	let picked: PickedUser[] = [];
 	try {
 		const authCutoff = new Date(now.getTime() - AUTH_RETRY_HOURS * HOUR_MS).toISOString();
-		picked = (await pickUsers(db, { authCutoff, slow, day, now: checkedAt })).results;
+		picked = (await pickUsers(db, { authCutoff, slow, day, now: checkedAt, limit })).results;
 	} catch {
 		console.error(`${LOG} d1_error=users`); // fixed text: a D1 error message may carry SQL or values
 		return { enriched: 0, priced: 0, stoppedBy: 'empty' };
@@ -460,9 +499,9 @@ export async function runTick(
 
 		/** A backoff failure for the pair: written at the end, and the user's retry_at remembers when it is due (same delay as the SQL upsert). */
 		function backOff(c: Candidate) {
-			writes.addFailure(c.release_id, user.currency);
 			const hours = Math.min(MAX_BACKOFF_HOURS, 2 ** Math.min(c.fc, 10));
 			const retryAfter = new Date(now.getTime() + hours * HOUR_MS).toISOString();
+			writes.addFailure(c.release_id, user.currency, retryAfter);
 			outcomes.set(`${c.release_id}:${user.currency}`, { kind: 'fail', retryAfter });
 			noteRetry(retryAfter);
 		}
@@ -475,8 +514,8 @@ export async function runTick(
 			}
 			if (phase === 1 && !enrichedIds.has(c.release_id)) {
 				enrichedIds.add(c.release_id);
-				if (o.kind === 'ok') writes.enrich.push({ id: c.release_id, country: o.country });
-				else writes.marked.push(c.release_id);
+				if (o.kind === 'ok') writes.enrich.set(c.release_id, o.country);
+				else writes.marked.add(c.release_id);
 				enriched++;
 			}
 			if (phase === 2 || (phase === 1 && !!c.wanted)) writes.snapshots.set(`${c.release_id}:${user.currency}`, o.price);
@@ -545,9 +584,11 @@ export async function runTick(
 						};
 						priced++;
 						if (phase === 1) {
-							writes.enrich.push({ id: c.release_id, country });
-							enrichedIds.add(c.release_id);
-							enriched++;
+							if (!enrichedIds.has(c.release_id)) {
+								writes.enrich.set(c.release_id, country); // another currency may have enriched it already
+								enrichedIds.add(c.release_id);
+								enriched++;
+							}
 						}
 						// A wanted release also gets today's snapshot, so the same pair is not fetched again today.
 						writes.addPrice(row, phase === 2 || (phase === 1 && !!c.wanted));
@@ -570,8 +611,8 @@ export async function runTick(
 						// Gone from Discogs. Mark the release and record "no market data" for the pair (and today's
 						// snapshot when it is wanted), or it would be fetched again every tick.
 						fail(String(status));
-						writes.marked.push(c.release_id);
-						if (phase === 1) {
+						writes.marked.add(c.release_id);
+						if (phase === 1 && !enrichedIds.has(c.release_id)) {
 							enrichedIds.add(c.release_id);
 							enriched++;
 						}

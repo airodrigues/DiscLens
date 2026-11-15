@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encrypt } from '../../src/lib/server/crypto';
-import { runTick } from '../../src/lib/server/jobs/tick';
+import { parseTickSize, runTick } from '../../src/lib/server/jobs/tick';
 import { migrate, TEST_KEY_B64 } from './helpers';
 
 const db = env.DB;
@@ -520,27 +520,45 @@ describe('fairness', () => {
 
 /** A D1 stand-in that counts prepared statements and the largest bind list, delegating to the real one. */
 function counting() {
-	const stats = { prepares: 0, maxBinds: 0, sqls: [] as string[] };
+	/** prepares: prepared statements; trips: D1 round trips (a call outside a batch, or one whole db.batch()); the 50-query Workers limit counts trips. */
+	const stats = { prepares: 0, trips: 0, maxBinds: 0, sqls: [] as string[] };
+	const raw = new WeakMap<object, D1PreparedStatement>();
+	const wrap = (stmt: D1PreparedStatement): D1PreparedStatement => {
+		const proxy = new Proxy(stmt, {
+			get(t, p) {
+				const m = Reflect.get(t, p, t);
+				if (p === 'all' || p === 'first' || p === 'run' || p === 'raw') {
+					return (...a: unknown[]) => {
+						stats.trips++;
+						return (m as (...x: unknown[]) => unknown).apply(t, a);
+					};
+				}
+				if (p === 'bind') {
+					return (...args: unknown[]) => {
+						stats.maxBinds = Math.max(stats.maxBinds, args.length);
+						return wrap(t.bind(...args));
+					};
+				}
+				return typeof m === 'function' ? m.bind(t) : m;
+			}
+		});
+		raw.set(proxy, stmt);
+		return proxy;
+	};
 	const wrapped = new Proxy(db, {
 		get(target, prop) {
 			const v = Reflect.get(target, prop, target);
+			if (prop === 'batch') {
+				return (...a: Parameters<D1Database['batch']>) => {
+					stats.trips++;
+					return target.batch(a[0].map((x) => raw.get(x) ?? x));
+				};
+			}
 			if (prop === 'prepare') {
 				return (sql: string) => {
 					stats.prepares++;
 					stats.sqls.push(sql);
-					const stmt = target.prepare(sql);
-					return new Proxy(stmt, {
-						get(t, p) {
-							const m = Reflect.get(t, p, t);
-							if (p === 'bind') {
-								return (...args: unknown[]) => {
-									stats.maxBinds = Math.max(stats.maxBinds, args.length);
-									return t.bind(...args);
-								};
-							}
-							return typeof m === 'function' ? m.bind(t) : m;
-						}
-					});
+					return wrap(target.prepare(sql));
 				};
 			}
 			return typeof v === 'function' ? v.bind(target) : v;
@@ -562,6 +580,7 @@ describe('budget and logging', () => {
 		const r = await run(fakeFetch(), 40, c.db);
 		expect(r.enriched).toBe(40);
 		expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
 
@@ -800,6 +819,7 @@ describe('backoff for failing fetches', () => {
 		const c = counting();
 		await run(fakeFetch(() => ({ status: 500 })), 40, c.db);
 		expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff')).toBe(40);
 	});
@@ -999,6 +1019,7 @@ describe('bounds of a tick', () => {
 		expect(f.calls).toHaveLength(24);
 		expect(r).toEqual({ enriched: 6, priced: 24, stoppedBy: 'empty' });
 		expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
 
@@ -1064,6 +1085,7 @@ describe('fairness between users with very different backlogs', () => {
 		expect(r.stoppedBy).toBe('budget');
 		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
 		expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 	});
 
 	it('priority 2: 5000 wants for one user and 10 for each of five others, on a slow tick', async () => {
@@ -1084,6 +1106,7 @@ describe('fairness between users with very different backlogs', () => {
 		await run(f, 40, c.db);
 		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
 		expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 	});
 
 	it('priority 4: 5000 stale prices for one user and 10 for each of five others (priorities 1 to 3 empty)', async () => {
@@ -1095,6 +1118,7 @@ describe('fairness between users with very different backlogs', () => {
 		await run(f, 40, c.db);
 		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
 		expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 	});
 
 	it('round-robin: with 20 users having pending work, every user is served within 4 ticks (6 per tick)', async () => {
@@ -1343,6 +1367,7 @@ describe('targeted retry of backed-off pairs', () => {
 		await run(f, 40, c.db);
 		expect(f.calls).toHaveLength(24);
 		expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
 
@@ -1724,6 +1749,7 @@ describe('fix round 4', () => {
 			for (let u = 1; u <= 6; u++) expect((await jobState(u))!.retry_at).toBe('2026-11-14T18:00:00.000Z');
 			expect(c.stats.sqls.filter((q) => q.includes('MIN(b.retry_after)'))).toHaveLength(6);
 			expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 			expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 		});
 	});
@@ -1751,6 +1777,7 @@ describe('fix round 4', () => {
 			expect([calledBy(f, 1), calledBy(f, 2), calledBy(f, 3)]).toEqual([34, 3, 3]);
 			expect(r.stoppedBy).toBe('budget');
 			expect(c.stats.prepares).toBeLessThanOrEqual(50);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
 			expect(await jobState(1)).toMatchObject({ enrich_done: 0 });
 			expect(await enrichedCount()).toBe(40);
 		});
@@ -1767,7 +1794,147 @@ describe('fix round 4', () => {
 				await db.prepare('DELETE FROM job_state WHERE user_id = 1').run();
 			});
 			await runTick({ ...tickEnv, DB: strictDb }, NOW, 40, { fetch: hook, sleep: async () => {} });
-			expect((await jobState(1))?.auth_failed_at ?? null).toBeNull();
+			expect(await jobState(1)).toBeNull(); // nothing at all is written for a user whose token changed
 		});
+
+		it('a user logged in again during the tick keeps the state the login left: no stale flags, no served_at', async () => {
+			await addUser(1, 'BRL');
+			await addRelease(1);
+			await owns(1, 1);
+			const f = fakeFetch();
+			const hook = hooked(f, async () => {
+				await db.prepare("UPDATE users SET token_enc = 'fresh-token' WHERE id = 1").run();
+			});
+			await runTick({ ...tickEnv, DB: strictDb }, NOW, 40, { fetch: hook, sleep: async () => {} });
+			expect(f.calls).toHaveLength(1);
+			expect(await jobState(1)).toBeNull();
+		});
+	});
+});
+
+describe('fix round 5', () => {
+	const slowAt = at('2026-11-14T12:10:00.000Z');
+
+	it('a user deleted during the tick does not roll the other users writes back', async () => {
+		await addUser(1, 'BRL');
+		await addUser(2, 'EUR');
+		await addRelease(1);
+		await owns(1, 1);
+		await addRelease(2);
+		await owns(2, 2);
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const f = fakeFetch();
+		const inner = f.fetch;
+		let deleted = false;
+		const hook = (async (input: string | URL | Request, init?: RequestInit) => {
+			if (!deleted) {
+				deleted = true;
+				await db.prepare('DELETE FROM users WHERE id = 1').run();
+			}
+			return inner(input, init);
+		}) as typeof fetch;
+		const r = await runTick({ ...tickEnv, DB: strictDb }, NOW, 40, { fetch: hook, sleep: async () => {} });
+		expect(errors).not.toHaveBeenCalled();
+		expect(r.enriched).toBe(2);
+		expect(await jobState(1)).toBeNull();
+		expect(await jobState(2)).toMatchObject({ enrich_done: 1, served_at: NOW.toISOString() });
+		expect(await enrichedCount()).toBe(2);
+	});
+
+	it('two currencies enriching the same release in one tick write it once and count it once', async () => {
+		await addUser(1, 'BRL');
+		await addUser(2, 'EUR');
+		await addRelease(1);
+		await owns(1, 1);
+		await owns(2, 1);
+		const c = counting();
+		const f = fakeFetch();
+		const r = await run(f, 40, c.db);
+		expect(f.calls).toHaveLength(2); // one priced pair per currency
+		expect(r.enriched).toBe(1);
+		const enrichSql = c.stats.sqls.filter((q) => q.startsWith('UPDATE releases SET country'));
+		expect(enrichSql).toHaveLength(1);
+		expect(enrichSql[0].split('WHEN').length - 1).toBe(1);
+		expect(await enrichedCount()).toBe(1);
+		expect(await count('SELECT COUNT(*) AS n FROM release_prices')).toBe(2);
+	});
+
+	it('a done user with no retry_at gets one when another user pass backs off a pair it holds (same currency only)', async () => {
+		await addUser(1, 'BRL'); // served first, fails
+		await addUser(2, 'BRL'); // done, holds the same release
+		await addUser(3, 'EUR'); // done, same release, other currency
+		await addRelease(7);
+		await owns(1, 7);
+		await wants(2, 7);
+		await owns(3, 7);
+		await markAllDone();
+		await db.prepare('UPDATE job_state SET enrich_done = 0 WHERE user_id = 1').run();
+		await run(fakeFetch(() => ({ status: 503 })), 40, db, NOW);
+		expect((await jobState(1))!.retry_at).toBe('2026-11-14T13:00:00.000Z');
+		expect((await jobState(2))!.retry_at).toBe('2026-11-14T13:00:00.000Z');
+		expect((await jobState(3))!.retry_at).toBeNull();
+		// and an earlier retry_at of that user is kept
+		await db.prepare("UPDATE job_state SET retry_at = '2026-11-14T12:20:00.000Z' WHERE user_id = 2").run();
+		await db.prepare('DELETE FROM fetch_backoff').run();
+		await db.prepare('UPDATE job_state SET enrich_done = 0 WHERE user_id = 1').run();
+		await run(fakeFetch(() => ({ status: 503 })), 40, db, at('2026-11-14T12:01:00.000Z'));
+		expect((await jobState(2))!.retry_at).toBe('2026-11-14T12:20:00.000Z');
+	});
+
+	it('reaches the worst case: five users cut at priority 4, a second pass, every pending-backoff lookup', async () => {
+		await manyUsers(1, 6);
+		for (let u = 1; u <= 5; u++) {
+			const base = u * 100;
+			const cur = u % 2 ? 'BRL' : 'EUR';
+			await addRelease(base + 1); // P1
+			await owns(u, base + 1);
+			await addRelease(base + 2, ago(2)); // P2
+			await wants(u, base + 2);
+			await addRelease(base + 3, ago(2)); // P3
+			await owns(u, base + 3);
+			await bulk(u, base + 10, 20, { enrichedAt: ago(2), price: ago(10) }); // P4: more work than the share
+			await addRelease(base + 9, ago(2)); // a pair in backoff
+			await owns(u, base + 9);
+			await price(base + 9, cur, ago(1));
+			await setBackoff(base + 9, 1, '2026-11-14T18:00:00.000Z', cur);
+		}
+		await addRelease(601); // user 6 uses one call only
+		await owns(6, 601);
+		await addRelease(609, ago(2));
+		await owns(6, 609);
+		await price(609, 'EUR', ago(1));
+		await setBackoff(609, 1, '2026-11-14T18:00:00.000Z', 'EUR');
+		const c = counting();
+		const f = fakeFetch();
+		const r = await run(f, 40, c.db, slowAt);
+		expect(f.calls).toHaveLength(40);
+		expect(r.stoppedBy).toBe('budget');
+		expect(c.stats.sqls.filter((q) => q.includes('MIN(b.retry_after)'))).toHaveLength(6);
+		expect(c.stats.sqls.filter((q) => q.includes('rp.checked_at < ')).length).toBe(11); // priority 4: 6 users in the first pass, the 5 cut ones again in the second
+		for (let u = 1; u <= 6; u++) expect((await jobState(u))!.retry_at).toBe('2026-11-14T18:00:00.000Z');
+		expect(c.stats.trips).toBe(37);
+		expect(c.stats.trips).toBeLessThanOrEqual(40);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
+	});
+});
+
+describe('tick size from the cron environment', () => {
+	it('defaults to 6 calls and 3 users when missing or invalid', () => {
+		for (const v of [{}, { TICK_BUDGET: '', TICK_USERS: 'abc' }, { TICK_BUDGET: '1.5', TICK_USERS: '3x' }, { TICK_BUDGET: undefined, TICK_USERS: null }]) {
+			expect(parseTickSize(v)).toEqual({ budget: 6, users: 3 });
+		}
+	});
+	it('parses integers and clamps to 1..40 and 1..6', () => {
+		expect(parseTickSize({ TICK_BUDGET: '10', TICK_USERS: '4' })).toEqual({ budget: 10, users: 4 });
+		expect(parseTickSize({ TICK_BUDGET: '0', TICK_USERS: '-2' })).toEqual({ budget: 1, users: 1 });
+		expect(parseTickSize({ TICK_BUDGET: '500', TICK_USERS: '99' })).toEqual({ budget: 40, users: 6 });
+		expect(parseTickSize({ TICK_BUDGET: ' 7 ', TICK_USERS: '2' })).toEqual({ budget: 7, users: 2 });
+	});
+	it('serves only the configured number of users per tick', async () => {
+		await manyUsers(1, 5);
+		for (let u = 1; u <= 5; u++) await bulk(u, u * 1000, 10);
+		const f = fakeFetch();
+		await runTick({ ...tickEnv, DB: strictDb }, NOW, 40, { fetch: f.fetch, sleep: async () => {} }, 2);
+		expect(new Set(f.calls.map((c) => c.token)).size).toBe(2);
 	});
 });
