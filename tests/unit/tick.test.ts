@@ -45,8 +45,8 @@ function fakeFetch(reply: (c: Call, n: number) => Reply | void = () => {}) {
 }
 
 const tickEnv = { DB: db, DISCOGS_CONSUMER_KEY: 'ck', DISCOGS_CONSUMER_SECRET: 'cs', TOKEN_ENC_KEY: TEST_KEY_B64 };
-const run = (f: ReturnType<typeof fakeFetch>, budget?: number, database: D1Database = db) =>
-	runTick({ ...tickEnv, DB: database }, NOW, budget, { fetch: f.fetch, sleep: async () => {} });
+const run = (f: ReturnType<typeof fakeFetch>, budget?: number, database: D1Database = db, at: Date = NOW) =>
+	runTick({ ...tickEnv, DB: database }, at, budget, { fetch: f.fetch, sleep: async () => {} });
 
 async function addUser(id: number, currency: string, withToken = true) {
 	const tokenEnc = withToken ? await encrypt(JSON.stringify({ key: `tok-${id}`, secret: `sec-${id}` }), TEST_KEY_B64, 'user-token') : null;
@@ -90,7 +90,7 @@ const enrichedCount = () => count('SELECT COUNT(*) AS n FROM releases WHERE enri
 beforeAll(() => migrate(db));
 beforeEach(async () => {
 	await db.batch(
-		['users', 'releases', 'release_prices', 'price_snapshots', 'collection_items', 'wants'].map((t) => db.prepare(`DELETE FROM ${t}`))
+		['users', 'releases', 'release_prices', 'price_snapshots', 'collection_items', 'wants', 'fetch_backoff'].map((t) => db.prepare(`DELETE FROM ${t}`))
 	);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -160,7 +160,7 @@ describe('per-item failures', () => {
 		expect(f.calls).toHaveLength(4);
 		expect(await enrichedCount()).toBe(4);
 		expect(await count('SELECT COUNT(*) AS n FROM releases WHERE id = 2 AND country IS NULL')).toBe(1);
-		expect(await count('SELECT COUNT(*) AS n FROM release_prices WHERE release_id = 2')).toBe(0);
+		expect(await db.prepare('SELECT lowest_price, num_for_sale FROM release_prices WHERE release_id = 2').first()).toEqual({ lowest_price: null, num_for_sale: 0 }); // "no market data", so no further call is spent on it
 		expect(await run(fakeFetch())).toMatchObject({ stoppedBy: 'empty' }); // not retried
 	});
 
@@ -542,7 +542,7 @@ describe('mock mode', () => {
 		const r = await runTick(mockEnv, NOW);
 		expect(r).toEqual({ enriched: 4, priced: 3, stoppedBy: 'empty' });
 		const rows = await db.prepare('SELECT release_id, lowest_price, num_for_sale FROM release_prices ORDER BY release_id').all();
-		expect(rows.results.map((x: any) => x.release_id)).toEqual([1002, 500001, 600002]);
+		expect(rows.results.map((x: any) => x.release_id)).toEqual([1002, 500001, 600002, 999999999]); // the 404 leaves an empty row
 		const generated = await db.prepare('SELECT country FROM releases WHERE id = 500001').first<{ country: string }>();
 		expect(generated!.country).toBeTruthy();
 		const fixture = await db.prepare('SELECT country FROM releases WHERE id = 1002').first<{ country: string }>();
@@ -554,5 +554,276 @@ describe('mock mode', () => {
 		const again = await db.prepare('SELECT lowest_price, num_for_sale FROM release_prices WHERE release_id = 500001').first();
 		const first = rows.results.find((x: any) => x.release_id === 500001);
 		expect(again).toEqual({ lowest_price: (first as any).lowest_price, num_for_sale: (first as any).num_for_sale });
+	});
+});
+
+const at = (iso: string) => new Date(iso);
+const backoff = (releaseId: number, currency = 'BRL') =>
+	db
+		.prepare('SELECT fail_count, retry_after FROM fetch_backoff WHERE release_id = ? AND currency = ?')
+		.bind(releaseId, currency)
+		.first<{ fail_count: number; retry_after: string }>();
+const setBackoff = (releaseId: number, failCount: number, retryAfter: string, currency = 'BRL') =>
+	db
+		.prepare('INSERT INTO fetch_backoff (release_id, currency, fail_count, retry_after) VALUES (?, ?, ?, ?)')
+		.bind(releaseId, currency, failCount, retryAfter)
+		.run();
+
+describe('backoff for failing fetches', () => {
+	it.each([
+		['a 503', () => ({ status: 503 })],
+		['a network error', () => ({ throws: true })]
+	])('%s is fetched once, then not again until retry_after, and the delay doubles up to 24 hours', async (_n, reply) => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const f = fakeFetch(reply);
+		await run(f, 40, db, at('2026-11-14T12:00:00.000Z'));
+		expect(f.calls).toHaveLength(1);
+		expect(await backoff(1)).toEqual({ fail_count: 1, retry_after: '2026-11-14T13:00:00.000Z' });
+		await run(f, 40, db, at('2026-11-14T12:30:00.000Z'));
+		expect(f.calls).toHaveLength(1); // still backed off
+		await run(f, 40, db, at('2026-11-14T13:00:00.000Z'));
+		expect(f.calls).toHaveLength(2);
+		expect(await backoff(1)).toEqual({ fail_count: 2, retry_after: '2026-11-14T15:00:00.000Z' });
+		await run(f, 40, db, at('2026-11-14T14:30:00.000Z'));
+		expect(f.calls).toHaveLength(2);
+		await run(f, 40, db, at('2026-11-14T15:00:00.000Z'));
+		expect(await backoff(1)).toEqual({ fail_count: 3, retry_after: '2026-11-14T19:00:00.000Z' }); // +4 h
+		await db.prepare('UPDATE fetch_backoff SET fail_count = 9, retry_after = ? WHERE release_id = 1').bind('2026-11-15T00:00:00.000Z').run();
+		await run(f, 40, db, at('2026-11-15T00:00:00.000Z'));
+		expect(await backoff(1)).toEqual({ fail_count: 10, retry_after: '2026-11-16T00:00:00.000Z' }); // capped at 24 h
+		await db.prepare('UPDATE fetch_backoff SET fail_count = 1000 WHERE release_id = 1').run();
+		await run(f, 40, db, at('2026-11-16T00:00:00.000Z'));
+		expect((await backoff(1))!.retry_after).toBe('2026-11-17T00:00:00.000Z');
+		expect(await enrichedCount()).toBe(0); // never marked: it may still succeed later
+	});
+
+	it('a backed-off item no longer sits at the front: the others of the same user are processed', async () => {
+		await addUser(1, 'BRL');
+		for (let i = 1; i <= 3; i++) {
+			await addRelease(i);
+			await owns(1, i);
+		}
+		await setBackoff(1, 1, '2026-11-14T13:00:00.000Z');
+		const f = fakeFetch();
+		const r = await run(f);
+		expect(f.calls.map((c) => c.id)).toEqual([2, 3]);
+		expect(r.enriched).toBe(2);
+	});
+
+	it('is per pair: another currency of the same release is not held back', async () => {
+		await addUser(1, 'BRL');
+		await addUser(2, 'EUR');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		await wants(2, 1);
+		await setBackoff(1, 1, '2026-11-14T13:00:00.000Z', 'BRL');
+		const f = fakeFetch();
+		await run(f);
+		expect(f.calls.map((c) => [c.token, c.currency])).toEqual([['tok-2', 'EUR']]);
+	});
+
+	it('backoff applies to wants (priority 2) and to collection prices (priorities 3 and 4) too', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		await addRelease(2, ago(2));
+		await owns(1, 2);
+		await price(2, 'BRL', ago(10));
+		await addRelease(3, ago(2));
+		await owns(1, 3); // never priced
+		await setBackoff(1, 1, '2026-11-14T13:00:00.000Z');
+		await setBackoff(2, 1, '2026-11-14T13:00:00.000Z');
+		await setBackoff(3, 1, '2026-11-14T13:00:00.000Z');
+		const f = fakeFetch();
+		expect(await run(f)).toMatchObject({ stoppedBy: 'empty' });
+		expect(f.calls).toHaveLength(0);
+	});
+
+	it("a success clears the pair's backoff row", async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await setBackoff(1, 3, '2026-11-14T11:00:00.000Z'); // due
+		await run(fakeFetch());
+		expect(await backoff(1)).toBeNull();
+	});
+
+	it.each([403, 400, 404])('a %i settles the release: marked enriched, empty price row, no backoff, no retry', async (status) => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const f = fakeFetch(() => ({ status }));
+		expect(await run(f)).toEqual({ enriched: 1, priced: 0, stoppedBy: 'empty' });
+		expect(await enrichedCount()).toBe(1);
+		expect(await backoff(1)).toBeNull();
+		expect(await db.prepare('SELECT lowest_price, num_for_sale FROM release_prices WHERE release_id = 1').first()).toEqual({
+			lowest_price: null,
+			num_for_sale: 0
+		});
+		await run(f, 40, db, at('2026-11-14T12:10:00.000Z'));
+		expect(f.calls).toHaveLength(1);
+	});
+
+	it("a 404 on a pending wanted release also writes today's empty snapshot", async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await wants(1, 1);
+		const f = fakeFetch(() => ({ status: 404 }));
+		await run(f);
+		expect(await db.prepare('SELECT day, lowest_price, num_for_sale FROM price_snapshots WHERE release_id = 1').first()).toEqual({
+			day: TODAY,
+			lowest_price: null,
+			num_for_sale: 0
+		});
+		await run(f, 40, db, at('2026-11-14T12:10:00.000Z'));
+		expect(f.calls).toHaveLength(1);
+	});
+
+	it('a 404 on a stale collection price replaces it with an empty row and is not fetched again', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(30));
+		await owns(1, 1);
+		await price(1, 'BRL', ago(10));
+		const f = fakeFetch(() => ({ status: 404 }));
+		await run(f);
+		expect(await db.prepare('SELECT lowest_price, num_for_sale, checked_at FROM release_prices WHERE release_id = 1').first()).toEqual({
+			lowest_price: null,
+			num_for_sale: 0,
+			checked_at: NOW.toISOString()
+		});
+		await run(f, 40, db, at('2026-11-14T12:10:00.000Z'));
+		expect(f.calls).toHaveLength(1);
+	});
+
+	it('a 200 without lowest_price and num_for_sale keeps the stored price, counts as a failure and backs off', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await owns(1, 1);
+		await price(1, 'BRL', ago(10));
+		const f = fakeFetch(() => ({ body: { country: 'UK' } }));
+		const r = await run(f);
+		expect(r).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
+		expect(await db.prepare('SELECT lowest_price, num_for_sale, checked_at FROM release_prices WHERE release_id = 1').first()).toEqual({
+			lowest_price: 1,
+			num_for_sale: 1,
+			checked_at: ago(10)
+		});
+		expect(await backoff(1)).toEqual({ fail_count: 1, retry_after: '2026-11-14T13:00:00.000Z' });
+	});
+
+	it('40 failing items use few statements', async () => {
+		await addUser(1, 'BRL');
+		for (let i = 1; i <= 40; i++) {
+			await addRelease(i);
+			await owns(1, i);
+		}
+		const c = counting();
+		await run(fakeFetch(() => ({ status: 500 })), 40, c.db);
+		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
+		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff')).toBe(40);
+	});
+});
+
+describe('read cost', () => {
+	it('a tick with nothing pending and off the 10-minute mark issues at most 2 statements and no call', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await owns(1, 1);
+		await wants(1, 1);
+		const c = counting();
+		const f = fakeFetch();
+		expect(await run(f, 40, c.db, at('2026-11-14T12:07:00.000Z'))).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
+		expect(c.stats.prepares).toBeLessThanOrEqual(2);
+		expect(f.calls).toHaveLength(0);
+	});
+
+	it('priorities 2 and 3 are skipped off the 10-minute mark and run on it', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		await addRelease(2, ago(2));
+		await owns(1, 2);
+		await price(2, 'BRL', ago(10));
+		const f = fakeFetch();
+		await run(f, 40, db, at('2026-11-14T12:09:00.000Z'));
+		expect(f.calls).toHaveLength(0);
+		await run(f, 40, db, at('2026-11-14T12:10:00.000Z'));
+		expect(f.calls.map((x) => x.id).sort()).toEqual([1, 2]);
+	});
+
+	it('priority 1 still runs every minute', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const f = fakeFetch();
+		await run(f, 40, db, at('2026-11-14T12:03:00.000Z'));
+		expect(f.calls).toHaveLength(1);
+	});
+
+	it('an idle 10-minute tick stays within a handful of statements', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await owns(1, 1);
+		await price(1, 'BRL', ago(1));
+		await wants(1, 1);
+		await snapshot(1, 'BRL', TODAY);
+		const c = counting();
+		await run(fakeFetch(), 40, c.db, NOW);
+		expect(c.stats.prepares).toBeLessThanOrEqual(6);
+	});
+
+	it('the collection price phases keep round-robin across users over their bounded windows', async () => {
+		await addUser(1, 'BRL');
+		await addUser(2, 'EUR');
+		const insertRelease = (id: number) =>
+			db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, enriched_at) VALUES (?, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]', 'x')").bind(id);
+		const insertItem = (user: number, id: number) =>
+			db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (?, ?, ?, 1, 'x')").bind(user, id, id);
+		const rows: D1PreparedStatement[] = [];
+		for (let i = 1; i <= 150; i++) rows.push(insertRelease(i), insertItem(1, i));
+		for (let i = 1001; i <= 1005; i++) rows.push(insertRelease(i), insertItem(2, i));
+		await db.batch(rows);
+		const f = fakeFetch();
+		await run(f, 12);
+		expect(f.calls.filter((c) => c.token === 'tok-2')).toHaveLength(5);
+	});
+});
+
+describe('UTC day boundary', () => {
+	it('a tick at 23:50Z writes day D; the tick at 00:00Z the next day fetches again for D+1', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		const f = fakeFetch();
+		await run(f, 40, db, at('2026-11-14T23:50:00.000Z'));
+		await run(f, 40, db, at('2026-11-14T23:50:00.000Z'));
+		expect(f.calls).toHaveLength(1); // same day: not again
+		await run(f, 40, db, at('2026-11-15T00:00:00.000Z'));
+		expect(f.calls).toHaveLength(2);
+		const { results } = await db.prepare('SELECT day FROM price_snapshots WHERE release_id = 1 ORDER BY day').all();
+		expect(results).toEqual([{ day: '2026-11-14' }, { day: '2026-11-15' }]);
+	});
+});
+
+describe('a failing final write', () => {
+	it('returns zero counts, logs write_failed and never throws', async () => {
+		const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const broken = new Proxy(db, {
+			get(target, prop) {
+				if (prop === 'batch') return () => Promise.reject(new Error('d1 down secret'));
+				const v = Reflect.get(target, prop, target);
+				return typeof v === 'function' ? v.bind(target) : v;
+			}
+		});
+		const r = await run(fakeFetch(), 40, broken);
+		expect(r).toMatchObject({ enriched: 0, priced: 0 });
+		expect(spy.mock.calls.map((a) => a.join(' '))).toContain('[disclens:tick] write_failed');
+		expect(await enrichedCount()).toBe(0);
 	});
 });
