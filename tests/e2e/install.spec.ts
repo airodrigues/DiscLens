@@ -25,6 +25,7 @@ test.describe('iPhone', () => {
 		await expect(strip).toBeHidden();
 		await page.reload();
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+		await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
 		await expect(page.getByTestId('install-strip')).toHaveCount(0);
 	});
 
@@ -53,6 +54,7 @@ test.describe('standalone', () => {
 		await expect(page.getByText('O DiscLens já está instalado neste aparelho.')).toBeVisible();
 		await page.goto('/disclens/dig');
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+		await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
 		await expect(page.getByTestId('install-strip')).toHaveCount(0);
 	});
 });
@@ -80,6 +82,39 @@ test.describe('Android with install prompt', () => {
 	});
 });
 
+test.describe('Android, prompt declined', () => {
+	test.use({ userAgent: ANDROID, viewport: { width: 390, height: 844 } });
+
+	test('after dismissing the native prompt the button is gone and the manual steps show', async ({ page }) => {
+		await page.goto('/disclens/settings');
+		await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+		await page.evaluate(() => {
+			const ev = new Event('beforeinstallprompt', { cancelable: true });
+			Object.assign(ev, {
+				prompt: () => Promise.resolve(),
+				userChoice: Promise.resolve({ outcome: 'dismissed' })
+			});
+			window.dispatchEvent(ev);
+		});
+		await page.getByRole('button', { name: 'Instalar o DiscLens' }).click();
+		await expect(page.getByRole('button', { name: 'Instalar o DiscLens' })).toHaveCount(0);
+		await expect(page.getByText('Escolha “Instalar app” ou “Adicionar à tela inicial”')).toBeVisible();
+	});
+
+	test('a prompt captured on Garimpo is still usable after navigating to settings', async ({ page }) => {
+		await page.goto('/disclens/dig');
+		await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+		await page.evaluate(() => {
+			const ev = new Event('beforeinstallprompt', { cancelable: true });
+			Object.assign(ev, { prompt: () => Promise.resolve(), userChoice: Promise.resolve({ outcome: 'accepted' }) });
+			window.dispatchEvent(ev);
+		});
+		await expect(page.getByTestId('install-strip').getByRole('button', { name: 'Instalar o DiscLens' })).toBeVisible();
+		await page.getByRole('link', { name: 'Configurações' }).first().click();
+		await expect(page.getByTestId('settings-install').getByRole('button', { name: 'Instalar o DiscLens' })).toBeVisible();
+	});
+});
+
 test.describe('desktop', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -88,6 +123,7 @@ test.describe('desktop', () => {
 		await expect(page.getByText('Abra o DiscLens no celular para instalá-lo como app.')).toBeVisible();
 		await page.goto('/disclens/dig');
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+		await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
 		await expect(page.getByTestId('install-strip')).toHaveCount(0);
 	});
 });

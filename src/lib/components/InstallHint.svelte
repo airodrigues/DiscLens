@@ -3,23 +3,19 @@
 	import { EllipsisVertical, Share, X } from 'lucide-svelte';
 	import { href } from '#lib/i18n.js';
 	import { installMode, type InstallMode } from '#lib/install.js';
+	import { installState } from '#lib/install-prompt.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
-
-	interface InstallPromptEvent extends Event {
-		prompt(): Promise<void>;
-		userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-	}
 
 	let { variant }: { variant: 'settings' | 'strip' } = $props();
 
 	const DISMISS_KEY = 'dl_install_hint_dismissed';
 
 	let mounted = $state(false);
-	let mode = $state<InstallMode>('desktop');
 	let dismissed = $state(false);
-	let deferred: InstallPromptEvent | null = null;
 
-	function compute() {
+	const mode = $derived.by<InstallMode>(() => {
+		if (!mounted) return 'desktop';
+		if (installState.installed) return 'installed';
 		let standalone = false;
 		try {
 			standalone =
@@ -28,13 +24,13 @@
 		} catch {
 			// matchMedia unavailable: treat as not installed.
 		}
-		mode = installMode({
+		return installMode({
 			userAgent: navigator.userAgent,
 			standalone,
-			hasPrompt: deferred !== null,
+			hasPrompt: installState.event !== null,
 			maxTouchPoints: navigator.maxTouchPoints ?? 0
 		});
-	}
+	});
 
 	onMount(() => {
 		try {
@@ -42,37 +38,20 @@
 		} catch {
 			// private mode: stays visible.
 		}
-		const onPrompt = (e: Event) => {
-			e.preventDefault();
-			deferred = e as InstallPromptEvent;
-			compute();
-		};
-		const onInstalled = () => {
-			deferred = null;
-			mode = 'installed';
-		};
-		window.addEventListener('beforeinstallprompt', onPrompt);
-		window.addEventListener('appinstalled', onInstalled);
-		compute();
 		mounted = true;
-		return () => {
-			window.removeEventListener('beforeinstallprompt', onPrompt);
-			window.removeEventListener('appinstalled', onInstalled);
-		};
 	});
 
 	async function install() {
-		const ev = deferred;
+		const ev = installState.event;
 		if (!ev) return;
+		// The event can be used once: drop it before asking, so a declined prompt falls back to the manual steps.
+		installState.event = null;
 		try {
 			await ev.prompt();
 			const choice = await ev.userChoice;
-			if (choice.outcome === 'accepted') {
-				deferred = null;
-				mode = 'installed';
-			}
+			if (choice.outcome === 'accepted') installState.installed = true;
 		} catch {
-			// the prompt can only be used once; ignore.
+			// nothing to do: the manual steps stay available.
 		}
 	}
 

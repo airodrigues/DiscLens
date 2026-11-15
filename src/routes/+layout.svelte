@@ -9,6 +9,7 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import { basePath } from '#lib/i18n.js';
+	import { startInstallCapture } from '#lib/install-prompt.svelte.js';
 	import AppShell from '#lib/components/AppShell.svelte';
 	import { deLocalizeHref } from '#lib/paraglide/runtime.js';
 	import { cacheDigPage, clearOfflineData, refreshLibraryIfStale, registerServiceWorker } from '#lib/offline/client.js';
@@ -24,6 +25,10 @@
 	// lets Garimpo answer offline. Both are best effort and silent.
 	$effect(() => {
 		registerServiceWorker();
+	});
+	// Kept at the root so a prompt captured on one screen survives client-side navigation.
+	$effect(() => {
+		startInstallCapture();
 	});
 	$effect(() => {
 		const id = data.user?.id;
