@@ -67,7 +67,7 @@ describe('DISCOGS_MOCK needs a localhost request (app) or ALLOW_MOCK (cron)', ()
 			cfEnv.DB.prepare('DELETE FROM collection_items'),
 			cfEnv.DB.prepare('DELETE FROM users'),
 			cfEnv.DB.prepare("INSERT INTO users (id, username, currency, token_enc, created_at) VALUES (7, 'u7', 'BRL', ?, '2026-01-01')").bind(tokenEnc),
-			cfEnv.DB.prepare("INSERT OR IGNORE INTO releases (id, title, artist, format, format_text, genres, styles, search_text) VALUES (500001, 't', 'a', 'LP', 'LP', '[]', '[]', 'x')"),
+			cfEnv.DB.prepare("INSERT OR IGNORE INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text) VALUES (7, 500001, 't', 'a', 'LP', 'LP', '[]', '[]', 'x')"),
 			cfEnv.DB.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (7, 1, 500001, 1, 'x')")
 		]);
 		const calls: string[] = [];

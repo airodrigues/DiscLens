@@ -5,6 +5,7 @@ import {
 	commitCollectionPage,
 	commitFolders,
 	commitValue,
+	clearUserPrices,
 	commitWantsPage,
 	failSyncStep,
 	getSyncState,
@@ -93,15 +94,17 @@ function basicOf(item: unknown): Rec {
 
 /**
  * At the start of a sync, takes the currency from the Discogs profile (it changes when the user changes it on Discogs;
- * the login stored it only once). Best effort: a failed or odd answer is ignored, the sync goes on. Price rows carry
- * their currency in their key, so only the user row changes: nothing stored under the old currency is touched or mixed.
+ * the login stored it only once). Best effort: a failed or odd answer is ignored, the sync goes on. A changed currency deletes the user's
+ * prices, snapshots and backoff in the same batch, so nothing in the old currency is ever shown or mixed.
  */
 async function refreshCurrency(db: D1Database, client: DiscogsClient, userId: number, name: string): Promise<void> {
 	try {
 		const { data } = await client.get<{ curr_abbr?: unknown }>(`/users/${name}`);
 		const currency = data?.curr_abbr;
 		if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return;
-		await db.prepare('UPDATE users SET currency = ?1 WHERE id = ?2 AND currency <> ?1').bind(currency, userId).run();
+		const current = await db.prepare('SELECT currency FROM users WHERE id = ?').bind(userId).first<{ currency: string }>();
+		if (!current || current.currency === currency) return;
+		await db.batch([...clearUserPrices(db, userId), db.prepare('UPDATE users SET currency = ? WHERE id = ?').bind(currency, userId)]);
 	} catch {
 		// The profile is a nicety; the folders call right after reports a real problem (revoked token, rate limit).
 	}

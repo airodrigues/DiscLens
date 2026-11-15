@@ -164,7 +164,7 @@ describe('full sync against the fixtures', () => {
 
 	it('syncs the wantlist with the item date_added', async () => {
 		await syncToDone(mockClient());
-		const wants = await getWants(db, user.id, 'BRL');
+		const wants = await getWants(db, user.id);
 		expect(wants).toHaveLength(12);
 		expect(wants.every((w) => /^\d{4}-\d\d-\d\dT/.test(w.dateAdded))).toBe(true);
 	});
@@ -258,7 +258,7 @@ describe('stale items', () => {
 		expect(await n('SELECT COUNT(*) AS n FROM collection_items')).toBe(149);
 		expect(await n('SELECT COUNT(*) AS n FROM collection_items WHERE instance_id = 7000005')).toBe(0);
 		expect(await n('SELECT COUNT(*) AS n FROM wants')).toBe(11);
-		expect(await n('SELECT COUNT(*) AS n FROM releases WHERE id = 500005')).toBe(1); // releases are shared, kept
+		expect(await n('SELECT COUNT(*) AS n FROM releases WHERE id = 500005')).toBe(1); // the release row is kept
 	});
 });
 
@@ -691,17 +691,28 @@ describe('currency refresh at sync start (M2)', () => {
 		expect(profileCalls).toHaveLength(1);
 	});
 
-	it('does not mix currencies: prices stored under the old currency stay untouched, only the user row changes', async () => {
+	it('a currency change deletes that user prices, snapshots and backoff (and only theirs) in the same step', async () => {
 		await setCurrency('EUR');
-		await db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, search_text) VALUES (777, 't', 'a', 'LP', 'LP', '[]', '[]', 'x')").run();
 		await db.batch([
-			db.prepare("INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (777, 'EUR', 12, 3, '2026-01-01T00:00:00Z')"),
-			db.prepare("INSERT INTO price_snapshots (release_id, currency, day, lowest_price, num_for_sale) VALUES (777, 'EUR', '2026-01-01', 12, 3)")
+			db.prepare("INSERT INTO users (id, username, currency, created_at) VALUES (9002, 'other', 'EUR', '2026-01-01')"),
+			...[user.id, 9002].flatMap((id) => [
+				db.prepare("INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (?, 777, 12, 3, '2026-01-01T00:00:00Z')").bind(id),
+				db.prepare("INSERT INTO price_snapshots (user_id, release_id, day, lowest_price, num_for_sale) VALUES (?, 777, '2026-01-01', 12, 3)").bind(id),
+				db.prepare("INSERT INTO fetch_backoff (user_id, release_id, fail_count, retry_after) VALUES (?, 777, 1, '2026-01-01T00:00:00Z')").bind(id)
+			])
 		]);
 		await runSyncStep(db, mockClient(), user);
 		expect(await currencyOf()).toBe('BRL');
-		expect(await n("SELECT COUNT(*) AS n FROM release_prices WHERE currency = 'EUR'")).toBe(1);
-		expect(await n("SELECT COUNT(*) AS n FROM price_snapshots WHERE currency = 'EUR'")).toBe(1);
+		for (const t of ['release_prices', 'price_snapshots', 'fetch_backoff']) {
+			expect(await n(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ${user.id}`)).toBe(0);
+			expect(await n(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = 9002`)).toBe(1);
+		}
+	});
+
+	it('an unchanged currency keeps the prices', async () => {
+		await db.prepare("INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (?, 777, 12, 3, '2026-01-01T00:00:00Z')").bind(user.id).run();
+		await runSyncStep(db, mockClient(), user);
+		expect(await n(`SELECT COUNT(*) AS n FROM release_prices WHERE user_id = ${user.id}`)).toBe(1);
 	});
 
 	it('a failing profile call never fails the sync and leaves the currency alone', async () => {

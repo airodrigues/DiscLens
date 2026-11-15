@@ -79,31 +79,46 @@ async function addUser(id: number, currency: string, withToken = true) {
 		.run();
 }
 
+// Discogs data is per user: every release, price, snapshot and backoff row belongs to the user holding it. The helpers
+// below keep the old call shapes: `addRelease` registers what a release looks like, and `owns`/`wants` give the holder
+// its own row; `price`, `snapshot` and `setBackoff` write the row of every current holder of that currency.
+const releaseSpecs = new Map<number, string | null>();
 async function addRelease(id: number, enrichedAt: string | null = null) {
-	await db
-		.prepare(
-			`INSERT OR IGNORE INTO releases (id, title, artist, format, format_text, genres, styles, search_text, enriched_at)
-			 VALUES (?, ?, 'Artist', 'Vinyl', 'Vinyl, LP', '[]', '[]', 'keep-me', ?)`
-		)
-		.bind(id, `Title ${id}`, enrichedAt)
-		.run();
+	releaseSpecs.set(id, enrichedAt);
+	await db.prepare('UPDATE releases SET enriched_at = ? WHERE id = ?').bind(enrichedAt, id).run();
 }
-
-const owns = (userId: number, releaseId: number) =>
+const ownRelease = (userId: number, releaseId: number) =>
 	db
+		.prepare(
+			`INSERT OR IGNORE INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text, enriched_at)
+			 VALUES (?, ?, ?, 'Artist', 'Vinyl', 'Vinyl, LP', '[]', '[]', 'keep-me', ?)`
+		)
+		.bind(userId, releaseId, `Title ${releaseId}`, releaseSpecs.get(releaseId) ?? null)
+		.run();
+
+const owns = async (userId: number, releaseId: number) => {
+	await ownRelease(userId, releaseId);
+	await db
 		.prepare('INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (?, ?, ?, 1, ?)')
 		.bind(userId, releaseId * 100 + userId, releaseId, ago(5))
 		.run();
-const wants = (userId: number, releaseId: number) =>
-	db.prepare('INSERT INTO wants (user_id, release_id, date_added) VALUES (?, ?, ?)').bind(userId, releaseId, ago(5)).run();
+};
+const wants = async (userId: number, releaseId: number) => {
+	await ownRelease(userId, releaseId);
+	await db.prepare('INSERT INTO wants (user_id, release_id, date_added) VALUES (?, ?, ?)').bind(userId, releaseId, ago(5)).run();
+};
+/** The users of `currency` that hold the release (collection or wantlist). */
+const HOLDERS = `SELECT u.id AS uid FROM users u WHERE u.currency = ?2 AND (
+	EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = u.id AND c.release_id = ?1)
+	OR EXISTS (SELECT 1 FROM wants w WHERE w.user_id = u.id AND w.release_id = ?1))`;
 const price = (releaseId: number, currency: string, checkedAt: string) =>
 	db
-		.prepare('INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (?, ?, 1, 1, ?)')
+		.prepare(`INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) SELECT uid, ?1, 1, 1, ?3 FROM (${HOLDERS})`)
 		.bind(releaseId, currency, checkedAt)
 		.run();
 const snapshot = (releaseId: number, currency: string, day: string) =>
 	db
-		.prepare('INSERT INTO price_snapshots (release_id, currency, day, lowest_price, num_for_sale) VALUES (?, ?, ?, 1, 1)')
+		.prepare(`INSERT INTO price_snapshots (user_id, release_id, day, lowest_price, num_for_sale) SELECT uid, ?1, ?3, 1, 1 FROM (${HOLDERS})`)
 		.bind(releaseId, currency, day)
 		.run();
 
@@ -135,8 +150,8 @@ const markAllDone = (day = TODAY) =>
 async function bulk(userId: number, from: number, n: number, opts: { enrichedAt?: string | null; kind?: 'owns' | 'wants'; price?: string } = {}) {
 	const ids = `WITH RECURSIVE s(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM s WHERE i < ${from + n - 1})`;
 	await db
-		.prepare(`${ids} INSERT OR IGNORE INTO releases (id, title, artist, format, format_text, genres, styles, enriched_at) SELECT i, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]', ?1 FROM s`)
-		.bind(opts.enrichedAt ?? null)
+		.prepare(`${ids} INSERT OR IGNORE INTO releases (user_id, id, title, artist, format, format_text, genres, styles, enriched_at) SELECT ?2, i, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]', ?1 FROM s`)
+		.bind(opts.enrichedAt ?? null, userId)
 		.run();
 	if ((opts.kind ?? 'owns') === 'owns') {
 		await db
@@ -148,7 +163,7 @@ async function bulk(userId: number, from: number, n: number, opts: { enrichedAt?
 	}
 	if (opts.price) {
 		await db
-			.prepare(`${ids} INSERT OR IGNORE INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) SELECT i, (SELECT currency FROM users WHERE id = ?1), 1, 1, ?2 FROM s`)
+			.prepare(`${ids} INSERT OR IGNORE INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) SELECT ?1, i, 1, 1, ?2 FROM s`)
 			.bind(userId, opts.price)
 			.run();
 	}
@@ -159,6 +174,7 @@ const enrichedCount = () => count('SELECT COUNT(*) AS n FROM releases WHERE enri
 
 beforeAll(() => migrate(db));
 beforeEach(async () => {
+	releaseSpecs.clear();
 	await db.batch(
 		['job_state', 'users', 'releases', 'release_prices', 'price_snapshots', 'collection_items', 'wants', 'fetch_backoff'].map((t) => db.prepare(`DELETE FROM ${t}`))
 	);
@@ -364,7 +380,7 @@ describe('priorities', () => {
 		const f = fakeFetch();
 		expect(await run(f)).toEqual({ enriched: 1, priced: 1, stoppedBy: 'empty' });
 		expect(f.calls).toHaveLength(1);
-		expect(await count("SELECT COUNT(*) AS n FROM price_snapshots WHERE release_id = 5 AND currency = 'BRL' AND day = ?", TODAY)).toBe(1);
+		expect(await count("SELECT COUNT(*) AS n FROM price_snapshots WHERE release_id = 5 AND day = ?", TODAY)).toBe(1);
 		expect(await run(fakeFetch())).toMatchObject({ stoppedBy: 'empty' });
 	});
 
@@ -422,12 +438,12 @@ describe('users and currencies', () => {
 			['tok-1', 'BRL'],
 			['tok-2', 'EUR']
 		]);
-		const snaps = await db.prepare('SELECT currency, lowest_price FROM price_snapshots WHERE release_id = 9 ORDER BY currency').all();
+		const snaps = await db.prepare('SELECT user_id, lowest_price FROM price_snapshots WHERE release_id = 9 ORDER BY user_id').all();
 		expect(snaps.results).toEqual([
-			{ currency: 'BRL', lowest_price: 100 },
-			{ currency: 'EUR', lowest_price: 20 }
+			{ user_id: 1, lowest_price: 100 },
+			{ user_id: 2, lowest_price: 20 }
 		]);
-		const prices = await db.prepare('SELECT currency, lowest_price FROM release_prices WHERE release_id = 9 ORDER BY currency').all();
+		const prices = await db.prepare('SELECT user_id, lowest_price FROM release_prices WHERE release_id = 9 ORDER BY user_id').all();
 		expect(prices.results).toEqual(snaps.results);
 	});
 
@@ -486,7 +502,7 @@ describe('fairness', () => {
 		for (let i = 1; i <= 200; i++) big.push(i);
 		await db.batch(
 			big.map((i) =>
-				db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles) VALUES (?, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]')").bind(i)
+				db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles) VALUES (1, ?, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]')").bind(i)
 			)
 		);
 		await db.batch(
@@ -651,14 +667,20 @@ describe('mock mode', () => {
 });
 
 const at = (iso: string) => new Date(iso);
+/** Rows written for one user whether or not it holds the release (pruning does not look at holdings). */
+const rawSnapshot = (userId: number, releaseId: number, day: string) =>
+	db.prepare('INSERT INTO price_snapshots (user_id, release_id, day, lowest_price, num_for_sale) VALUES (?, ?, ?, 1, 1)').bind(userId, releaseId, day).run();
+const rawBackoff = (userId: number, releaseId: number, failCount: number, retryAfter: string) =>
+	db.prepare('INSERT INTO fetch_backoff (user_id, release_id, fail_count, retry_after) VALUES (?, ?, ?, ?)').bind(userId, releaseId, failCount, retryAfter).run();
+/** The backoff row of a release for the first user of `currency` that holds it. */
 const backoff = (releaseId: number, currency = 'BRL') =>
 	db
-		.prepare('SELECT fail_count, retry_after FROM fetch_backoff WHERE release_id = ? AND currency = ?')
+		.prepare(`SELECT fail_count, retry_after FROM fetch_backoff WHERE release_id = ?1 AND user_id IN (SELECT id FROM users WHERE currency = ?2) ORDER BY user_id`)
 		.bind(releaseId, currency)
 		.first<{ fail_count: number; retry_after: string }>();
 const setBackoff = (releaseId: number, failCount: number, retryAfter: string, currency = 'BRL') =>
 	db
-		.prepare('INSERT INTO fetch_backoff (release_id, currency, fail_count, retry_after) VALUES (?, ?, ?, ?)')
+		.prepare(`INSERT INTO fetch_backoff (user_id, release_id, fail_count, retry_after) SELECT uid, ?1, ?3, ?4 FROM (${HOLDERS})`)
 		.bind(releaseId, currency, failCount, retryAfter)
 		.run();
 
@@ -1581,15 +1603,16 @@ describe('selection details', () => {
 		expect(f.calls.map((x) => [x.token, x.currency])).toEqual([['tok-2', 'EUR']]);
 	});
 
-	it('two users of the same currency holding the same pending release cost one call', async () => {
+	it('two users of the same currency holding the same pending release cost one call each: data is per user', async () => {
 		await addUser(1, 'BRL');
 		await addUser(2, 'BRL');
 		await addRelease(1);
 		await owns(1, 1);
 		await owns(2, 1);
 		const f = fakeFetch();
-		expect(await run(f)).toEqual({ enriched: 1, priced: 1, stoppedBy: 'empty' });
-		expect(f.calls.map((x) => x.token)).toEqual(['tok-1']);
+		expect(await run(f)).toEqual({ enriched: 2, priced: 2, stoppedBy: 'empty' });
+		expect(f.calls.map((x) => x.token).sort()).toEqual(['tok-1', 'tok-2']);
+		expect(await count('SELECT COUNT(*) AS n FROM releases WHERE id = 1 AND enriched_at IS NOT NULL')).toBe(2);
 	});
 });
 
@@ -1642,8 +1665,8 @@ describe('pruning old rows', () => {
 	const seedOld = async () => {
 		await addUser(1, 'BRL');
 		await db.prepare("INSERT INTO sessions (id, user_id, expires_at) VALUES ('old', 1, ?), ('live', 1, ?)").bind(ago(1), '2027-01-01T00:00:00.000Z').run();
-		await snapshot(1, 'BRL', '2026-08-01'); // 105 days old
-		await snapshot(2, 'BRL', '2026-09-01'); // 74 days old
+		await rawSnapshot(1, 1, '2026-08-01'); // 105 days old
+		await rawSnapshot(1, 2, '2026-09-01'); // 74 days old
 	};
 	it('a slow tick deletes expired sessions and price snapshots older than 90 days, and only those', async () => {
 		await seedOld();
@@ -1683,9 +1706,9 @@ describe('next-look statement', () => {
 describe('pruning old backoff rows', () => {
 	it('a 10-minute tick deletes rows whose retry_after is over 30 days in the past, and only those', async () => {
 		await addUser(1, 'BRL');
-		await setBackoff(1, 5, '2026-10-01T00:00:00.000Z'); // 44 days ago
-		await setBackoff(2, 5, '2026-10-20T00:00:00.000Z'); // 25 days ago
-		await setBackoff(3, 5, '2026-11-20T00:00:00.000Z'); // future
+		await rawBackoff(1, 1, 5, '2026-10-01T00:00:00.000Z'); // 44 days ago
+		await rawBackoff(1, 2, 5, '2026-10-20T00:00:00.000Z'); // 25 days ago
+		await rawBackoff(1, 3, 5, '2026-11-20T00:00:00.000Z'); // future
 		await run(fakeFetch());
 		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff')).toBe(2);
 		expect(await backoff(1)).toBeNull();
@@ -1693,16 +1716,16 @@ describe('pruning old backoff rows', () => {
 
 	it('off the 10-minute mark nothing is pruned', async () => {
 		await addUser(1, 'BRL');
-		await addRelease(1, ago(2));
-		await setBackoff(1, 5, '2026-10-01T00:00:00.000Z');
+		await rawBackoff(1, 1, 5, '2026-10-01T00:00:00.000Z');
 		await run(fakeFetch(), 40, strictDb, at('2026-11-14T12:07:00.000Z'));
 		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff')).toBe(1);
 	});
 });
 
+/** Today's snapshot of a release for the first user of `currency`. */
 const snapshotRow = (releaseId: number, currency: string) =>
 	db
-		.prepare('SELECT lowest_price, num_for_sale FROM price_snapshots WHERE release_id = ? AND currency = ? AND day = ?')
+		.prepare('SELECT lowest_price, num_for_sale FROM price_snapshots WHERE release_id = ? AND user_id IN (SELECT id FROM users WHERE currency = ?) AND day = ? ORDER BY user_id')
 		.bind(releaseId, currency, TODAY)
 		.first<{ lowest_price: number; num_for_sale: number }>();
 
@@ -1751,8 +1774,8 @@ describe('fix round 4', () => {
 		}
 	});
 
-	describe('a want snapshot is not lost to the in-tick attempted set', () => {
-		it('user B fetched the pair in priority 3: user A still gets today snapshot from that fetch, with no second call', async () => {
+	describe('users that hold the same release never share a fetch or a row', () => {
+		it('B holds the release in the collection, A wants it: each is fetched with its own token and only A gets a snapshot', async () => {
 			await addUser(1, 'BRL'); // served first
 			await addUser(2, 'BRL');
 			await addRelease(7, ago(2));
@@ -1760,25 +1783,30 @@ describe('fix round 4', () => {
 			await wants(2, 7);
 			const f = fakeFetch();
 			await run(f, 40, db, slowAt);
-			expect(f.calls).toHaveLength(1);
-			expect(await snapshotRow(7, 'BRL')).toEqual({ lowest_price: 0.7, num_for_sale: 3 });
+			expect(f.calls.map((c) => c.token).sort()).toEqual(['tok-1', 'tok-2']);
+			expect(await count('SELECT COUNT(*) AS n FROM price_snapshots WHERE release_id = 7 AND user_id = 1')).toBe(0);
+			expect(await count('SELECT COUNT(*) AS n FROM price_snapshots WHERE release_id = 7 AND user_id = 2')).toBe(1);
+			expect(await count('SELECT COUNT(*) AS n FROM release_prices WHERE release_id = 7')).toBe(2);
 			expect((await jobState(2))!.snap_day).toBe('2026-11-14T17:10:00.000Z');
 		});
 
-		it('the pair failed with backoff for the other user: it counts as a failure for A too (retry_at)', async () => {
+		it('a failure for one user backs off only that user: the other user is fetched and priced', async () => {
 			await addUser(1, 'BRL');
 			await addUser(2, 'BRL');
 			await addRelease(7, ago(2));
 			await owns(1, 7);
 			await wants(2, 7);
-			const f = fakeFetch(() => ({ status: 503 }));
+			const f = fakeFetch((c) => (c.token === 'tok-1' ? { status: 503 } : {}));
 			await run(f, 40, db, slowAt);
-			expect(f.calls).toHaveLength(1);
-			expect(await snapshotRow(7, 'BRL')).toBeNull();
-			expect((await jobState(2))!.retry_at).toBe('2026-11-14T13:10:00.000Z');
+			expect(f.calls).toHaveLength(2);
+			expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff WHERE user_id = 1 AND release_id = 7')).toBe(1);
+			expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff WHERE user_id = 2')).toBe(0);
+			expect(await count('SELECT COUNT(*) AS n FROM price_snapshots WHERE user_id = 2 AND release_id = 7')).toBe(1);
+			expect((await jobState(1))!.retry_at).toBe('2026-11-14T13:10:00.000Z');
+			expect((await jobState(2))!.retry_at).toBeNull();
 		});
 
-		it('priority 1 on a wanted release already fetched by another user in this tick writes its snapshot and enrichment', async () => {
+		it('priority 1 enriches and prices the own row of each holder, and writes the snapshot only for the user who wants it', async () => {
 			await addUser(1, 'BRL');
 			await addUser(2, 'BRL');
 			await addRelease(7);
@@ -1786,10 +1814,11 @@ describe('fix round 4', () => {
 			await wants(2, 7);
 			const f = fakeFetch();
 			const r = await run(f, 40, db, NOW);
-			expect(f.calls).toHaveLength(1);
-			expect(r.enriched).toBe(1);
-			expect(await snapshotRow(7, 'BRL')).toEqual({ lowest_price: 0.7, num_for_sale: 3 });
-			expect(await enrichedCount()).toBe(1);
+			expect(f.calls).toHaveLength(2);
+			expect(r.enriched).toBe(2);
+			expect(await enrichedCount()).toBe(2);
+			expect(await count('SELECT COUNT(*) AS n FROM price_snapshots WHERE release_id = 7 AND user_id = 2')).toBe(1);
+			expect(await count('SELECT COUNT(*) AS n FROM price_snapshots WHERE release_id = 7 AND user_id = 1')).toBe(0);
 		});
 	});
 
@@ -1932,10 +1961,12 @@ describe('fix round 5', () => {
 		expect(r.enriched).toBe(2);
 		expect(await jobState(1)).toBeNull();
 		expect(await jobState(2)).toMatchObject({ enrich_done: 1, served_at: NOW.toISOString() });
-		expect(await enrichedCount()).toBe(2);
+		expect(await enrichedCount()).toBe(1); // the deleted user's rows went with it (cascade); no price row was written for it
+		expect(await count('SELECT COUNT(*) AS n FROM release_prices WHERE user_id = 1')).toBe(0);
+		expect(await count('SELECT COUNT(*) AS n FROM release_prices WHERE user_id = 2')).toBe(1);
 	});
 
-	it('two currencies enriching the same release in one tick write it once and count it once', async () => {
+	it('two users enriching the same release in one tick each write their own row and count it once each', async () => {
 		await addUser(1, 'BRL');
 		await addUser(2, 'EUR');
 		await addRelease(1);
@@ -1944,35 +1975,27 @@ describe('fix round 5', () => {
 		const c = counting();
 		const f = fakeFetch();
 		const r = await run(f, 40, c.db);
-		expect(f.calls).toHaveLength(2); // one priced pair per currency
-		expect(r.enriched).toBe(1);
+		expect(f.calls).toHaveLength(2);
+		expect(r.enriched).toBe(2);
 		const enrichSql = c.stats.sqls.filter((q) => q.startsWith('UPDATE releases SET country'));
-		expect(enrichSql).toHaveLength(1);
-		expect(enrichSql[0].split('WHEN').length - 1).toBe(1);
-		expect(await enrichedCount()).toBe(1);
+		expect(enrichSql).toHaveLength(2); // one statement per user: a statement never touches two users' rows
+		expect(enrichSql.every((q) => q.split('WHEN').length - 1 === 1)).toBe(true);
+		expect(await enrichedCount()).toBe(2);
 		expect(await count('SELECT COUNT(*) AS n FROM release_prices')).toBe(2);
 	});
 
-	it('a done user with no retry_at gets one when another user pass backs off a pair it holds (same currency only)', async () => {
+	it('a failure of one user never changes the retry_at of another user holding the same release', async () => {
 		await addUser(1, 'BRL'); // served first, fails
 		await addUser(2, 'BRL'); // done, holds the same release
-		await addUser(3, 'EUR'); // done, same release, other currency
 		await addRelease(7);
 		await owns(1, 7);
 		await wants(2, 7);
-		await owns(3, 7);
 		await markAllDone();
 		await db.prepare('UPDATE job_state SET enrich_done = 0 WHERE user_id = 1').run();
 		await run(fakeFetch(() => ({ status: 503 })), 40, db, NOW);
 		expect((await jobState(1))!.retry_at).toBe('2026-11-14T13:00:00.000Z');
-		expect((await jobState(2))!.retry_at).toBe('2026-11-14T13:00:00.000Z');
-		expect((await jobState(3))!.retry_at).toBeNull();
-		// and an earlier retry_at of that user is kept
-		await db.prepare("UPDATE job_state SET retry_at = '2026-11-14T12:20:00.000Z' WHERE user_id = 2").run();
-		await db.prepare('DELETE FROM fetch_backoff').run();
-		await db.prepare('UPDATE job_state SET enrich_done = 0 WHERE user_id = 1').run();
-		await run(fakeFetch(() => ({ status: 503 })), 40, db, at('2026-11-14T12:01:00.000Z'));
-		expect((await jobState(2))!.retry_at).toBe('2026-11-14T12:20:00.000Z');
+		expect((await jobState(2))!.retry_at).toBeNull();
+		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff WHERE user_id = 2')).toBe(0);
 	});
 
 	it('reaches the worst case: five users cut at priority 4, a second pass, every pending-backoff lookup', async () => {

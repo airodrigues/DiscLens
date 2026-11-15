@@ -89,18 +89,18 @@ export function hasEnoughHistory(histories: Map<number, PricePoint[]>): boolean 
 
 
 
-// D1 allows at most 100 bound parameters per statement; two are used by currency and sinceDay.
+// D1 allows at most 100 bound parameters per statement; two are used by user and sinceDay.
 const ID_CHUNK = 90;
 
 /**
- * Daily price snapshots per release for one currency, from `sinceDay` (inclusive,
+ * Daily price snapshots per release for one user (always in the user's currency), from `sinceDay` (inclusive,
  * 'YYYY-MM-DD') on, ordered by day ascending. Every requested id gets a key;
  * releases without snapshots map to an empty array.
  */
 export async function getPriceHistory(
 	db: D1Database,
+	userId: number,
 	releaseIds: number[],
-	currency: string,
 	sinceDay: string
 ): Promise<Map<number, PricePoint[]>> {
 	const ids = [...new Set(releaseIds)];
@@ -112,10 +112,10 @@ export async function getPriceHistory(
 			db
 				.prepare(
 					`SELECT release_id, day, lowest_price, num_for_sale FROM price_snapshots
-					 WHERE currency = ? AND day >= ? AND release_id IN (${chunk.map(() => '?').join(',')})
+					 WHERE user_id = ? AND day >= ? AND release_id IN (${chunk.map(() => '?').join(',')})
 					 ORDER BY release_id, day`
 				)
-				.bind(currency, sinceDay, ...chunk)
+				.bind(userId, sinceDay, ...chunk)
 		);
 	}
 	if (statements.length === 0) return result;
@@ -141,7 +141,7 @@ export async function referenceLoadDeals(
 	user: { id: number; currency: string },
 	today: string
 ): Promise<{ wants: WantItem[]; deals: Deal[]; enoughHistory: boolean }> {
-	const wants = await getWants(db, user.id, user.currency);
-	const histories = await getPriceHistory(db, wants.map((w) => w.id), user.currency, shiftDay(today, -HISTORY_DAYS));
+	const wants = await getWants(db, user.id);
+	const histories = await getPriceHistory(db, user.id, wants.map((w) => w.id), shiftDay(today, -HISTORY_DAYS));
 	return { wants, deals: findDeals(wants, histories, today), enoughHistory: hasEnoughHistory(histories) };
 }

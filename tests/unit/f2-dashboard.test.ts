@@ -48,7 +48,7 @@ async function craft() {
 	for (const [id, year, country, format, genres] of rows) {
 		out.push(
 			db
-				.prepare("INSERT INTO releases (id, title, artist, year, country, format, format_text, genres, styles, search_text) VALUES (?, ?, 'A', ?, ?, ?, ?, ?, '[]', 'x')")
+				.prepare("INSERT INTO releases (user_id, id, title, artist, year, country, format, format_text, genres, styles, search_text) VALUES (11, ?, ?, 'A', ?, ?, ?, ?, ?, '[]', 'x')")
 				.bind(id, `T${id}`, year, country, format, format, genres)
 		);
 	}
@@ -73,7 +73,7 @@ async function craft() {
 	out.push(
 		db.prepare("INSERT INTO users (id, username, currency, created_at) VALUES (13, 'nonstring', 'BRL', '2026-01-01')"),
 		db.prepare(
-			`INSERT INTO releases (id, title, artist, year, country, format, format_text, genres, styles, search_text) VALUES (13001, 'T', 'A', 1985, 'UK', 'LP', 'LP', '[5,"Jazz"]', '[]', 'x')`
+			`INSERT INTO releases (user_id, id, title, artist, year, country, format, format_text, genres, styles, search_text) VALUES (13, 13001, 'T', 'A', 1985, 'UK', 'LP', 'LP', '[5,"Jazz"]', '[]', 'x')`
 		),
 		db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (13, 1, 13001, 1, '2026-01-01T00:00:00Z')")
 	);
@@ -82,7 +82,7 @@ async function craft() {
 	['b', 'Z', 'a', 'Á', 'z'].forEach((g, i) => {
 		out.push(
 			db
-				.prepare("INSERT INTO releases (id, title, artist, year, country, format, format_text, genres, styles, search_text) VALUES (?, 'T', 'A', 1980, ?, 'LP', 'LP', ?, '[]', 'x')")
+				.prepare("INSERT INTO releases (user_id, id, title, artist, year, country, format, format_text, genres, styles, search_text) VALUES (12, ?, 'T', 'A', 1980, ?, 'LP', 'LP', ?, '[]', 'x')")
 				.bind(12001 + i, g, JSON.stringify([g])),
 			db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (12, ?, ?, 1, '2026-01-01T00:00:00Z')").bind(i + 1, 12001 + i)
 		);

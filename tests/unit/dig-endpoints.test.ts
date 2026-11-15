@@ -45,7 +45,7 @@ const library = (user: User) => getLibrary({ locals: { user } } as unknown as Pa
 const rel = (id: number, master: number | null, title: string) =>
 	db
 		.prepare(
-			"INSERT OR REPLACE INTO releases (id, master_id, title, artist, year, country, format, format_text, genres, styles, label, thumb, enriched_at, search_text) VALUES (?, ?, ?, 'Elektra Quartet', 1963, 'UK', 'LP', 'Vinyl, LP', '[]', '[]', NULL, NULL, NULL, ?)"
+			"INSERT OR REPLACE INTO releases (user_id, id, master_id, title, artist, year, country, format, format_text, genres, styles, label, thumb, enriched_at, search_text) VALUES (5001, ?, ?, ?, 'Elektra Quartet', 1963, 'UK', 'LP', 'Vinyl, LP', '[]', '[]', NULL, NULL, NULL, ?)"
 		)
 		.bind(id, master, title, title.toLowerCase());
 
@@ -188,7 +188,7 @@ describe('GET /api/release/[id]', () => {
 			[910203, 'have-other']
 		]);
 		const row = await db
-			.prepare("SELECT lowest_price, num_for_sale FROM release_prices WHERE release_id = 1002 AND currency = 'EUR'")
+			.prepare("SELECT lowest_price, num_for_sale FROM release_prices WHERE user_id = 5001 AND release_id = 1002")
 			.first();
 		expect(row).toEqual({ lowest_price: 210, num_for_sale: 5 });
 	});
@@ -196,7 +196,7 @@ describe('GET /api/release/[id]', () => {
 		const body = (await (await release(withToken, '910401')).json()) as any;
 		expect(body).toMatchObject({ lowestPrice: null, numForSale: 0, otherVersions: [], status: 'none' });
 		const row = await db
-			.prepare("SELECT lowest_price FROM release_prices WHERE release_id = 910401 AND currency = 'EUR'")
+			.prepare("SELECT lowest_price FROM release_prices WHERE user_id = 5001 AND release_id = 910401")
 			.first();
 		expect(row).toEqual({ lowest_price: null });
 	});

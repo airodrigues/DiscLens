@@ -30,15 +30,15 @@ export function badgeUpdateStatement(
 ): D1PreparedStatement {
 	const sql = `WITH gc AS (
 			SELECT g.value AS label, COUNT(DISTINCT ci.instance_id) AS n
-			FROM collection_items ci JOIN releases r ON r.id = ci.release_id, json_each(${GENRES}) g
+			FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id, json_each(${GENRES}) g
 			WHERE ci.user_id = ?1 AND g.type = 'text' GROUP BY g.value),
 		top AS (SELECT label, n FROM gc ORDER BY n DESC, label LIMIT 1),
 		withGenre AS (
-			SELECT COUNT(*) AS n FROM collection_items ci JOIN releases r ON r.id = ci.release_id
+			SELECT COUNT(*) AS n FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id
 			WHERE ci.user_id = ?1 AND EXISTS (SELECT 1 FROM json_each(${GENRES}) g WHERE g.type = 'text')),
 		sc AS (
 			SELECT s.value AS label, COUNT(DISTINCT ci.instance_id) AS n
-			FROM collection_items ci JOIN releases r ON r.id = ci.release_id, json_each(${STYLES}) s
+			FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id, json_each(${STYLES}) s
 			WHERE ci.user_id = ?1 AND s.type = 'text'
 			  AND EXISTS (SELECT 1 FROM json_each(${GENRES}) g WHERE g.type = 'text' AND g.value = (SELECT label FROM top))
 			GROUP BY s.value ORDER BY n DESC, s.value LIMIT 3)

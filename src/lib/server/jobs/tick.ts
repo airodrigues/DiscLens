@@ -51,20 +51,20 @@ const LOOK_PENDING = '~look';
  * price and backoff writes). `?1` WANT_NEVER, `?2` the earliest allowed moment (now + WANT_LOOK_MS), `?3` now minus
  * WANT_DUE_MS, `?4` now, `?5` LOOK_PENDING. Without wants: WANT_NEVER (only a sync changes wants). Otherwise the
  * earlier of the moment the earliest not yet due price turns WANT_DUE_MS old and the earliest pending backoff of a
- * want in the user's currency, never before `?2`; with wants but neither (nothing known), `?2`. So a user whose wants
+ * want of the user, never before `?2`; with wants but neither (nothing known), `?2`. So a user whose wants
  * are all in backoff is looked at again when the backoff ends, not never.
  */
 export const lookSql = (n: number) => `UPDATE job_state SET snap_day = CASE
 		WHEN NOT EXISTS (SELECT 1 FROM wants w WHERE w.user_id = job_state.user_id) THEN ?1
 		ELSE (SELECT CASE WHEN f.t >= ?1 THEN ?2 ELSE MAX(?2, f.t) END FROM (SELECT MIN(
 			COALESCE((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MIN(rp.checked_at), '+${WANT_DUE_MS / 1000} seconds') FROM wants w
-				JOIN release_prices rp ON rp.release_id = w.release_id AND rp.currency = u.currency
+				JOIN release_prices rp ON rp.user_id = w.user_id AND rp.release_id = w.release_id
 				WHERE w.user_id = job_state.user_id AND rp.checked_at >= ?3), ?1),
 			COALESCE((SELECT MIN(b.retry_after) FROM wants w
-				JOIN fetch_backoff b ON b.release_id = w.release_id AND b.currency = u.currency AND b.retry_after > ?4
+				JOIN fetch_backoff b ON b.user_id = w.user_id AND b.release_id = w.release_id AND b.retry_after > ?4
 				WHERE w.user_id = job_state.user_id), ?1)) AS t) f)
 	END
-	FROM users u WHERE u.id = job_state.user_id AND job_state.snap_day = ?5
+	WHERE job_state.snap_day = ?5
 		AND job_state.user_id IN (${Array.from({ length: n }, (_, i) => `?${6 + i}`).join(', ')})`;
 /** A collection price older than this is refreshed (lowest priority). */
 export const STALE_PRICE_DAYS = 7;
@@ -113,13 +113,12 @@ const MAX_BACKOFF_HOURS = 24;
 const LOG = '[disclens:tick]';
 
 // D1 allows at most 100 bound parameters per statement: rows per multi-row statement.
-const ENRICH_PER_STATEMENT = 30; // 3 params per row + 1
-const MARK_PER_STATEMENT = 90;
-const PRICES_PER_STATEMENT = 18; // 5 params per row
-const BACKOFF_PER_STATEMENT = 30; // 3 params per row + 1
+const ENRICH_PER_STATEMENT = 30; // 3 params per row + 2
+const MARK_PER_STATEMENT = 90; // 1 param per row + 2
+const PRICES_PER_STATEMENT = 18; // 5 params per row (user, release, price, copies, checked_at)
+const BACKOFF_PER_STATEMENT = 30; // 3 params per row (user, release, first retry) + 1
 const CLEAR_PER_STATEMENT = 45; // 2 params per row
 const STATE_PER_STATEMENT = 10; // 9 params per row + 1
-const RETRY_PAIRS_PER_STATEMENT = 33; // 3 params per row
 
 /** 1 enrichment, 2 wanted prices older than 5 h (and the day's snapshot), 3 collection releases never priced, 4 stale collection prices. */
 type Phase = 1 | 2 | 3 | 4;
@@ -156,12 +155,24 @@ interface UserState {
 	authFailed: boolean;
 }
 interface PriceRow {
+	userId: number;
 	releaseId: number;
-	currency: string;
 	lowestPrice: number | null;
 	numForSale: number;
 }
 
+/**
+ * Rows are written only for users that still exist: one deleted during the tick must not make a foreign-key failure
+ * that rolls the whole batch back. `column1` is the user id of the VALUES row.
+ */
+const USER_EXISTS = 'EXISTS (SELECT 1 FROM users WHERE id = column1)';
+/** Key of one user's release in the tick's maps: data is never shared between users. */
+const pairKey = (userId: number, releaseId: number) => `${userId}:${releaseId}`;
+function groupByUser<T extends { userId: number }>(rows: T[]): Map<number, T[]> {
+	const out = new Map<number, T[]>();
+	for (const r of rows) out.set(r.userId, [...(out.get(r.userId) ?? []), r]);
+	return out;
+}
 const placeholders = (n: number, one: string, sep = ', ') => Array(n).fill(one).join(sep);
 function chunks<T>(rows: T[], size: number): T[][] {
 	const out: T[][] = [];
@@ -169,13 +180,13 @@ function chunks<T>(rows: T[], size: number): T[][] {
 	return out;
 }
 
-/** True for a pair whose fetch failed recently and is not due again yet (`?2` is the currency, `?3` now). */
+/** True for a release of the user (`?1`) whose fetch failed recently and is not due again yet (`?2` is now). */
 const backedOff = (release: string) =>
-	`EXISTS (SELECT 1 FROM fetch_backoff b WHERE b.release_id = ${release} AND b.currency = ?2 AND b.retry_after > ?3)`;
+	`EXISTS (SELECT 1 FROM fetch_backoff b WHERE b.user_id = ?1 AND b.release_id = ${release} AND b.retry_after > ?2)`;
 
-/** The failure count stored for the pair (release, the user's currency): 0 when it has no backoff row. */
+/** The failure count stored for the user's release: 0 when it has no backoff row. */
 const failCount = (release: string) =>
-	`COALESCE((SELECT b2.fail_count FROM fetch_backoff b2 WHERE b2.release_id = ${release} AND b2.currency = ?2), 0) AS fc`;
+	`COALESCE((SELECT b2.fail_count FROM fetch_backoff b2 WHERE b2.user_id = ?1 AND b2.release_id = ${release}), 0) AS fc`;
 
 /**
  * Step 1: the users to serve in this tick, with their stored state. One statement with five bound parameters
@@ -205,11 +216,11 @@ function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day:
 
 /**
  * Step 3: the next candidates of one priority for one user. Every query is scoped to the user (bound: user id,
- * currency, now, limit, plus a day or a cutoff) and starts from that user's own rows (the primary keys of
+ * now, limit, plus a day or a cutoff) and starts from that user's own rows (the primary keys of
  * collection_items and wants), so its cost follows that user's holdings and never the other users'. Pairs in
  * backoff are left out. Priority 2 takes the wants whose price is missing or older than WANT_DUE_MS, never-priced first
  * and then the oldest `release_prices.checked_at`, so a wantlist bigger than the budget is covered in rotation.
- * `?1` user, `?2` currency, `?3` now, `?4` limit, `?5` due cutoff (priority 2) or stale cutoff (4).
+ * `?1` user, `?2` now, `?3` limit, `?4` due cutoff (priority 2) or stale cutoff (4). Releases, prices and backoff are the user's own rows.
  */
 function selectForUser(
 	db: D1Database,
@@ -218,16 +229,16 @@ function selectForUser(
 	at: { now: string; day: string; staleBefore: string; wantDueBefore: string },
 	limit: number
 ) {
-	const who = [user.id, user.currency, at.now, limit] as const;
+	const who = [user.id, at.now, limit] as const;
 	if (phase === 1) {
 		// "wanted": the user wants the release, so today's snapshot is written together with the enrichment.
 		return db
 			.prepare(
 				`SELECT h.release_id AS release_id, ${failCount('h.release_id')}, EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = h.release_id) AS wanted
 				 FROM (SELECT release_id FROM collection_items WHERE user_id = ?1 UNION SELECT release_id FROM wants WHERE user_id = ?1) h
-				 JOIN releases r ON r.id = h.release_id
+				 JOIN releases r ON r.user_id = ?1 AND r.id = h.release_id
 				 WHERE r.enriched_at IS NULL AND NOT ${backedOff('h.release_id')}
-				 ORDER BY h.release_id LIMIT ?4`
+				 ORDER BY h.release_id LIMIT ?3`
 			)
 			.bind(...who);
 	}
@@ -235,11 +246,11 @@ function selectForUser(
 		return db
 			.prepare(
 				`SELECT w.release_id AS release_id, ${failCount('w.release_id')} FROM wants w
-				 LEFT JOIN release_prices rp ON rp.release_id = w.release_id AND rp.currency = ?2
+				 LEFT JOIN release_prices rp ON rp.user_id = w.user_id AND rp.release_id = w.release_id
 				 WHERE w.user_id = ?1
-				   AND (rp.checked_at IS NULL OR rp.checked_at < ?5)
+				   AND (rp.checked_at IS NULL OR rp.checked_at < ?4)
 				   AND NOT ${backedOff('w.release_id')}
-				 ORDER BY rp.checked_at IS NOT NULL, rp.checked_at, w.release_id LIMIT ?4`
+				 ORDER BY rp.checked_at IS NOT NULL, rp.checked_at, w.release_id LIMIT ?3`
 			)
 			.bind(...who, at.wantDueBefore);
 	}
@@ -248,18 +259,18 @@ function selectForUser(
 			.prepare(
 				`SELECT DISTINCT ci.release_id AS release_id, ${failCount('ci.release_id')} FROM collection_items ci
 				 WHERE ci.user_id = ?1
-				   AND NOT EXISTS (SELECT 1 FROM release_prices rp WHERE rp.release_id = ci.release_id AND rp.currency = ?2)
+				   AND NOT EXISTS (SELECT 1 FROM release_prices rp WHERE rp.user_id = ci.user_id AND rp.release_id = ci.release_id)
 				   AND NOT ${backedOff('ci.release_id')}
-				 ORDER BY ci.release_id LIMIT ?4`
+				 ORDER BY ci.release_id LIMIT ?3`
 			)
 			.bind(...who);
 	}
 	return db
 		.prepare(
 			`SELECT DISTINCT ci.release_id AS release_id, ${failCount('ci.release_id')}, rp.checked_at AS checked_at FROM collection_items ci
-			 JOIN release_prices rp ON rp.release_id = ci.release_id AND rp.currency = ?2
-			 WHERE ci.user_id = ?1 AND rp.checked_at < ?5 AND NOT ${backedOff('ci.release_id')}
-			 ORDER BY rp.checked_at, ci.release_id LIMIT ?4`
+			 JOIN release_prices rp ON rp.user_id = ci.user_id AND rp.release_id = ci.release_id
+			 WHERE ci.user_id = ?1 AND rp.checked_at < ?4 AND NOT ${backedOff('ci.release_id')}
+			 ORDER BY rp.checked_at, ci.release_id LIMIT ?3`
 		)
 		.bind(...who, at.staleBefore);
 }
@@ -272,82 +283,88 @@ async function pendingBackoff(db: D1Database, user: PickedUser, now: string): Pr
 	const row = await db
 		.prepare(
 			`SELECT MIN(b.retry_after) AS t FROM (SELECT release_id FROM collection_items WHERE user_id = ?1 UNION SELECT release_id FROM wants WHERE user_id = ?1) h
-			 JOIN fetch_backoff b ON b.release_id = h.release_id AND b.currency = ?2 AND b.retry_after > ?3`
+			 JOIN fetch_backoff b ON b.user_id = ?1 AND b.release_id = h.release_id AND b.retry_after > ?2`
 		)
-		.bind(user.id, user.currency, now)
+		.bind(user.id, now)
 		.first<{ t: string | null }>();
 	return row?.t ?? null;
 }
 
-/** Everything a tick learned, written in a few multi-row statements at the end. */
+/** Everything a tick learned, written in a few multi-row statements at the end. Every row belongs to one user. */
 class Writes {
-	/** One entry per release (the first fetch wins), even when several currencies fetched it. */
-	enrich = new Map<number, string | null>();
-	marked = new Set<number>();
+	/** One entry per (user, release), the first fetch wins. */
+	enrich = new Map<string, { userId: number; id: number; country: string | null }>();
+	marked = new Map<string, { userId: number; id: number }>();
 	prices = new Map<string, PriceRow>();
 	snapshots = new Map<string, PriceRow>();
-	/** Pairs whose fetch failed in a way worth retrying later (5xx, network, malformed body). */
-	failed = new Map<string, { releaseId: number; currency: string; retryAfter: string }>();
+	/** (user, release) pairs whose fetch failed in a way worth retrying later (5xx, network, malformed body). */
+	failed = new Map<string, { userId: number; releaseId: number; retryAfter: string }>();
 	/** Pairs that are settled (priced, or answered with a 4xx): their backoff row, if any, goes away. */
-	cleared = new Map<string, { releaseId: number; currency: string }>();
+	cleared = new Map<string, { userId: number; releaseId: number }>();
 	/** The served users' job_state rows. */
 	states: UserState[] = [];
 
 	addPrice(p: PriceRow, snapshot: boolean) {
-		const key = `${p.releaseId}:${p.currency}`;
+		const key = pairKey(p.userId, p.releaseId);
 		this.prices.set(key, p);
 		this.cleared.set(key, p);
 		if (snapshot) this.snapshots.set(key, p);
 	}
 
-	addFailure(releaseId: number, currency: string, retryAfter: string) {
-		this.failed.set(`${releaseId}:${currency}`, { releaseId, currency, retryAfter });
+	addFailure(userId: number, releaseId: number, retryAfter: string) {
+		this.failed.set(pairKey(userId, releaseId), { userId, releaseId, retryAfter });
 	}
 
 	statements(db: D1Database, now: Date, day: string, prune: boolean, minLook: string): D1PreparedStatement[] {
 		const checkedAt = now.toISOString();
 		const out: D1PreparedStatement[] = [];
 		// country and enriched_at only: no other release column (search_text included) is touched, and a
-		// known country is kept when Discogs reports none.
-		for (const rows of chunks([...this.enrich].map(([id, country]) => ({ id, country })), ENRICH_PER_STATEMENT)) {
-			out.push(
-				db
-					.prepare(
-						`UPDATE releases SET country = COALESCE(CASE id ${placeholders(rows.length, 'WHEN ? THEN ?', ' ')} END, country), enriched_at = ?
-						 WHERE id IN (${placeholders(rows.length, '?')})`
-					)
-					.bind(...rows.flatMap((r) => [r.id, r.country]), checkedAt, ...rows.map((r) => r.id))
-			);
+		// known country is kept when Discogs reports none. Each statement belongs to one user's rows.
+		for (const [userId, items] of groupByUser([...this.enrich.values()])) {
+			for (const rows of chunks(items, ENRICH_PER_STATEMENT)) {
+				out.push(
+					db
+						.prepare(
+							`UPDATE releases SET country = COALESCE(CASE id ${placeholders(rows.length, 'WHEN ? THEN ?', ' ')} END, country), enriched_at = ?
+							 WHERE user_id = ? AND id IN (${placeholders(rows.length, '?')})`
+						)
+						.bind(...rows.flatMap((r) => [r.id, r.country]), checkedAt, userId, ...rows.map((r) => r.id))
+				);
+			}
 		}
-		for (const ids of chunks([...this.marked], MARK_PER_STATEMENT)) {
-			out.push(
-				db
-					.prepare(`UPDATE releases SET enriched_at = ? WHERE enriched_at IS NULL AND id IN (${placeholders(ids.length, '?')})`)
-					.bind(checkedAt, ...ids)
-			);
+		for (const [userId, items] of groupByUser([...this.marked.values()])) {
+			for (const rows of chunks(items, MARK_PER_STATEMENT)) {
+				out.push(
+					db
+						.prepare(`UPDATE releases SET enriched_at = ? WHERE user_id = ? AND enriched_at IS NULL AND id IN (${placeholders(rows.length, '?')})`)
+						.bind(checkedAt, userId, ...rows.map((r) => r.id))
+				);
+			}
 		}
 		for (const rows of chunks([...this.prices.values()], PRICES_PER_STATEMENT)) {
 			out.push(
 				db
 					.prepare(
-						`INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at)
-						 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?)')}
-						 ON CONFLICT(release_id, currency) DO UPDATE SET lowest_price = excluded.lowest_price,
+						`INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at)
+						 SELECT column1, column2, column3, column4, column5 FROM (VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?)')})
+						 WHERE ${USER_EXISTS}
+						 ON CONFLICT(user_id, release_id) DO UPDATE SET lowest_price = excluded.lowest_price,
 						   num_for_sale = excluded.num_for_sale, checked_at = excluded.checked_at`
 					)
-					.bind(...rows.flatMap((r) => [r.releaseId, r.currency, r.lowestPrice, r.numForSale, checkedAt]))
+					.bind(...rows.flatMap((r) => [r.userId, r.releaseId, r.lowestPrice, r.numForSale, checkedAt]))
 			);
 		}
 		for (const rows of chunks([...this.snapshots.values()], PRICES_PER_STATEMENT)) {
 			out.push(
 				db
 					.prepare(
-						`INSERT INTO price_snapshots (release_id, currency, day, lowest_price, num_for_sale)
-						 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?)')}
-						 ON CONFLICT(release_id, currency, day) DO UPDATE SET lowest_price = excluded.lowest_price,
+						`INSERT INTO price_snapshots (user_id, release_id, day, lowest_price, num_for_sale)
+						 SELECT column1, column2, column3, column4, column5 FROM (VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?)')})
+						 WHERE ${USER_EXISTS}
+						 ON CONFLICT(user_id, release_id, day) DO UPDATE SET lowest_price = excluded.lowest_price,
 						   num_for_sale = excluded.num_for_sale`
 					)
-					.bind(...rows.flatMap((r) => [r.releaseId, r.currency, day, r.lowestPrice, r.numForSale]))
+					.bind(...rows.flatMap((r) => [r.userId, r.releaseId, day, r.lowestPrice, r.numForSale]))
 			);
 		}
 		// Backoff: the n-th consecutive failure waits min(24 h, 1 h x 2^(n-1)). A first failure waits 1 h; on a
@@ -357,20 +374,21 @@ class Writes {
 			out.push(
 				db
 					.prepare(
-						`INSERT INTO fetch_backoff (release_id, currency, fail_count, retry_after)
-						 VALUES ${placeholders(rows.length, '(?, ?, 1, ?)')}
-						 ON CONFLICT(release_id, currency) DO UPDATE SET
+						`INSERT INTO fetch_backoff (user_id, release_id, fail_count, retry_after)
+						 SELECT column1, column2, column3, column4 FROM (VALUES ${placeholders(rows.length, '(?, ?, 1, ?)')})
+						 WHERE ${USER_EXISTS}
+						 ON CONFLICT(user_id, release_id) DO UPDATE SET
 						   retry_after = strftime('%Y-%m-%dT%H:%M:%fZ', ?, '+' || min(${MAX_BACKOFF_HOURS}, 1 << min(fail_count, 10)) || ' hours'),
 						   fail_count = fail_count + 1`
 					)
-					.bind(...rows.flatMap((r) => [r.releaseId, r.currency, firstRetry]), checkedAt)
+					.bind(...rows.flatMap((r) => [r.userId, r.releaseId, firstRetry]), checkedAt)
 			);
 		}
 		for (const rows of chunks([...this.cleared.values()], CLEAR_PER_STATEMENT)) {
 			out.push(
 				db
-					.prepare(`DELETE FROM fetch_backoff WHERE (release_id, currency) IN (VALUES ${placeholders(rows.length, '(?, ?)')})`)
-					.bind(...rows.flatMap((r) => [r.releaseId, r.currency]))
+					.prepare(`DELETE FROM fetch_backoff WHERE (user_id, release_id) IN (VALUES ${placeholders(rows.length, '(?, ?)')})`)
+					.bind(...rows.flatMap((r) => [r.userId, r.releaseId]))
 			);
 		}
 		// One multi-row upsert of the served users' state. A row is written only while users.token_enc is still the
@@ -411,26 +429,6 @@ class Writes {
 						]),
 						checkedAt
 					)
-			);
-		}
-		// Other holders of a pair that failed in this tick: a user whose flags are done with no retry_at would never
-		// look at that pair again. Each such user's retry_at becomes the earlier of its own and the pair's retry_after
-		// (only rows that exist: a user without a job_state row is picked anyway). Driven from the holders of the
-		// failed releases through idx_collection_items_release / idx_wants_release.
-		for (const rows of chunks([...this.failed.values()], RETRY_PAIRS_PER_STATEMENT)) {
-			out.push(
-				db
-					.prepare(
-						`WITH f(release_id, currency, t) AS (VALUES ${placeholders(rows.length, '(?, ?, ?)')})
-						 UPDATE job_state SET retry_at = CASE WHEN job_state.retry_at IS NULL OR job_state.retry_at > m.t THEN m.t ELSE job_state.retry_at END
-						 FROM (SELECT u.id AS uid, MIN(h.t) AS t FROM (
-						         SELECT ci.user_id AS uid, f.t AS t, f.currency AS cur FROM f JOIN collection_items ci ON ci.release_id = f.release_id
-						         UNION ALL
-						         SELECT w.user_id, f.t, f.currency FROM f JOIN wants w ON w.release_id = f.release_id) h
-						       JOIN users u ON u.id = h.uid AND u.currency = h.cur GROUP BY u.id) m
-						 WHERE job_state.user_id = m.uid`
-					)
-					.bind(...rows.flatMap((r) => [r.releaseId, r.currency, r.retryAfter]))
 			);
 		}
 		// The next look at the wants of every user whose priority 2 just finished, computed here, after this tick's
@@ -483,7 +481,7 @@ function pruneStatements(db: D1Database, now: Date): D1PreparedStatement[] {
  * `job_state.retry_at` the earliest retry_after of the pairs that failed while serving the user; the pick query
  * brings the user back when it is due, with all its flags treated as not done for that tick, and the flags are
  * rewritten from what the tick finds. Every user whose flags go done in a tick also gets one statement for the
- * earliest pending backoff among its holdings in its currency (pairs another user put in backoff, or that were
+ * earliest pending backoff among its holdings (pairs that were
  * there before a login or migration, are skipped by the selections), and retry_at is the earliest of that and
  * this tick's own failures. Users without a due retry_at are never rescanned by this mechanism, and
  * there is no periodic reset. A finished sync sets `reset_at` (a fresh clock reading when its `done` batch is built);
@@ -517,7 +515,7 @@ export async function runTick(
 	const fail = (code: string) => failures.set(code, (failures.get(code) ?? 0) + 1);
 	/** Users whose token failed (401 or decrypt) in this tick. */
 	const authFailed = new Set<number>();
-	/** (release, currency) pairs already fetched in this tick: never fetched twice. */
+	/** (user, release) pairs already fetched in this tick: never fetched twice. */
 	const attempted = new Set<string>();
 	let remaining = Math.max(0, Math.floor(budget));
 	let priced = 0;
@@ -544,14 +542,14 @@ export async function runTick(
 		return { enriched: 0, priced: 0, stoppedBy: 'empty' };
 	}
 
-	/** What a fetch of one (release, currency) pair came to in this tick; other users of the same currency reuse it. */
+	/** What a fetch of one (user, release) pair came to in this tick; a second pass for the same user reuses it. */
 	type Outcome =
 		| { kind: 'ok'; price: PriceRow; country: string | null }
 		| { kind: 'gone'; price: PriceRow }
 		| { kind: 'fail'; retryAfter: string };
 	const outcomes = new Map<string, Outcome>();
 	/** Releases that got their enrichment written (or marked) in this tick, so a reuse does not count them twice. */
-	const enrichedIds = new Set<number>();
+	const enrichedIds = new Set<string>();
 	const earliest = (...xs: (string | null)[]) => xs.filter((x): x is string => x !== null).sort()[0] ?? null;
 
 	/** Serving of one user, in one or two passes (a second pass spends budget that was left over). */
@@ -585,8 +583,8 @@ export async function runTick(
 		function backOff(c: Candidate) {
 			const hours = Math.min(MAX_BACKOFF_HOURS, 2 ** Math.min(c.fc, 10));
 			const retryAfter = new Date(now.getTime() + hours * HOUR_MS).toISOString();
-			writes.addFailure(c.release_id, user.currency, retryAfter);
-			outcomes.set(`${c.release_id}:${user.currency}`, { kind: 'fail', retryAfter });
+			writes.addFailure(user.id, c.release_id, retryAfter);
+			outcomes.set(pairKey(user.id, c.release_id), { kind: 'fail', retryAfter });
 			noteRetry(retryAfter);
 		}
 
@@ -596,13 +594,13 @@ export async function runTick(
 				noteRetry(o.retryAfter); // a failure for this user too
 				return;
 			}
-			if (phase === 1 && !enrichedIds.has(c.release_id)) {
-				enrichedIds.add(c.release_id);
-				if (o.kind === 'ok') writes.enrich.set(c.release_id, o.country);
-				else writes.marked.add(c.release_id);
+			if (phase === 1 && !enrichedIds.has(pairKey(user.id, c.release_id))) {
+				enrichedIds.add(pairKey(user.id, c.release_id));
+				if (o.kind === 'ok') writes.enrich.set(pairKey(user.id, c.release_id), { userId: user.id, id: c.release_id, country: o.country });
+				else writes.marked.set(pairKey(user.id, c.release_id), { userId: user.id, id: c.release_id });
 				enriched++;
 			}
-			if (phase === 2 || (phase === 1 && !!c.wanted)) writes.snapshots.set(`${c.release_id}:${user.currency}`, o.price);
+			if (phase === 2 || (phase === 1 && !!c.wanted)) writes.snapshots.set(pairKey(user.id, c.release_id), o.price);
 		}
 
 		/** Runs one priority; true when its selection came back short and every row of it was worked off. */
@@ -615,7 +613,7 @@ export async function runTick(
 			// Pairs already fetched in this tick are skipped, so they are asked for on top of the limit; a
 			// selection is short only against the limit it was really asked for.
 			let skippable = 0;
-			for (const key of attempted) if (key.endsWith(`:${user.currency}`)) skippable++;
+			for (const key of attempted) if (key.startsWith(`${user.id}:`)) skippable++;
 			const asked = left + skippable;
 			let rows: Candidate[];
 			try {
@@ -626,7 +624,7 @@ export async function runTick(
 			}
 			let complete = true;
 			for (const c of rows) {
-				const key = `${c.release_id}:${user.currency}`;
+				const key = pairKey(user.id, c.release_id);
 				if (attempted.has(key)) {
 					const prior = outcomes.get(key);
 					if (prior) reuse(c, phase, prior);
@@ -651,7 +649,7 @@ export async function runTick(
 				attempted.add(key);
 				left--;
 				remaining--;
-				const empty: PriceRow = { releaseId: c.release_id, currency: user.currency, lowestPrice: null, numForSale: 0 };
+				const empty: PriceRow = { userId: user.id, releaseId: c.release_id, lowestPrice: null, numForSale: 0 };
 				try {
 					const { data, rate } = await client.get<Record<string, unknown>>(`/releases/${c.release_id}`, { curr_abbr: user.currency });
 					if (typeof data !== 'object' || data === null || data.id !== c.release_id) {
@@ -668,9 +666,9 @@ export async function runTick(
 						};
 						priced++;
 						if (phase === 1) {
-							if (!enrichedIds.has(c.release_id)) {
-								writes.enrich.set(c.release_id, country); // another currency may have enriched it already
-								enrichedIds.add(c.release_id);
+							if (!enrichedIds.has(key)) {
+								writes.enrich.set(key, { userId: user.id, id: c.release_id, country });
+								enrichedIds.add(key);
 								enriched++;
 							}
 						}
@@ -688,16 +686,16 @@ export async function runTick(
 					} else if (status === 401) {
 						fail('401');
 						state.authFailed = true;
-						attempted.delete(key); // another user of this currency may still price it
+						attempted.delete(key);
 						complete = false;
 						break;
 					} else if (status === 404 || status === 410) {
 						// Gone from Discogs. Mark the release and record "no market data" for the pair (and today's
 						// snapshot when it is wanted), or it would be fetched again every tick.
 						fail(String(status));
-						writes.marked.add(c.release_id);
-						if (phase === 1 && !enrichedIds.has(c.release_id)) {
-							enrichedIds.add(c.release_id);
+						writes.marked.set(key, { userId: user.id, id: c.release_id });
+						if (phase === 1 && !enrichedIds.has(key)) {
+							enrichedIds.add(key);
 							enriched++;
 						}
 						writes.addPrice(empty, phase === 2 || (phase === 1 && !!c.wanted));

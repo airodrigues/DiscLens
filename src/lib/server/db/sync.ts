@@ -155,8 +155,8 @@ export async function commitFolders(
 }
 
 // D1 allows at most 100 bound parameters per statement, and the free plan counts statements per Worker
-// invocation, so rows go in multi-row statements: 8 releases x 12 params, 20 items x 5, 30 wants x 3.
-const RELEASES_PER_STATEMENT = 8;
+// invocation, so rows go in multi-row statements: 7 releases x 13 params, 20 items x 5, 30 wants x 3.
+const RELEASES_PER_STATEMENT = 7;
 const ITEMS_PER_STATEMENT = 20;
 const WANTS_PER_STATEMENT = 30;
 
@@ -175,19 +175,20 @@ const placeholders = (rows: number, perRow: string) => Array(rows).fill(perRow).
 
 // country and enriched_at are not in basic_information: they are never written here, so a value
 // filled in later (by the enrichment job) survives every re-sync.
-function upsertReleases(db: D1Database, releases: ReleaseSummary[]) {
+function upsertReleases(db: D1Database, userId: number, releases: ReleaseSummary[]) {
 	return chunks(uniqueBy(releases, (r) => r.id), RELEASES_PER_STATEMENT).map((rows) =>
 		db
 			.prepare(
-				`INSERT INTO releases (id, master_id, title, artist, year, format, format_text, genres, styles, label, thumb, search_text)
-				 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')}
-				 ON CONFLICT(id) DO UPDATE SET master_id = excluded.master_id, title = excluded.title,
+				`INSERT INTO releases (user_id, id, master_id, title, artist, year, format, format_text, genres, styles, label, thumb, search_text)
+				 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')}
+				 ON CONFLICT(user_id, id) DO UPDATE SET master_id = excluded.master_id, title = excluded.title,
 				   artist = excluded.artist, year = excluded.year, format = excluded.format,
 				   format_text = excluded.format_text, genres = excluded.genres, styles = excluded.styles,
 				   label = excluded.label, thumb = excluded.thumb, search_text = excluded.search_text`
 			)
 			.bind(
 				...rows.flatMap((r) => [
+					userId,
 					r.id,
 					r.masterId,
 					r.title,
@@ -255,6 +256,7 @@ export async function commitCollectionPage(
 			: []),
 		...upsertReleases(
 			db,
+			userId,
 			entries.map((e) => e.release)
 		),
 		...items,
@@ -300,6 +302,7 @@ export async function commitWantsPage(
 			: []),
 		...upsertReleases(
 			db,
+			userId,
 			entries.map((e) => e.release)
 		),
 		...wants,
@@ -349,4 +352,14 @@ export async function commitValue(
 		badgeUpdateStatement(db, userId, { sql: HOLDS_LOCK, binds: [userId, lock] }),
 		advance(db, userId, { phase: 'done', page: 1, pages: null }, now, lock)
 	]);
+}
+
+/**
+ * Deletes the user's prices, snapshots and fetch backoff. Run in the same batch that changes `users.currency`, so no
+ * price in the old currency is ever shown (prices carry no currency of their own: they are in the user's current one).
+ */
+export function clearUserPrices(db: D1Database, userId: number): D1PreparedStatement[] {
+	return ['release_prices', 'price_snapshots', 'fetch_backoff'].map((table) =>
+		db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId)
+	);
 }

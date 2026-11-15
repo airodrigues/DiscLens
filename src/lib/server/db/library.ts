@@ -41,7 +41,7 @@ interface WantRow extends ReleaseRow {
 const RELEASE_COLS =
 	'r.id, r.master_id, r.title, r.artist, r.year, r.country, r.format, r.format_text, r.genres, r.styles, r.label, r.thumb';
 const COLLECTION_SELECT = `SELECT ${RELEASE_COLS}, ci.instance_id, ci.folder_id, ci.date_added
-	FROM collection_items ci JOIN releases r ON r.id = ci.release_id`;
+	FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id`;
 
 function parseList(json: string): string[] {
 	try {
@@ -112,7 +112,7 @@ export function collectionStatements(db: D1Database, userId: number, f: Collecti
 	const page = Number.isInteger(f.page) && f.page! >= 1 ? f.page! : 1;
 	return [
 		db.prepare(`${COLLECTION_SELECT} WHERE ${sql} ${ORDER} LIMIT ? OFFSET ?`).bind(...params, PAGE_SIZE, (page - 1) * PAGE_SIZE),
-		db.prepare(`SELECT COUNT(*) AS n FROM collection_items ci JOIN releases r ON r.id = ci.release_id WHERE ${sql}`).bind(...params)
+		db.prepare(`SELECT COUNT(*) AS n FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id WHERE ${sql}`).bind(...params)
 	];
 }
 
@@ -133,31 +133,31 @@ export async function getCollection(
 
 const WANT_SELECT = `SELECT ${RELEASE_COLS}, w.date_added, p.lowest_price, p.num_for_sale, p.checked_at
 	FROM wants w
-	JOIN releases r ON r.id = w.release_id
-	LEFT JOIN release_prices p ON p.release_id = r.id AND p.currency = ?1`;
+	JOIN releases r ON r.user_id = w.user_id AND r.id = w.release_id
+	LEFT JOIN release_prices p ON p.user_id = w.user_id AND p.release_id = r.id`;
 
 function toWantItem(r: WantRow): WantItem {
 	return { ...toRelease(r), dateAdded: r.date_added, lowestPrice: r.lowest_price, numForSale: r.num_for_sale, priceCheckedAt: r.checked_at };
 }
 
-/** Wantlist, newest first, with current price/copies for `currency` (null when unknown). */
-export async function getWants(db: D1Database, userId: number, currency: string): Promise<WantItem[]> {
+/** Wantlist, newest first, with the user's current price/copies (null when unknown; prices are always in the user's currency). */
+export async function getWants(db: D1Database, userId: number): Promise<WantItem[]> {
 	const { results } = await db
-		.prepare(`${WANT_SELECT} WHERE w.user_id = ?2 ORDER BY w.date_added DESC, w.release_id`)
-		.bind(currency, userId)
+		.prepare(`${WANT_SELECT} WHERE w.user_id = ?1 ORDER BY w.date_added DESC, w.release_id`)
+		.bind(userId)
 		.all<WantRow>();
 	return results.map(toWantItem);
 }
 
 /** The given wants only (same shape and order as getWants); the ids travel as one JSON bound parameter. */
-export async function getWantsByIds(db: D1Database, userId: number, currency: string, releaseIds: number[]): Promise<WantItem[]> {
+export async function getWantsByIds(db: D1Database, userId: number, releaseIds: number[]): Promise<WantItem[]> {
 	if (releaseIds.length === 0) return [];
 	const { results } = await db
 		.prepare(
-			`${WANT_SELECT} WHERE w.user_id = ?2 AND w.release_id IN (SELECT value FROM json_each(?3))
+			`${WANT_SELECT} WHERE w.user_id = ?1 AND w.release_id IN (SELECT value FROM json_each(?2))
 			 ORDER BY w.date_added DESC, w.release_id`
 		)
-		.bind(currency, userId, JSON.stringify(releaseIds))
+		.bind(userId, JSON.stringify(releaseIds))
 		.all<WantRow>();
 	return results.map(toWantItem);
 }

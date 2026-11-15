@@ -45,9 +45,9 @@ async function craftUser(id: number, items: Array<[string, string]>) {
 		out.push(
 			db
 				.prepare(
-					"INSERT INTO releases (id, title, artist, year, country, format, format_text, genres, styles, search_text) VALUES (?, 'T', 'A', 1980, 'UK', 'LP', 'LP', ?, ?, 'x')"
+					"INSERT INTO releases (user_id, id, title, artist, year, country, format, format_text, genres, styles, search_text) VALUES (?, ?, 'T', 'A', 1980, 'UK', 'LP', 'LP', ?, ?, 'x')"
 				)
-				.bind(rid, genres, styles),
+				.bind(id, rid, genres, styles),
 			db
 				.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (?, ?, ?, 1, '2026-01-01T00:00:00Z')")
 				.bind(id, i + 1, rid)

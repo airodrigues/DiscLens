@@ -122,7 +122,7 @@ const HELD = `(EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND
 export async function getLibrary(db: D1Database, userId: number): Promise<LibraryEntry[]> {
 	const { results } = await db
 		.prepare(
-			`${ENTRY} WHERE r.id IN (SELECT release_id FROM collection_items WHERE user_id = ?1 UNION SELECT release_id FROM wants WHERE user_id = ?1)
+			`${ENTRY} WHERE r.user_id = ?1 AND r.id IN (SELECT release_id FROM collection_items WHERE user_id = ?1 UNION SELECT release_id FROM wants WHERE user_id = ?1)
 			 ORDER BY r.id`
 		)
 		.bind(userId)
@@ -145,7 +145,7 @@ export async function getMatchEntries(
 	const masters = [...new Set(releases.flatMap((r) => (r.masterId === null ? [] : [r.masterId])))];
 	const { results } = await db
 		.prepare(
-			`${ENTRY} WHERE (r.id IN (SELECT value FROM json_each(?2)) OR r.master_id IN (SELECT value FROM json_each(?3))) AND ${HELD}`
+			`${ENTRY} WHERE r.user_id = ?1 AND (r.id IN (SELECT value FROM json_each(?2)) OR r.master_id IN (SELECT value FROM json_each(?3))) AND ${HELD}`
 		)
 		.bind(userId, JSON.stringify(ids), JSON.stringify(masters))
 		.all<LibraryRow>();
@@ -191,11 +191,11 @@ export async function getReleaseDetail(
 	const numForSale = typeof data.num_for_sale === 'number' ? data.num_for_sale : 0;
 	await db
 		.prepare(
-			`INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(release_id, currency) DO UPDATE SET lowest_price = excluded.lowest_price,
+			`INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT(user_id, release_id) DO UPDATE SET lowest_price = excluded.lowest_price,
 			   num_for_sale = excluded.num_for_sale, checked_at = excluded.checked_at`
 		)
-		.bind(id, currency, lowestPrice, numForSale, new Date().toISOString())
+		.bind(userId, id, lowestPrice, numForSale, new Date().toISOString())
 		.run();
 
 	let versions: ReleaseSummary[] = [];

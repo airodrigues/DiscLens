@@ -1,4 +1,5 @@
 import type { User } from '../../types';
+import { clearUserPrices } from './sync';
 
 export async function getUserById(db: D1Database, id: number): Promise<User | null> {
 	const row = await db
@@ -22,7 +23,11 @@ export async function upsertUser(
 	db: D1Database,
 	u: { id: number; username: string; currency: string; tokenEnc: string }
 ): Promise<void> {
+	const before = await db.prepare('SELECT currency FROM users WHERE id = ?').bind(u.id).first<{ currency: string }>();
+	// A changed currency deletes the user's prices in the same batch (they are always in the current currency).
+	const clear = before && before.currency !== u.currency ? clearUserPrices(db, u.id) : [];
 	await db.batch([
+		...clear,
 		db
 			.prepare(
 				`INSERT INTO users (id, username, currency, token_enc, created_at) VALUES (?, ?, ?, ?, ?)

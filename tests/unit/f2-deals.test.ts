@@ -32,12 +32,12 @@ async function craft() {
 	const rel = (id: number, title: string) => {
 		out.push(
 			db
-				.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, search_text) VALUES (?, ?, 'A', 'LP', 'LP', '[]', '[]', ?)")
+				.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text) VALUES (9, ?, ?, 'A', 'LP', 'LP', '[]', '[]', ?)")
 				.bind(id, title, title.toLowerCase()),
 			db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (9, ?, ?)").bind(id, `2026-01-${String(1 + (id % 20)).padStart(2, '0')}T00:00:00Z`),
 			// A current price checked just now: only a price checked within six hours may be shown (see the freshness describe).
 			db
-				.prepare("INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (?, 'BRL', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+				.prepare("INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (9, ?, 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 				.bind(id)
 		);
 	};
@@ -45,7 +45,7 @@ async function craft() {
 	const snap = (id: number, daysAgo: number, price: number | null, copies: number) =>
 		out.push(
 			db
-				.prepare("INSERT INTO price_snapshots (release_id, currency, day, lowest_price, num_for_sale) VALUES (?, 'BRL', date('now', ?), ?, ?)")
+				.prepare("INSERT INTO price_snapshots (user_id, release_id, day, lowest_price, num_for_sale) VALUES (9, ?, date('now', ?), ?, ?)")
 				.bind(id, `-${daysAgo} days`, price, copies)
 		);
 	const run = (id: number, from: number, n: number, price: number | null, copies = 5) => {
@@ -95,9 +95,9 @@ async function craft() {
 	out.push(
 		db.prepare(
 			`UPDATE release_prices SET
-			   lowest_price = (SELECT s.lowest_price FROM price_snapshots s WHERE s.release_id = release_prices.release_id AND s.currency = 'BRL' AND s.day = date('now')),
-			   num_for_sale = COALESCE((SELECT s.num_for_sale FROM price_snapshots s WHERE s.release_id = release_prices.release_id AND s.currency = 'BRL' AND s.day = date('now')), 0)
-			 WHERE release_id BETWEEN 9001 AND 9014`
+			   lowest_price = (SELECT s.lowest_price FROM price_snapshots s WHERE s.user_id = release_prices.user_id AND s.release_id = release_prices.release_id AND s.day = date('now')),
+			   num_for_sale = COALESCE((SELECT s.num_for_sale FROM price_snapshots s WHERE s.user_id = release_prices.user_id AND s.release_id = release_prices.release_id AND s.day = date('now')), 0)
+			 WHERE user_id = 9 AND release_id BETWEEN 9001 AND 9014`
 		)
 	);
 	await db.batch(out);
@@ -170,11 +170,12 @@ describe('loadDeals: D1 round trips and rows', () => {
 	it('collecting (no deal, short history): count + aggregate + the wantlist, 2 round trips', async () => {
 		await db.batch([
 			db.prepare("INSERT INTO users (id, username, currency, created_at) VALUES (10, 'young', 'BRL', '2026-01-01')"),
+			db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text) VALUES (10, 2001, 'a', 'A', 'LP', 'LP', '[]', '[]', 'a'), (10, 2002, 'b', 'A', 'LP', 'LP', '[]', '[]', 'b')"),
 			db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (10, 2001, '2026-01-01T00:00:00Z'), (10, 2002, '2026-01-02T00:00:00Z')")
 		]);
-		// seed releases 2001/2002 have full history for BRL; use another currency so this user has none
+		// a new user: it holds its own rows for the two wants and has no snapshot history yet
 		const c = countingDb(db);
-		const r = await loadDeals(c.db, { id: 10, currency: 'EUR' }, today);
+		const r = await loadDeals(c.db, { id: 10, currency: 'BRL' }, today);
 		expect(r.collectingWants).toHaveLength(2);
 		expect(c.stats.trips).toBe(2);
 	});
@@ -183,7 +184,7 @@ describe('loadDeals: D1 round trips and rows', () => {
 describe('loadDeals: only fresh prices (six hours)', () => {
 	const user = { id: 9, currency: 'BRL' };
 	const setChecked = (id: number, modifier: string) =>
-		db.prepare("UPDATE release_prices SET checked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now', ?) WHERE release_id = ? AND currency = 'BRL'").bind(modifier, id).run();
+		db.prepare("UPDATE release_prices SET checked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now', ?) WHERE user_id = 9 AND release_id = ?").bind(modifier, id).run();
 
 	it('a deal whose price was checked 7 h ago is left out of the list and the count; 5 h 50 m still counts', async () => {
 		const before = await loadDeals(db, user, today);
@@ -204,7 +205,7 @@ describe('loadDeals: only fresh prices (six hours)', () => {
 	});
 
 	it('a fresh price is still a deal when there is no snapshot for today yet (just after UTC midnight)', async () => {
-		await db.prepare("DELETE FROM price_snapshots WHERE release_id = 9001 AND day = date('now')").run();
+		await db.prepare("DELETE FROM price_snapshots WHERE user_id = 9 AND release_id = 9001 AND day = date('now')").run();
 		const r = await loadDeals(db, user, today);
 		expect(shape(r).find(([id]) => id === 9001)).toEqual([9001, 'drop', 15]);
 	});
@@ -221,11 +222,11 @@ describe('loadDeals: only fresh prices (six hours)', () => {
 	});
 
 	it('a want without any price row is not a deal', async () => {
-		await db.prepare('DELETE FROM release_prices WHERE release_id = 9001').run();
+		await db.prepare('DELETE FROM release_prices WHERE user_id = 9 AND release_id = 9001').run();
 		try {
 			expect((await loadDeals(db, user, today)).deals.map((d) => d.want.id)).not.toContain(9001);
 		} finally {
-			await db.prepare("INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (9001, 'BRL', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))").run();
+			await db.prepare("INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (9, 9001, 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))").run();
 		}
 	});
 });

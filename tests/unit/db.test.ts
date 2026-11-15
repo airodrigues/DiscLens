@@ -1,8 +1,5 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
-import migration from '../../migrations/0001_init.sql?raw';
-import migration2 from '../../migrations/0002_search_text.sql?raw';
-import migration10 from '../../migrations/0010_badge.sql?raw';
 import seed from '../../seed/dev.sql?raw';
 import {
 	getCollection,
@@ -11,6 +8,7 @@ import {
 	getRandomItem,
 	getWants
 } from '../../src/lib/server/db/library';
+import { migrate } from './helpers';
 import { getPriceHistory } from './reference-deals';
 import { getAllCollection } from './reference-stats';
 import { getUserById } from '../../src/lib/server/db/users';
@@ -34,9 +32,7 @@ function statements(sql: string): string[] {
 const run = (sql: string) => db.batch(statements(sql).map((s) => db.prepare(s)));
 
 beforeAll(async () => {
-	await run(migration);
-	await run(migration2);
-	await run(migration10); // the seed fills users.badge_seen_genre
+	await migrate(db);
 	await run(seed);
 });
 
@@ -178,7 +174,7 @@ describe('collection', () => {
 
 describe('wants and prices', () => {
 	it('returns 12 wants with current prices for the currency', async () => {
-		const wants = await getWants(db, 1, 'BRL');
+		const wants = await getWants(db, 1);
 		expect(wants).toHaveLength(12);
 		const w = wants.find((x) => x.id === 2001)!;
 		expect(w.lowestPrice).toBe(82);
@@ -190,34 +186,32 @@ describe('wants and prices', () => {
 		expect(wants.find((x) => x.id === 2007)!.numForSale).toBe(0);
 	});
 
-	it('other currency yields null prices', async () => {
-		const wants = await getWants(db, 1, 'USD');
-		expect(wants).toHaveLength(12);
-		expect(wants.every((w) => w.lowestPrice === null && w.numForSale === null)).toBe(true);
+	it('another user holding no wants sees no prices of user 1', async () => {
+		expect(await getWants(db, 2)).toEqual([]);
 	});
 
 	it('price history: ordered, windowed, one key per requested id', async () => {
-		const h = await getPriceHistory(db, [2001, 2005, 9999], 'BRL', daysAgo(29));
+		const h = await getPriceHistory(db, 1, [2001, 2005, 9999], daysAgo(29));
 		expect(h.get(2001)).toHaveLength(30);
 		expect(h.get(2001)!.at(-1)).toEqual({ day: today, lowestPrice: 82, numForSale: 5 });
 		const days = h.get(2001)!.map((p) => p.day);
 		expect(days).toEqual([...days].sort());
 		expect(h.get(2005)).toEqual([]);
 		expect(h.get(9999)).toEqual([]);
-		const short = await getPriceHistory(db, [2001], 'BRL', daysAgo(6));
+		const short = await getPriceHistory(db, 1, [2001], daysAgo(6));
 		expect(short.get(2001)).toHaveLength(7);
-		expect((await getPriceHistory(db, [], 'BRL', daysAgo(6))).size).toBe(0);
+		expect((await getPriceHistory(db, 1, [], daysAgo(6))).size).toBe(0);
 	});
 
 	it('price history handles more ids than D1 allows per statement', async () => {
-				const h = await getPriceHistory(db, [2001, 2002, 2003, 2004, ...Array.from({ length: 200 }, (_, i) => 50_000 + i)], 'BRL', daysAgo(29));
+				const h = await getPriceHistory(db, 1, [2001, 2002, 2003, 2004, ...Array.from({ length: 200 }, (_, i) => 50_000 + i)], daysAgo(29));
 		expect(h.get(2002)).toHaveLength(30);
 		expect(h.size).toBe(204);
 	});
 
 	// Seed contract for the deal rule implemented in a later task.
 	it('seed: exactly 2 of the 4 snapshotted wants satisfy the deal rule', async () => {
-		const h = await getPriceHistory(db, [2001, 2002, 2003, 2004], 'BRL', daysAgo(30));
+		const h = await getPriceHistory(db, 1, [2001, 2002, 2003, 2004], daysAgo(30));
 		const hits = [...h.entries()].filter(([, pts]) => {
 			const t = pts.at(-1)!;
 			const earlier = pts.slice(0, -1);

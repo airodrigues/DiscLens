@@ -12,13 +12,13 @@ const PRIMARY = `CASE WHEN json_type(${GENRES}, '$[0]') = 'text' THEN json_extra
 /** Top genres by item count (a genre counts once per item even when the array repeats it). Binds ?1 user, ?2 limit. */
 const GENRE_COUNTS = `SELECT value AS label, COUNT(*) AS n FROM (
 						SELECT DISTINCT ci.instance_id AS item, g.value AS value
-						FROM collection_items ci JOIN releases r ON r.id = ci.release_id, json_each(${GENRES}) g
+						FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id, json_each(${GENRES}) g
 						WHERE ci.user_id = ?1 AND g.type = 'text')
 					 GROUP BY value ORDER BY n DESC, value LIMIT ?2`;
 /** Floor decade of a year, valid for any integer and without SQLite's optional math functions. */
 const DECADE = `(r.year - ((r.year % 10) + 10) % 10)`;
 const KNOWN_YEAR = `r.year IS NOT NULL AND r.year <> 0`;
-const OWNED = `FROM collection_items ci JOIN releases r ON r.id = ci.release_id WHERE ci.user_id = ?1`;
+const OWNED = `FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id WHERE ci.user_id = ?1`;
 
 export interface CountRow {
 	label: string;
@@ -62,7 +62,7 @@ function statements(db: D1Database, userId: number, topGenres: number, topCountr
 			.prepare(
 				`WITH s AS (
 					SELECT DISTINCT ci.instance_id AS item, j.value AS style, ${PRIMARY} AS p
-					FROM collection_items ci JOIN releases r ON r.id = ci.release_id, json_each(${STYLES}) j
+					FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id, json_each(${STYLES}) j
 					WHERE ci.user_id = ?1 AND j.type = 'text'),
 				 g AS (SELECT style, p, COUNT(*) AS n FROM s GROUP BY style, p),
 				 ranked AS (
@@ -149,7 +149,7 @@ export function filterOptionStatements(db: D1Database, userId: number): D1Prepar
 		db.prepare(`SELECT DISTINCT ${DECADE} AS decade ${OWNED} AND ${KNOWN_YEAR} ORDER BY decade`).bind(userId),
 		db
 			.prepare(
-				`SELECT DISTINCT g.value AS label FROM collection_items ci JOIN releases r ON r.id = ci.release_id, json_each(${GENRES}) g
+				`SELECT DISTINCT g.value AS label FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id, json_each(${GENRES}) g
 				 WHERE ci.user_id = ?1 AND g.type = 'text'`
 			)
 			.bind(userId)
