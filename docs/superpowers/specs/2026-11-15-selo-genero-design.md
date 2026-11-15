@@ -1,6 +1,6 @@
 # Selo de gênero — design
 
-Status: rascunho para aprovação do dono (2026-11-15). Depois de aprovado, vem o mockup visual (artifact) e só então o plano.
+Status: aprovado pelo dono em 2026-11-15. Próximo passo: mockup visual (artifact) para aprovação, depois o plano.
 
 ## Intenção
 
@@ -49,7 +49,7 @@ O dono quer que o colecionador **sinta orgulho** da própria coleção e possa *
 
 - **Só sincronização completa conta.** O selo é recalculado só quando a sincronização chega ao fim normal (a coleção inteira foi lida). Sincronização interrompida ou reiniciada não mexe no selo. Se a pessoa tirou discos da coleção no Discogs, o selo reflete a coleção atual.
 - **Quando a animação toca:** na próxima vez que o Painel aparece com o gênero novo — ao abrir a página ou quando o app recarrega os dados do Painel depois de uma sincronização. Não há verificação contínua em segundo plano.
-- **Abaixo do mínimo ou coleção vazia:** o selo some (sem selo, sem animação). O "último gênero visto" fica guardado. Voltar ao mesmo gênero depois (Rock → nada → Rock) não comemora de novo, porque a comemoração é pela mudança.
+- **Abaixo do mínimo ou coleção vazia:** o selo some (sem selo, sem animação) e o "último gênero visto" é apagado. DECIDIDO pelo dono: voltar a um gênero é comemorado de novo — Rock → Latin → Rock comemora as duas trocas, e Rock → nada → Rock também comemora a volta.
 - **Base da porcentagem:** todos os itens da coleção, de todas as pastas (o número grande do Painel), inclusive os sem gênero. É o número honesto: "38% de 1.284 discos".
 - **Quem já tem conta quando isso for publicado:** se o selo nunca foi calculado e a coleção não está vazia, o Painel calcula uma vez na primeira visita (a mesma consulta agregada) e grava. A primeira visita depois da publicação comemora o selo, como uma primeira vez.
 - **Imagem e compartilhar:** as duas imagens (quadrada e stories) são geradas ao abrir a tela do selo e de novo quando o interruptor do `@usuario` muda. Assim, o toque em Compartilhar chama a janela do sistema na hora (o iPhone exige que isso aconteça direto no toque). Os emblemas são SVG desenhados no canvas como imagem; os textos são escritos pelo canvas com as fontes do app já carregadas. Se a janela do sistema não aceitar arquivo, a imagem é baixada.
