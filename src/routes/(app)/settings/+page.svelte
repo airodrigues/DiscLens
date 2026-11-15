@@ -201,6 +201,8 @@
 	const external = 'inline-flex min-h-11 items-center text-ink underline underline-offset-4';
 </script>
 
+<svelte:head><title>{m.page_settings()} · DiscLens</title></svelte:head>
+
 <div class="flex max-w-[640px] flex-col">
 	<h1 class="m-0 text-[32px] font-extrabold tracking-[-0.03em] lg:text-[56px] lg:leading-none">
 		{m.page_settings()}
@@ -211,7 +213,7 @@
 		<p class="m-0 text-[18px] font-semibold">{data.user?.username ?? ''}</p>
 		<div>
 			<a
-				href={`https://www.discogs.com/user/${data.user?.username ?? ''}`}
+				href={`https://www.discogs.com/user/${encodeURIComponent(data.user?.username ?? '')}`}
 				target="_blank"
 				rel="noopener"
 				class={external}>{m.settings_profile_link()}</a
@@ -223,7 +225,7 @@
 		<h2 id="settings-sync-title" class="m-0"><MonoLabel>{m.settings_sync_label()}</MonoLabel></h2>
 		<p class="m-0 text-[15px]">
 			<span class="text-muted">{m.settings_last_sync()}:</span>
-			{data.lastSyncAt ? relativeTime(data.lastSyncAt, intlLocale(), m.time_now()) : m.sync_never()}
+			{(data.lastSyncAt ? relativeTime(data.lastSyncAt, intlLocale(), m.time_now()) : null) ?? m.sync_never()}
 		</p>
 		<div>
 			<Button

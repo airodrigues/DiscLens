@@ -8,6 +8,8 @@ export default defineConfig({
 	tsconfig: './tests/unit/tsconfig.json',
 	plugins: [cloudflareTest({ wrangler: { configPath: './wrangler.jsonc' } })],
 	test: {
+		// tests/unit/contrast.test.ts reads the tokens from app.css as text; every other stylesheet stays stubbed.
+		css: { include: [/app.css/] },
 		include: ['src/**/*.{test,spec}.ts', 'tests/unit/**/*.{test,spec}.ts']
 	}
 });

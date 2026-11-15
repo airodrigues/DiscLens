@@ -6,6 +6,7 @@
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import HBarList from '#lib/components/HBarList.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
+	import PageHeading from '#lib/components/PageHeading.svelte';
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
 	import RandomPick from '#lib/components/RandomPick.svelte';
 	import StackedBar from '#lib/components/StackedBar.svelte';
@@ -21,7 +22,10 @@
 	const note = 'm-0 mt-2 font-mono text-[12px] text-muted';
 </script>
 
+<svelte:head><title>{m.page_dashboard()} · DiscLens</title></svelte:head>
+
 {#if data.total === 0}
+	<PageHeading title={m.page_dashboard()} />
 	<EmptyState
 		title={m.dash_empty_title()}
 		body={m.dash_empty_body()}

@@ -4,13 +4,17 @@
 	import { intlLocale } from '#lib/format.js';
 	import { reasonLabel } from '#lib/deal-label.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
+	import PageHeading from '#lib/components/PageHeading.svelte';
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
 
 	let { data } = $props();
 	const count = $derived(data.view === 'collecting' ? data.wantCount : data.deals.length);
 </script>
 
+<svelte:head><title>{m.page_deals()} · DiscLens</title></svelte:head>
+
 {#if data.view === 'empty'}
+	<PageHeading title={m.page_deals()} />
 	<EmptyState
 		title={m.want_empty_title()}
 		body={m.want_empty_body()}
@@ -18,14 +22,7 @@
 		actionLabel={m.want_empty_action()}
 	/>
 {:else}
-	<h1
-		class="m-0 flex flex-wrap items-baseline gap-x-4 text-[32px] font-extrabold tracking-[-0.03em] lg:text-[56px] lg:leading-none"
-	>
-		{m.page_deals()}
-		<span class="font-mono text-[16px] font-normal tracking-normal text-muted lg:text-[20px]">
-			{count.toLocaleString(intlLocale())}
-		</span>
-	</h1>
+	<PageHeading title={m.page_deals()} count={count.toLocaleString(intlLocale())} />
 	{#if data.view === 'collecting'}
 		<p class="m-0 font-mono text-[12px] text-muted" data-testid="collecting-note">
 			{m.deals_collecting()}

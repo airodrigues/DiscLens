@@ -163,5 +163,10 @@
 	"scan_unavailable": "Não foi possível usar a câmera. Digite o código de barras.",
 	"scan_manual_label": "Digite o código de barras",
 	"scan_manual_submit": "Buscar",
-	"scan_invalid": "Digite de 8 a 14 números."
+	"scan_invalid": "Digite de 8 a 14 números.",
+	"error_not_found_title": "Página não encontrada",
+	"error_not_found_body": "Este endereço não existe no DiscLens.",
+	"error_title": "Algo deu errado",
+	"error_body": "Não foi possível abrir esta tela agora. Tente de novo em instantes.",
+	"error_home": "Voltar ao início"
 }

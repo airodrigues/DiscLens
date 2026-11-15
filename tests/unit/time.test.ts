@@ -34,3 +34,12 @@ describe('relativeTime', () => {
 		);
 	});
 });
+
+describe('relativeTime with an unparseable date', () => {
+	it('returns null instead of throwing, so the caller shows the "never synced" text', () => {
+		for (const bad of ['', 'not a date', 'undefined', 'NaN', '2026-13-45']) {
+			expect(() => relativeTime(bad, 'en-US', JUST_NOW, NOW), bad).not.toThrow();
+			expect(relativeTime(bad, 'en-US', JUST_NOW, NOW), bad).toBeNull();
+		}
+	});
+});

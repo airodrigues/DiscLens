@@ -163,5 +163,10 @@
 	"scan_unavailable": "The camera is not available. Type the barcode instead.",
 	"scan_manual_label": "Type the barcode",
 	"scan_manual_submit": "Search",
-	"scan_invalid": "Type 8 to 14 digits."
+	"scan_invalid": "Type 8 to 14 digits.",
+	"error_not_found_title": "Page not found",
+	"error_not_found_body": "This address does not exist in DiscLens.",
+	"error_title": "Something went wrong",
+	"error_body": "This screen could not be opened right now. Try again in a moment.",
+	"error_home": "Back to the start"
 }

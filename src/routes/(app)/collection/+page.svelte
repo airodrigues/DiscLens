@@ -6,6 +6,7 @@
 	import { intlLocale } from '#lib/format.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FilterBar from '#lib/components/FilterBar.svelte';
+	import PageHeading from '#lib/components/PageHeading.svelte';
 	import Pagination from '#lib/components/Pagination.svelte';
 	import ReleaseGrid from '#lib/components/ReleaseGrid.svelte';
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
@@ -50,7 +51,10 @@
 		'inline-flex h-11 w-11 cursor-pointer items-center justify-center border bg-transparent text-ink';
 </script>
 
+<svelte:head><title>{m.page_collection()} · DiscLens</title></svelte:head>
+
 {#if data.totalAll === 0}
+	<PageHeading title={m.page_collection()} />
 	<EmptyState
 		title={m.coll_empty_title()}
 		body={m.coll_empty_body()}
@@ -59,12 +63,7 @@
 	/>
 {:else}
 	<header class="flex items-end justify-between gap-4">
-		<h1
-			class="m-0 flex flex-wrap items-baseline gap-x-4 text-[32px] font-extrabold tracking-[-0.03em] lg:text-[56px] lg:leading-none"
-		>
-			{m.page_collection()}
-			<span class="font-mono text-[16px] font-normal tracking-normal text-muted lg:text-[20px]">{count}</span>
-		</h1>
+		<PageHeading title={m.page_collection()} {count} />
 		<div role="group" aria-label={m.coll_view_label()} class="flex shrink-0 gap-1">
 			<button
 				type="button"

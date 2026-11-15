@@ -3,12 +3,16 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
+	import PageHeading from '#lib/components/PageHeading.svelte';
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
 
 	let { data } = $props();
 </script>
 
+<svelte:head><title>{m.page_wantlist()} · DiscLens</title></svelte:head>
+
 {#if data.wants.length === 0}
+	<PageHeading title={m.page_wantlist()} />
 	<EmptyState
 		title={m.want_empty_title()}
 		body={m.want_empty_body()}
@@ -16,14 +20,7 @@
 		actionLabel={m.want_empty_action()}
 	/>
 {:else}
-	<h1
-		class="m-0 flex flex-wrap items-baseline gap-x-4 text-[32px] font-extrabold tracking-[-0.03em] lg:text-[56px] lg:leading-none"
-	>
-		{m.page_wantlist()}
-		<span class="font-mono text-[16px] font-normal tracking-normal text-muted lg:text-[20px]">
-			{data.wants.length.toLocaleString(intlLocale())}
-		</span>
-	</h1>
+	<PageHeading title={m.page_wantlist()} count={data.wants.length.toLocaleString(intlLocale())} />
 	<ul
 		data-testid="release-list"
 		aria-label={m.want_list_label()}
