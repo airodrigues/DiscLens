@@ -1165,7 +1165,7 @@ describe('the job_state flags', () => {
 			user_id: 1,
 			served_at: slow.toISOString(),
 			enrich_done: 1,
-			snap_day: '2026-11-14T12:40:00.000Z', // the want pass looks again 30 minutes later
+			snap_day: NEVER, // no wants: not looked at again until a sync resets it
 			unpriced_done: 1,
 			stale_day: TODAY,
 			auth_failed_at: null,
@@ -1194,7 +1194,7 @@ describe('the job_state flags', () => {
 		await bulk(1, 1000, 2); // P1: 2 of the 5 allowed
 		await bulk(1, 2000, 3, { enrichedAt: ago(2) }); // P3: 3, exactly what is left
 		await run(fakeFetch(), 5, db, slow);
-		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: '2026-11-14T12:40:00.000Z', unpriced_done: 0, stale_day: '' });
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: NEVER, unpriced_done: 0, stale_day: '' });
 	});
 
 	it('a tick cut off by the rate limit does not mark the unprocessed rows as done', async () => {
@@ -1206,11 +1206,11 @@ describe('the job_state flags', () => {
 		expect(await jobState(1)).toMatchObject({ served_at: slow.toISOString(), enrich_done: 0, snap_day: '', unpriced_done: 0, stale_day: '' });
 	});
 
-	it('snap_day follows the wants selection (look again in 30 minutes) and the user comes back once the prices are 5 h old', async () => {
+	it('snap_day follows the wants selection (next look = when the prices turn 5 h old)', async () => {
 		await addUser(1, 'BRL');
 		await bulk(1, 1000, 3, { enrichedAt: ago(2), kind: 'wants' });
 		await run(fakeFetch(), 40, db, slow);
-		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: '2026-11-14T12:40:00.000Z', unpriced_done: 1, stale_day: TODAY });
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: '2026-11-14T17:10:00.000Z', unpriced_done: 1, stale_day: TODAY });
 		const f = fakeFetch();
 		await run(f, 40, db, at('2026-11-14T12:50:00.000Z')); // looked again: all fresh
 		expect(f.calls).toHaveLength(0);
@@ -1275,7 +1275,7 @@ describe('targeted retry of backed-off pairs', () => {
 		await run(f, 40, next.db, at('2026-11-14T13:02:00.000Z'));
 		expect(next.stats.prepares).toBe(1); // not picked every minute while waiting for the slow tick
 		await run(f, 40, db, at('2026-11-14T13:10:00.000Z'));
-		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: '2026-11-14T13:40:00.000Z', unpriced_done: 1, stale_day: TODAY, retry_at: null });
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: NEVER, unpriced_done: 1, stale_day: TODAY, retry_at: null });
 	});
 
 	it('a due retry on a slow tick re-evaluates every priority and clears retry_at when nothing failed again', async () => {
@@ -1288,7 +1288,7 @@ describe('targeted retry of backed-off pairs', () => {
 		fail = false;
 		await run(f, 40, db, at('2026-11-14T13:10:00.000Z'));
 		expect(f.calls).toHaveLength(2);
-		expect(await jobState(1)).toMatchObject({ enrich_done: 1, unpriced_done: 1, snap_day: '2026-11-14T13:40:00.000Z', stale_day: TODAY, retry_at: null });
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, unpriced_done: 1, snap_day: NEVER, stale_day: TODAY, retry_at: null });
 	});
 
 	it('a repeated failure moves retry_at to the new, doubled retry_after', async () => {
@@ -1751,7 +1751,7 @@ describe('fix round 4', () => {
 			await run(f, 40, db, slowAt);
 			expect(f.calls).toHaveLength(1);
 			expect(await snapshotRow(7, 'BRL')).toEqual({ lowest_price: 0.7, num_for_sale: 3 });
-			expect((await jobState(2))!.snap_day).toBe('2026-11-14T12:40:00.000Z');
+			expect((await jobState(2))!.snap_day).toBe('2026-11-14T17:10:00.000Z');
 		});
 
 		it('the pair failed with backoff for the other user: it counts as a failure for A too (retry_at)', async () => {
@@ -1995,8 +1995,8 @@ describe('fix round 5', () => {
 		expect(c.stats.sqls.filter((q) => q.includes('MIN(b.retry_after)'))).toHaveLength(6);
 		expect(c.stats.sqls.filter((q) => q.includes('rp.checked_at < ') && q.includes('collection_items ci')).length).toBe(11); // priority 4: 6 users in the first pass, the 5 cut ones again in the second
 		for (let u = 1; u <= 6; u++) expect((await jobState(u))!.retry_at).toBe('2026-11-14T18:00:00.000Z');
-		expect(c.stats.trips).toBe(37);
-		expect(c.stats.trips).toBeLessThanOrEqual(40);
+		expect(c.stats.trips).toBe(43); // 37 plus one next-look query per user (6)
+		expect(c.stats.trips).toBeLessThanOrEqual(50);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
 });
@@ -2085,5 +2085,38 @@ describe('six-hour freshness of wanted prices', () => {
 		const f = fakeFetch();
 		expect(await run(f, 40)).toMatchObject({ stoppedBy: 'budget' });
 		expect(f.calls).toHaveLength(40);
+	});
+});
+
+describe('next look at the wants (steady refresh)', () => {
+	it('a user with no wants is not picked again until a sync resets the flag', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await owns(1, 1);
+		await price(1, 'BRL', NOW.toISOString());
+		await run(fakeFetch(), 40, db, at('2026-11-14T12:10:00.000Z'));
+		expect((await jobState(1))!.snap_day).toBe(NEVER);
+		const c = counting();
+		await run(fakeFetch(), 40, c.db, at('2026-11-14T18:00:00.000Z'));
+		expect(c.stats.prepares).toBeLessThanOrEqual(4); // pick (nothing) + prune
+		await db.prepare("UPDATE job_state SET snap_day = '' WHERE user_id = 1").run(); // what a finished sync does
+		const picked = counting();
+		await run(fakeFetch(), 40, picked.db, at('2026-11-14T18:10:00.000Z'));
+		expect(picked.stats.prepares).toBeGreaterThan(4);
+	});
+
+	it('a user whose earliest want is due in 3 h is next looked at about 3 h later, not every 30 minutes', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		await price(1, 'BRL', new Date(NOW.getTime() - 2 * 3_600_000).toISOString()); // due 3 h from now
+		await run(fakeFetch(), 40, db, at('2026-11-14T12:00:00.000Z'));
+		expect((await jobState(1))!.snap_day).toBe('2026-11-14T15:00:00.000Z');
+		const c = counting();
+		const f = fakeFetch();
+		await run(f, 40, c.db, at('2026-11-14T13:00:00.000Z'));
+		expect(c.stats.prepares).toBeLessThanOrEqual(4);
+		await run(f, 40, db, at('2026-11-14T15:10:00.000Z'));
+		expect(f.calls).toHaveLength(1);
 	});
 });

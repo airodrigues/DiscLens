@@ -71,3 +71,17 @@ test('english: the updating label is translated', async ({ page, context }) => {
 	await page.goto('/disclens/en/wantlist');
 	await expect(page.getByTestId('price-updating')).toHaveText('updating…');
 });
+
+test('coming back to a stale tab runs the check again; a manual sync from Settings shows the status line too', async ({ page, context }) => {
+	await asUser(context, 7);
+	const steps = await countSyncSteps(page, 300);
+	await page.goto('/disclens/dashboard');
+	await expect(page.getByTestId('sync-auto')).toHaveCount(0);
+	expect(steps.n).toBe(1);
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect.poll(() => steps.n).toBe(2);
+	await page.goto('/disclens/settings');
+	await expect(page.getByTestId('sync-auto')).toHaveCount(0);
+	await page.getByTestId('sync-button').click();
+	await expect(page.getByTestId('sync-auto')).toBeVisible();
+});

@@ -35,12 +35,15 @@ export const DEFAULT_BUDGET = 40;
  */
 export const WANT_DUE_MS = FRESH_MS - 3_600_000;
 /**
- * Priority 2 never stays "done": when its selection comes back short and worked off, the user is not looked at for
- * wants again for this many minutes (job_state.snap_day holds that moment as an ISO timestamp; '' or an old
- * 'YYYY-MM-DD' value means "look now"). The worst age of a price at refresh time is WANT_DUE_MS plus this plus one
- * slow-tick interval, which stays under FRESH_MS.
+ * Priority 2 never stays "done" for good: when its selection comes back short and worked off, job_state.snap_day
+ * holds the ISO moment of the user's next look at its wants ('' or an old 'YYYY-MM-DD' value means "look now"): the
+ * earliest moment a priced want turns WANT_DUE_MS old, but never sooner than WANT_LOOK_MS from now. A user without
+ * wants (or whose wants are all in backoff, which retry_at covers) gets WANT_NEVER: wants only change through a
+ * sync, and a finished sync resets the column to ''. The worst age of a price at refresh time is WANT_DUE_MS plus
+ * WANT_LOOK_MS plus one slow-tick interval, which stays under FRESH_MS.
  */
 export const WANT_LOOK_MS = 30 * 60_000;
+export const WANT_NEVER = '9999-12-31T00:00:00.000Z';
 /** A collection price older than this is refreshed (lowest priority). */
 export const STALE_PRICE_DAYS = 7;
 /**
@@ -475,8 +478,7 @@ export async function runTick(
 		staleBefore: new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString(),
 		wantDueBefore: new Date(now.getTime() - WANT_DUE_MS).toISOString()
 	};
-	/** Where a want pass that found nothing (more) to do waits until its next look. */
-	const nextWantLook = new Date(now.getTime() + WANT_LOOK_MS).toISOString();
+	const minLook = now.getTime() + WANT_LOOK_MS;
 	const writes = new Writes();
 	const failures = new Map<string, number>();
 	const fail = (code: string) => failures.set(code, (failures.get(code) ?? 0) + 1);
@@ -541,6 +543,28 @@ export async function runTick(
 		/** First priority that a pass could not finish for lack of allowance; null = none. */
 		let cutFrom: Phase | null = null;
 		let client: DiscogsClient | undefined;
+		/** Rows the last priority 2 selection returned (due wants, fetched in this tick or reused). */
+		let wantRows = 0;
+
+		/** When this user's wants need the next look (see WANT_LOOK_MS): the earliest due moment, at least 30 minutes away. */
+		async function nextWantLook(): Promise<string> {
+			let first = wantRows > 0 ? now.getTime() + WANT_DUE_MS : Infinity; // what this tick refreshed (written at the end)
+			try {
+				const row = await db
+					.prepare(
+						`SELECT MIN(rp.checked_at) AS t FROM wants w
+						 JOIN release_prices rp ON rp.release_id = w.release_id AND rp.currency = ?2
+						 WHERE w.user_id = ?1 AND rp.checked_at >= ?3`
+					)
+					.bind(user.id, user.currency, at.wantDueBefore)
+					.first<{ t: string | null }>();
+				if (row?.t) first = Math.min(first, Date.parse(row.t) + WANT_DUE_MS);
+			} catch {
+				console.error(`${LOG} d1_error=look`);
+				return new Date(minLook).toISOString();
+			}
+			return first === Infinity ? WANT_NEVER : new Date(Math.max(first, minLook)).toISOString();
+		}
 
 		const noteRetry = (retryAfter: string) => {
 			if (newRetry === null || retryAfter < newRetry) newRetry = retryAfter;
@@ -585,6 +609,7 @@ export async function runTick(
 			let rows: Candidate[];
 			try {
 				rows = (await selectForUser(db, phase, user, at, asked).all<Candidate>()).results;
+				if (phase === 2) wantRows = rows.length;
 			} catch {
 				console.error(`${LOG} d1_error=p${phase}`); // a selection that failed decides nothing
 				return false;
@@ -690,7 +715,7 @@ export async function runTick(
 				cutFrom = null;
 				if (from <= 1 && !state.enrichDone && (await runPhase(1))) state.enrichDone = true;
 				if (slow) {
-					if (from <= 2 && state.snapDay <= checkedAt && (await runPhase(2))) state.snapDay = nextWantLook;
+					if (from <= 2 && state.snapDay <= checkedAt && (await runPhase(2))) state.snapDay = await nextWantLook();
 					if (from <= 3 && !state.unpricedDone && (await runPhase(3))) state.unpricedDone = true;
 					if (from <= 4 && state.staleDay !== day && (await runPhase(4))) state.staleDay = day;
 				}

@@ -19,15 +19,16 @@ interface InputsRow {
 }
 
 /**
- * One aggregate over the snapshots of the user's wants, one row per want that has any snapshot in the window:
+ * The current price and copies come from release_prices (the want's latest check, kept only while fresh, so a deal
+ * does not vanish at UTC midnight before the next refresh); the snapshots are history only. One aggregate over the snapshots of the user's wants, one row per want that has any snapshot in the window:
  * exactly the numbers the deal rule needs (see DealInputs), so no snapshot row travels to the Worker. `?1` user,
  * `?2` currency, `?3` today, `?4` first day of the history, `?5` first day of the 30-day average. The previous
  * snapshot is one primary-key seek per release. Newest wants first, like the wantlist, so equal titles rank the
  * same way they always did.
  */
 const INPUTS_SQL = `SELECT s.release_id AS release_id, MIN(r.title) AS title, COUNT(*) AS points,
-		MAX(CASE WHEN s.day = ?3 THEN s.lowest_price END) AS today_price,
-		MAX(CASE WHEN s.day = ?3 THEN s.num_for_sale END) AS today_copies,
+		MAX(p.lowest_price) AS today_price,
+		MAX(p.num_for_sale) AS today_copies,
 		(SELECT p.num_for_sale FROM price_snapshots p
 		 WHERE p.release_id = s.release_id AND p.currency = ?2 AND p.day < ?3 AND p.day >= ?4
 		 ORDER BY p.day DESC LIMIT 1) AS prev_copies,

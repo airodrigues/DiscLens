@@ -7,6 +7,7 @@
 	import '@fontsource/ibm-plex-mono/400.css';
 	import '@fontsource/ibm-plex-mono/500.css';
 	import '../app.css';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { basePath } from '#lib/i18n.js';
 	import { isFresh } from '#lib/freshness.js';
@@ -45,13 +46,20 @@
 	});
 
 	// Discogs data may not be shown once it is more than six hours old: a signed-in user whose last sync is older
-	// (or missing) gets one automatic sync per page load, only while online. The tried flag is not reactive on purpose:
-	// the data reload that follows a finished sync must not start another run.
-	let autoTried = false;
+	// (or missing) gets an automatic sync on load and whenever the tab becomes visible again, only while online.
+	// startSync joins a run already in progress (same tab) and respects the cross-tab lock. Reads are untracked so the
+	// data reload that follows a finished sync cannot start another run by itself.
 	$effect(() => {
-		if (!data.user || autoTried) return;
-		autoTried = true;
-		if (navigator.onLine && !isFresh(data.lastSyncAt)) void startSync({ auto: true });
+		if (!data.user) return;
+		const maybeSync = () => {
+			if (untrack(() => data.user) && navigator.onLine && !isFresh(untrack(() => data.lastSyncAt))) void startSync({ auto: true });
+		};
+		const onVisible = () => {
+			if (document.visibilityState === 'visible') maybeSync();
+		};
+		maybeSync();
+		document.addEventListener('visibilitychange', onVisible);
+		return () => document.removeEventListener('visibilitychange', onVisible);
 	});
 
 	// '/disclens/en/dashboard' -> 'dashboard'

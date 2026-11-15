@@ -31,7 +31,7 @@
 		</a>
 	</header>
 	<main class="flex min-w-0 flex-1 flex-col gap-10 px-5 pt-6 pb-10 lg:px-12 lg:pt-10 lg:pb-14">
-		{#if syncState.status === 'running' && syncState.auto}
+		{#if syncState.status === 'running'}
 			<p data-testid="sync-auto" role="status" class="m-0 -mb-6 font-mono text-[12px] text-muted">{m.sync_auto()}</p>
 		{/if}
 		{@render children()}

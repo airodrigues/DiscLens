@@ -90,6 +90,15 @@ async function craft() {
 	run(9013, 7, 4, null, 0);
 	snap(9013, 0, 50, 5);
 	rel(9014, 'No snapshots at all');
+	// The current price mirrors today's snapshot (null price and 0 copies when there is none), as the refresh would write it.
+	out.push(
+		db.prepare(
+			`UPDATE release_prices SET
+			   lowest_price = (SELECT s.lowest_price FROM price_snapshots s WHERE s.release_id = release_prices.release_id AND s.currency = 'BRL' AND s.day = date('now')),
+			   num_for_sale = COALESCE((SELECT s.num_for_sale FROM price_snapshots s WHERE s.release_id = release_prices.release_id AND s.currency = 'BRL' AND s.day = date('now')), 0)
+			 WHERE release_id BETWEEN 9001 AND 9014`
+		)
+	);
 	await db.batch(out);
 }
 
@@ -191,6 +200,12 @@ describe('loadDeals: only fresh prices (six hours)', () => {
 			await setChecked(9001, '-0 hours');
 			await setChecked(9004, '-0 hours');
 		}
+	});
+
+	it('a fresh price is still a deal when there is no snapshot for today yet (just after UTC midnight)', async () => {
+		await db.prepare("DELETE FROM price_snapshots WHERE release_id = 9001 AND day = date('now')").run();
+		const r = await loadDeals(db, user, today);
+		expect(shape(r).find(([id]) => id === 9001)).toEqual([9001, 'drop', 15]);
 	});
 
 	it('a want without any price row is not a deal', async () => {
