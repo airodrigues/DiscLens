@@ -327,7 +327,7 @@
 							{#each detail.otherVersions as v (v.id)}
 								<li>
 									<button type="button" onclick={() => select(v.id)} class={ROW_BUTTON}>
-										<ReleaseRow release={v} badge={v.status} />
+										<ReleaseRow release={v} badge={v.status === 'have' || v.status === 'want' ? v.status : undefined} />
 									</button>
 								</li>
 							{/each}

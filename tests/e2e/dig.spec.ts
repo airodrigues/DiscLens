@@ -61,7 +61,9 @@ test('(b) first result in the collection, with other editions', async ({ page })
 	await expect(page.getByTestId('main-price')).toHaveText('R$ 210,00');
 	const versions = page.getByTestId('other-versions');
 	await expect(page.getByRole('heading', { name: 'Outras edições' })).toBeVisible();
-	await expect(versions.getByText('Você tem outra edição')).toHaveCount(2);
+	// Exact matches only: "you have another pressing" would be noise next to a record that is owned.
+	await expect(versions.getByText('Você tem outra edição')).toHaveCount(0);
+	await expect(versions.getByRole('listitem')).not.toHaveCount(0);
 	// Promoting a secondary result: it becomes the main one and the page scrolls to the top.
 	await page.getByTestId('result-item').filter({ hasText: 'Golden Orchestra Live' }).click();
 	await expect(page.getByTestId('main-result')).toContainText('Golden Orchestra Live');
