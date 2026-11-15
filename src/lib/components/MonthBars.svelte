@@ -14,7 +14,13 @@
 	const tip = (i: number) =>
 		`${name(months[i].month)}: ${months[i].count}${i === last ? ` (${m.dash_current_month()})` : ''}`;
 	const summary = $derived(
-		max === 0 ? '' : `${m.dash_growth()}: ${m.dash_growth_meta()}. ${name(months[peak].month)}: ${max}.`
+		max === 0
+			? ''
+			: `${m.dash_growth()}: ${m.dash_growth_meta()}. ${m.dash_growth_summary({
+					name: name(months[last].month),
+					current: months[last].count,
+					total: months.slice(-12).reduce((n, x) => n + x.count, 0)
+				})} ${name(months[peak].month)}: ${max}.`
 	);
 </script>
 

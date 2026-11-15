@@ -7,6 +7,8 @@ import { countingDb } from './counting-db';
 import { migrate } from './helpers';
 import { referenceLoadDeals } from './reference-deals';
 import { monthStart } from '../../src/lib/stats';
+import { placeCountries } from '../../src/lib/countries';
+import mapIds from '../../src/lib/geo/map-ids.json';
 import { byArtist, byCountry, byDecade, byDecadeGenre, byFormat, byGenre, byLabel, byMonth, byStyle, getAllCollection } from './reference-stats';
 
 const db = env.DB;
@@ -119,7 +121,8 @@ describe('dashboard: SQL facets equal the old whole-collection JS aggregation', 
 			expect(now.added12).toBe(byMonth(items, today).slice(-12).reduce((n, m) => n + m.count, 0));
 			expect(now.artists).toEqual(byArtist(items));
 			expect(now.labels).toEqual(byLabel(items));
-			expect(now.countries).toEqual(countries);
+			expect(now.countriesUnknown).toBe(countries.unknown);
+			expect(now.countryMap).toEqual(placeCountries(countries.buckets, new Set<string>(mapIds)));
 			expect(now.countriesCollecting).toBe(countries.unknown > items.length / 2);
 			expect(now.formats).toEqual(byFormat(items));
 			expect(now.value).toEqual(await getCollectionValue(db, user.id));
@@ -169,7 +172,7 @@ describe('dashboard: D1 round trips and rows', () => {
 			const c = countingDb(db);
 			await loadDashboard(c.db, user, today);
 			expect(c.stats.trips).toBeLessThanOrEqual(4);
-			// 1 totals + decades + 7 formats + 5 countries + 6 genres + value + deals (<= 12 + 4) + pick: far below the collection size
+			// 1 totals + decades x genres + 7 formats + 5 countries + 6 genres + styles + 24 months + artists + labels + value + deals (<= 12 + 4) + pick: bounded by the groups, far below the collection size
 			expect(c.stats.rows).toBeLessThanOrEqual(160);
 			expect(c.stats.maxBinds).toBeLessThanOrEqual(10);
 		});

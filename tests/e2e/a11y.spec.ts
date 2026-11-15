@@ -79,7 +79,7 @@ const focusIndicator = (page: Page) =>
 		const wrapper = label && own.style === 'none' ? styleOf(label) : null;
 		const used = wrapper && wrapper.style !== 'none' ? wrapper : own;
 		const name = `${el.tagName.toLowerCase()}${el.getAttribute('aria-label') ? `[${el.getAttribute('aria-label')}]` : ''} ${(el.textContent ?? '').trim().slice(0, 30)}`;
-		return { ...used, name, id: `${el.tagName}|${el.getAttribute('href') ?? ''}|${name}` };
+		return { ...used, name, listButton: el.tagName === 'BUTTON' && !!el.closest('ol'), id: `${el.tagName}|${el.getAttribute('href') ?? ''}|${name}` };
 	});
 
 for (const [label, width, height] of [
@@ -94,15 +94,17 @@ for (const [label, width, height] of [
 				await page.goto(`/disclens/${screen}`);
 				await expect(page.locator('html')).toHaveAttribute('data-hydrated', '');
 				const seen = new Set<string>();
+				let pressingList = false;
 				for (let i = 0; i < 15; i++) {
 					await page.keyboard.press('Tab');
 					const focus = await focusIndicator(page);
 					if (!focus) break; // fewer than 15 focusable elements on this screen: focus left the page
-					// Map countries show the focus as a stroke on the shape (covered in dashboard.spec.ts), not an outline.
+					// The map is a single stop; its focus is a stroke on the shape (covered in dashboard.spec.ts), not an outline.
 					if (focus.name.startsWith('path[')) {
 						seen.add(focus.id);
 						continue;
 					}
+					if (focus.listButton) pressingList = true;
 					expect(focus.style, `stop ${i + 1}: ${focus.name}`).not.toBe('none');
 					expect(focus.width, `stop ${i + 1}: ${focus.name}`).toBeGreaterThanOrEqual(2);
 					expect(focus.color, `stop ${i + 1}: ${focus.name}`).toBe('rgb(255, 200, 61)');
@@ -110,6 +112,8 @@ for (const [label, width, height] of [
 					seen.add(focus.id);
 				}
 				expect(seen.size).toBeGreaterThanOrEqual(3);
+				// The map is one Tab stop, so the budget reaches "Mais prensados" (checked with the accent outline above).
+				if (screen === 'dashboard') expect(pressingList, 'a "Mais prensados" button is reached').toBe(true);
 			});
 		}
 

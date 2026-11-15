@@ -43,7 +43,7 @@ export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'cur
 		added12: months.slice(-12).reduce((n, m) => n + m.count, 0),
 		artists: topBreakdown(facets.artists, 0).buckets,
 		labels: topBreakdown(facets.labels, 0).buckets,
-		countries,
+		countriesUnknown: countries.unknown,
 		countryMap: placeCountries(countries.buckets, DRAWABLE),
 		// Pressing-country data is only meaningful once most items have a country.
 		countriesCollecting: countries.unknown > facets.total / 2,

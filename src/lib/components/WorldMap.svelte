@@ -13,20 +13,51 @@
 		counts,
 		labels,
 		selected,
-		onpick
+		order,
+		onpick,
+		onfocuschange
 	}: {
 		/** ISO numeric id -> number of records. */
 		counts: ReadonlyMap<string, number>;
 		/** ISO numeric id -> accessible label ("Brasil: 470 discos"), only for ids with data. */
 		labels: ReadonlyMap<string, string>;
 		selected: string | null;
+		/** Ids with data in keyboard order (count desc). */
+		order: readonly string[];
 		onpick: (id: string) => void;
+		/** True while keyboard focus is inside the map (the readout must not announce twice). */
+		onfocuschange?: (inside: boolean) => void;
 	} = $props();
 
 	const FILLS = ['fill-nodata', 'fill-map1', 'fill-map2', 'fill-map3', 'fill-map4', 'fill-map5'] as const;
 
 	let shapes = $state<Shape[] | null>(null);
 	let failed = $state(false);
+	let svgEl = $state<SVGSVGElement | null>(null);
+
+	// Roving tabindex: one Tab stop (the selected country, else the first in order).
+	const stop = $derived(selected && order.includes(selected) ? selected : (order[0] ?? null));
+
+	function move(id: string, key: string) {
+		const i = order.indexOf(id);
+		let to = -1;
+		if (key === 'ArrowRight' || key === 'ArrowDown') to = Math.min(order.length - 1, i + 1);
+		else if (key === 'ArrowLeft' || key === 'ArrowUp') to = Math.max(0, i - 1);
+		else if (key === 'Home') to = 0;
+		else if (key === 'End') to = order.length - 1;
+		if (to < 0) return false;
+		const target = order[to];
+		onpick(target);
+		svgEl?.querySelector<SVGPathElement>(`path[data-id="${target}"]`)?.focus();
+		return true;
+	}
+
+	function keydown(e: KeyboardEvent, id: string) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			onpick(id);
+		} else if (move(id, e.key)) e.preventDefault();
+	}
 
 	onMount(() => {
 		const ctrl = new AbortController();
@@ -58,7 +89,12 @@
 				{m.dash_map_loading()}
 			</div>
 		{:else}
+			<span id="map-keys" class="sr-only">{m.dash_map_keys()}</span>
 			<svg
+				bind:this={svgEl}
+				aria-describedby="map-keys"
+				onfocusin={() => onfocuschange?.(true)}
+				onfocusout={() => onfocuschange?.(false)}
 				viewBox="0 0 960 470"
 				role="group"
 				aria-label={m.dash_map_aria()}
@@ -71,7 +107,8 @@
 						<path
 							d={s.d}
 							role="button"
-							tabindex="0"
+							data-id={id}
+							tabindex={id === stop ? 0 : -1}
 							aria-label={labels.get(id)}
 							class="{FILLS[mapStep(n)]} cursor-pointer stroke-bg"
 							style="outline: none"
@@ -80,7 +117,7 @@
 							onmouseenter={() => onpick(id)}
 							onfocus={() => onpick(id)}
 							onclick={() => onpick(id)}
-							onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onpick(id))}
+							onkeydown={(e) => keydown(e, id)}
 						/>
 					{:else}
 						<path

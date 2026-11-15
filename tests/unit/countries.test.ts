@@ -78,7 +78,7 @@ describe('countryName', () => {
 	it('localizes and falls back to the code', () => {
 		expect(countryName('BR', 'pt-BR')).toBe('Brasil');
 		expect(countryName('GB', 'en')).toBe('United Kingdom');
-		expect(countryName('ZZ', 'not a locale!!')).toBeTruthy();
+		expect(countryName('ZZ', 'not a locale!!')).toBe('ZZ');
 	});
 });
 
@@ -93,8 +93,8 @@ describe('table and map file', () => {
 		for (const id of ['076', '840', '826']) expect(mapIds).toContain(id);
 		expect(mapIds).not.toContain('010');
 	});
-	it('every drawable table country is present in the table at least once per map id it claims', () => {
+	it("every map id except '260' (French Southern Lands) has an entry in the table", () => {
 		const nums = new Set(Object.values(DISCOGS_COUNTRIES).map((c) => c.num));
-		for (const id of ['076', '840', '826', '392', '276', '250']) expect(nums.has(id)).toBe(true);
+		for (const id of mapIds.filter((x) => x !== '260')) expect(nums.has(id), id).toBe(true);
 	});
 });

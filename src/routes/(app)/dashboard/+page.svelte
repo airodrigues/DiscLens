@@ -81,7 +81,7 @@
 			<h2 class={h2}>{m.dash_map_title()}</h2>
 			<p class="m-0 mt-3 text-[14px] text-muted">{m.dash_countries_collecting()}</p>
 		{:else}
-			<PressingMap map={data.countryMap} unknown={data.countries.unknown} total={data.total} />
+			<PressingMap map={data.countryMap} unknown={data.countriesUnknown} total={data.total} />
 		{/if}
 	</section>
 

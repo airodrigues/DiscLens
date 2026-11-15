@@ -129,20 +129,64 @@ test.describe('pressing map', () => {
 		await paths.first().focus();
 		const label = (await paths.first().getAttribute('aria-label')) ?? '';
 		const name = label.split(':')[0];
-		const readout = page.locator('section [aria-live="polite"]').filter({ has: page.locator('span') }).first();
+		const readout = page.getByTestId('map-readout');
 		await expect(readout).toContainText(name);
 		await expect(readout).toContainText(/\d+ discos?/);
 		await expect(readout).not.toContainText(hint);
 		expect(await paths.first().evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
 		await expect(page.locator('svg path[aria-hidden="true"].stroke-ink')).toHaveCount(1);
-		// Focus survives the selection change: Tab lands on another path.
+
+	});
+
+	test('the map is a single Tab stop and arrow keys move between countries', async ({ page }) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto('/disclens/dashboard');
+		await expect(page.locator('svg path[role="button"]').first()).toBeAttached();
+		await expect(page.locator('svg path[tabindex="0"]')).toHaveCount(1);
+		const stop = page.locator('svg path[tabindex="0"]');
+		const readout = page.getByTestId('map-readout');
+		await stop.focus();
+		await expect(readout).toHaveAttribute('aria-live', 'off');
 		await page.keyboard.press('Tab');
-		const next = await page.evaluate(() => {
-			const el = document.activeElement;
-			return { tag: el?.tagName.toLowerCase(), label: el?.getAttribute('aria-label') };
-		});
-		expect(next.tag).toBe('path');
-		expect(next.label).not.toBe(label);
+		expect(await page.evaluate(() => document.activeElement?.tagName.toLowerCase())).not.toBe('path');
+		await expect(readout).toHaveAttribute('aria-live', 'polite');
+		// Count order = the order of "Mais prensados" (user 1 has 6 countries on the map).
+		const names = await page.locator('ol button > span:nth-child(2) > span:first-child').allInnerTexts();
+		expect(names.length).toBeGreaterThan(2);
+		await stop.focus();
+		await page.keyboard.press('Home');
+		await expect(readout).toContainText(names[0]);
+		const first = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
+		await page.keyboard.press('ArrowRight');
+		const second = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
+		expect(await page.evaluate(() => document.activeElement?.tagName.toLowerCase())).toBe('path');
+		expect(second).not.toBe(first);
+		await expect(readout).toContainText(names[1]);
+		await page.keyboard.press('ArrowLeft');
+		await expect(readout).toContainText(names[0]);
+		await page.keyboard.press('End');
+		await expect(readout).toContainText(names[names.length - 1]);
+		await expect(page.locator('svg path[tabindex="0"]')).toHaveCount(1);
+		await expect(page.locator('svg[aria-describedby="map-keys"]')).toHaveCount(1);
+		await expect(page.locator('#map-keys')).toHaveText('Use as setas para percorrer os países.');
+	});
+
+	test('"Ver todos" lists every country on demand (user 3)', async ({ page, context }) => {
+		await context.addCookies([{ name: 'dl_dev_user', value: '3', url: 'http://localhost:4173' }]);
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto('/disclens/dashboard');
+		const toggle = page.getByText(/^Show all \d+ countries$|^Ver todos os \d+ países$/);
+		await expect(toggle).toBeVisible();
+		expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		const ninth = page.locator('details ol button').first();
+		await expect(ninth).toBeHidden();
+		await toggle.click();
+		await expect(ninth).toBeVisible();
+		await expect(ninth.locator('span').first()).toHaveText('09');
+		await ninth.click();
+		await expect(ninth).toHaveAttribute('aria-pressed', 'true');
+		const name = await ninth.locator('span').nth(1).locator('span').first().innerText();
+		await expect(page.getByTestId('map-readout')).toContainText(name);
 	});
 
 	test('top list selects a country and the off-map list shows regions', async ({ page }) => {
@@ -151,7 +195,7 @@ test.describe('pressing map', () => {
 		const brasil = page.locator('ol').getByRole('button', { name: /Brasil/ });
 		await brasil.click();
 		await expect(brasil).toHaveAttribute('aria-pressed', 'true');
-		await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'Brasil' })).toBeVisible();
+		await expect(page.getByTestId('map-readout').filter({ hasText: 'Brasil' })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Fora do mapa' })).toBeVisible();
 		await expect(page.getByText('Europe', { exact: false }).first()).toBeVisible();
 		await expect(page.getByText('USSR', { exact: false }).first()).toBeVisible();
@@ -161,7 +205,7 @@ test.describe('pressing map', () => {
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.goto('/disclens/dashboard');
 		await page.locator('ol').getByRole('button', { name: /Alemanha/ }).click();
-		const readout = page.locator('section [aria-live="polite"]').filter({ has: page.locator('span') }).first();
+		const readout = page.getByTestId('map-readout');
 		await expect(readout).toContainText('inclui 1 da Alemanha Oriental');
 		const text = await readout.innerText();
 		expect(text.split('inclui 1 da Alemanha Oriental').length - 1).toBe(1);

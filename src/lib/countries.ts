@@ -303,9 +303,16 @@ export function mapStep(count: number): 0 | 1 | 2 | 3 | 4 | 5 {
 }
 
 /** Localized country name; falls back to the code when Intl.DisplayNames is missing or throws. */
+const displayNames = new Map<string, Intl.DisplayNames>();
+
 export function countryName(a2: string, locale: string): string {
 	try {
-		return new Intl.DisplayNames([locale], { type: 'region' }).of(a2) ?? a2;
+		let dn = displayNames.get(locale);
+		if (!dn) {
+			dn = new Intl.DisplayNames([locale], { type: 'region' });
+			displayNames.set(locale, dn);
+		}
+		return dn.of(a2) ?? a2;
 	} catch {
 		return a2;
 	}

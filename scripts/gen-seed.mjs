@@ -80,7 +80,9 @@ for (let i = 0; i < 60; i++) {
 	releases.push(release(1001 + i, i, opts));
 }
 // Extra releases used only by the "big" user: ids 3001..3070.
-for (let k = 0; k < 70; k++) releases.push(release(3001 + k, 60 + k));
+// Spread some of them over more pressing countries so the "big" user has more than 8 on the map.
+const EXTRA_COUNTRIES = ['Italy', 'Spain', 'Canada', 'Australia', 'Mexico', 'Sweden'];
+for (let k = 0; k < 70; k++) releases.push(release(3001 + k, 60 + k, k < 12 ? { country: EXTRA_COUNTRIES[k % EXTRA_COUNTRIES.length] } : {}));
 // Wantlist releases: ids 2001..2012.
 for (let k = 0; k < 12; k++) releases.push(release(2001 + k, 100 + k, { title: `${ADJ[(k + 5) % 13]} ${NOUN[(k * 2) % 11]} (Want)` }));
 
