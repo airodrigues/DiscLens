@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCollection, getCounts, getFolders, getCollectionValue, getWants } from '../../src/lib/server/db/library';
 import { getSyncState } from '../../src/lib/server/db/sync';
 import { upsertUser } from '../../src/lib/server/db/users';
@@ -102,6 +102,22 @@ describe('full sync against the fixtures', () => {
 		expect(String(rows.results[0].reset_at)).toMatch(/^\d{4}-\d\d-\d\dT/);
 		expect(Math.abs(Date.now() - Date.parse(String(rows.results[0].reset_at)))).toBeLessThan(60_000);
 		expect(rows.results[1]).toMatchObject({ user_id: 9002, enrich_done: 1, snap_day: '2026-11-14', unpriced_done: 1, reset_at: '' });
+	});
+
+	it('reset_at is a fresh clock reading taken when the done batch is built, not the step-lock time', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			const start = Date.now();
+			const client = hooked((path) => {
+				if (path.endsWith('/collection/value')) vi.setSystemTime(start + 5 * 60_000); // time passes while the value is fetched
+			});
+			const steps = await syncToDone(client);
+			expect(steps.at(-1)!.phase).toBe('done');
+			const row = await db.prepare('SELECT reset_at FROM job_state WHERE user_id = ?').bind(user.id).first<{ reset_at: string }>();
+			expect(Date.parse(row!.reset_at)).toBeGreaterThanOrEqual(start + 5 * 60_000);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('reaching done creates the job_state row when there is none, and a step that is not the last leaves it alone', async () => {

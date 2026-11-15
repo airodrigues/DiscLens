@@ -64,7 +64,7 @@ Result keys: `country`, `year`, `format`, `label`, `type`, `genre`, `style`, `id
 `workers/cron` (Worker `disclens-cron`, cron `* * * * *`) runs `runTick` from `src/lib/server/jobs/tick.ts`.
 Every `/releases/{id}?curr_abbr=X` call uses the stored OAuth token of a user who has the release and that
 user's currency (app-key auth ignores `curr_abbr`, see above). Budget per tick: 40 calls (the free plan allows
-about 50 outbound requests per invocation); at most 45 D1 statements per tick at that budget (asserted in the tests).
+about 50 outbound requests per invocation); at most 50 D1 statements per tick at that budget (asserted in the tests).
 
 - `wrangler deploy --dry-run --outdir <tmp>` from `workers/cron`: succeeded, total upload 238 KiB (gzip 17.6 KiB),
   binding `env.DB`. Nothing was uploaded.
@@ -103,7 +103,8 @@ Statements per tick (D1 statements, not Discogs calls; measured with a statement
 | No pending user, minute not divisible by 10 (any number of users) | 1 (the pick) |
 | No pending user, minute divisible by 10 | 2 (pick + backoff prune) |
 | 6 users, 10-minute tick, work in all four priorities (24 calls) | 32 (pick, 24 selections, 7 writes) |
-| Worst case, 6 users, all priorities each, budget 40 | at most 45 (asserted); about 38 by count (1 + 24 + about 13 writes) |
+| 6 users, 10-minute tick, all four priorities each, every user going done with a pending backoff pair (24 calls) | 38 (pick, 24 selections, 6 pending-backoff statements, 7 writes) |
+| Worst case, 6 users, budget 40, second pass included | at most 50 (asserted); by count 1 + at most 30 selections (4 in the first pass, the priorities from the cut-off one on in the second) + 6 pending-backoff statements + about 13 writes |
 
 Every statement binds at most 100 parameters, independent of the number of users (a unit test with 30 token users
 fails any statement over 100). The pick statement binds 5 values.
@@ -123,7 +124,40 @@ Rough rows read per day, an estimate and not a measurement on D1:
 - A due retry costs one extra statement (the earliest backoff still pending among the user's holdings) so that a pair
   that was not yet due is not forgotten; six due users on a slow tick measured 38 statements.
 
-Known limit, closed: a sync that finishes while a tick is running sets `reset_at`; the tick's final upsert keeps the
-flags the sync left for any row whose `reset_at` is later than the tick's start (decided inside the SQL statement).
-A pair that is in backoff when a sync resets the user is not recorded in `retry_at` by the rescan (selections skip
-backed-off pairs); it is picked up when its backoff is over and the user is next scanned for another reason.
+Known limit, closed: a sync that finishes while a tick is running sets `reset_at` (a fresh clock reading taken when its
+`done` batch is built, not the time the step started); the tick's final upsert keeps the flags the sync left for any row
+whose `reset_at` is at or after the tick's start (a tie keeps them; decided inside the SQL statement). What remains is the
+few milliseconds between the sync building its batch and committing it.
+
+Pairs already in `fetch_backoff` (put there by another user, or before a login deleted the `job_state` row, or before
+migration 0007) are skipped by the selections. For every user whose flags go done in a tick, one bounded statement reads
+the earliest pending `retry_after` among that user's holdings in its currency and `retry_at` becomes the earliest of that
+and this tick's own failures, so such a pair is retried when it is due. Budget left after the first pass goes to the users
+whose selection was cut off by their share (second pass, still within the 50-statement bound).
+
+Known scaling limit: a slow tick serves at most 6 users, and there are 144 slow ticks a day, so at most 144 x 6 = 864
+priced user-visits per day. Beyond roughly that many users with pending priced work (snapshots, never priced, stale), a
+user waits more than a day for its turn; the round-robin order keeps it fair but not faster. Raising `USERS_PER_TICK`
+trades against the statement bound above.
+
+EXPLAIN QUERY PLAN of the priority 3 and 4 selections (local D1, `sqlite_autoindex_*` are the primary keys; the
+`fc` column is one more primary-key lookup on `fetch_backoff` per returned row). Both start from the user's own rows
+and reach everything else by primary key; none uses a scan of a whole table:
+
+```
+P3  SEARCH ci USING INDEX sqlite_autoindex_collection_items_1 (user_id=?)
+    CORRELATED SCALAR SUBQUERY 1
+      SEARCH rp USING COVERING INDEX sqlite_autoindex_release_prices_1 (release_id=? AND currency=?)
+    CORRELATED SCALAR SUBQUERY 2
+      SEARCH b USING INDEX sqlite_autoindex_fetch_backoff_1 (release_id=? AND currency=?)
+    USE TEMP B-TREE FOR DISTINCT
+P4  SEARCH ci USING INDEX sqlite_autoindex_collection_items_1 (user_id=?)
+    CORRELATED SCALAR SUBQUERY 1
+      SEARCH b USING INDEX sqlite_autoindex_fetch_backoff_1 (release_id=? AND currency=?)
+    SEARCH rp USING INDEX sqlite_autoindex_release_prices_1 (release_id=? AND currency=?)
+    USE TEMP B-TREE FOR DISTINCT
+    USE TEMP B-TREE FOR ORDER BY
+```
+
+No selection uses `idx_release_prices_checked_at`, so migration 0008 drops it. (The plans were taken on empty tables,
+without `ANALYZE`; the temp B-trees sort only the user's own candidate rows.)

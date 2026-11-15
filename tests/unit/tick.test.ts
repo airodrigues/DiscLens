@@ -550,7 +550,7 @@ function counting() {
 }
 
 describe('budget and logging', () => {
-	it('uses at most 45 D1 statements at budget 40, each binding at most 100 parameters', async () => {
+	it('uses at most 50 D1 statements at budget 40, each binding at most 100 parameters', async () => {
 		await addUser(1, 'BRL');
 		await addUser(2, 'EUR');
 		for (let i = 1; i <= 60; i++) {
@@ -561,7 +561,7 @@ describe('budget and logging', () => {
 		const c = counting();
 		const r = await run(fakeFetch(), 40, c.db);
 		expect(r.enriched).toBe(40);
-		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.prepares).toBeLessThanOrEqual(50);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
 
@@ -799,7 +799,7 @@ describe('backoff for failing fetches', () => {
 		}
 		const c = counting();
 		await run(fakeFetch(() => ({ status: 500 })), 40, c.db);
-		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.prepares).toBeLessThanOrEqual(50);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff')).toBe(40);
 	});
@@ -979,7 +979,7 @@ async function manyUsers(from: number, n: number) {
 const calledBy = (f: ReturnType<typeof fakeFetch>, user: number) => f.calls.filter((c) => c.token === `tok-${user}`).length;
 
 describe('bounds of a tick', () => {
-	it('worst case (6 users, slow tick, all four priorities each) stays within 45 statements and 100 parameters', async () => {
+	it('worst case (6 users, slow tick, all four priorities each) stays within 50 statements and 100 parameters', async () => {
 		await manyUsers(1, 6);
 		for (let u = 1; u <= 6; u++) {
 			const base = u * 10;
@@ -998,7 +998,7 @@ describe('bounds of a tick', () => {
 		const r = await run(f, 40, c.db);
 		expect(f.calls).toHaveLength(24);
 		expect(r).toEqual({ enriched: 6, priced: 24, stoppedBy: 'empty' });
-		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.prepares).toBeLessThanOrEqual(50);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
 
@@ -1063,7 +1063,7 @@ describe('fairness between users with very different backlogs', () => {
 		const r = await run(f, 40, c.db);
 		expect(r.stoppedBy).toBe('budget');
 		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
-		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.prepares).toBeLessThanOrEqual(50);
 	});
 
 	it('priority 2: 5000 wants for one user and 10 for each of five others, on a slow tick', async () => {
@@ -1083,7 +1083,7 @@ describe('fairness between users with very different backlogs', () => {
 		const f = fakeFetch();
 		await run(f, 40, c.db);
 		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
-		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.prepares).toBeLessThanOrEqual(50);
 	});
 
 	it('priority 4: 5000 stale prices for one user and 10 for each of five others (priorities 1 to 3 empty)', async () => {
@@ -1094,7 +1094,7 @@ describe('fairness between users with very different backlogs', () => {
 		const f = fakeFetch();
 		await run(f, 40, c.db);
 		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
-		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.prepares).toBeLessThanOrEqual(50);
 	});
 
 	it('round-robin: with 20 users having pending work, every user is served within 4 ticks (6 per tick)', async () => {
@@ -1275,6 +1275,9 @@ describe('targeted retry of backed-off pairs', () => {
 		await addUser(1, 'BRL');
 		await addRelease(1);
 		await owns(1, 1);
+		await addRelease(2, ago(1));
+		await owns(1, 2);
+		await setBackoff(2, 1, '2026-11-14T12:30:00.000Z'); // the pair that retry_at stands for
 		await db.prepare("INSERT INTO job_state (user_id, retry_at) VALUES (1, '2026-11-14T12:30:00.000Z')").run();
 		await run(fakeFetch(() => ({ status: 503 })), 40, db, t0);
 		expect((await jobState(1))!.retry_at).toBe('2026-11-14T12:30:00.000Z');
@@ -1319,7 +1322,7 @@ describe('targeted retry of backed-off pairs', () => {
 		expect((await jobState(1))!.retry_at).toBeNull();
 	});
 
-	it('six due users on a slow tick stay within 45 statements and 100 parameters', async () => {
+	it('six due users on a slow tick stay within 50 statements and 100 parameters', async () => {
 		await manyUsers(1, 6);
 		for (let u = 1; u <= 6; u++) {
 			const base = u * 10;
@@ -1339,7 +1342,7 @@ describe('targeted retry of backed-off pairs', () => {
 		const f = fakeFetch();
 		await run(f, 40, c.db);
 		expect(f.calls).toHaveLength(24);
-		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.prepares).toBeLessThanOrEqual(50);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
 
@@ -1575,5 +1578,196 @@ describe('pruning old backoff rows', () => {
 		await setBackoff(1, 5, '2026-10-01T00:00:00.000Z');
 		await run(fakeFetch(), 40, strictDb, at('2026-11-14T12:07:00.000Z'));
 		expect(await count('SELECT COUNT(*) AS n FROM fetch_backoff')).toBe(1);
+	});
+});
+
+const snapshotRow = (releaseId: number, currency: string) =>
+	db
+		.prepare('SELECT lowest_price, num_for_sale FROM price_snapshots WHERE release_id = ? AND currency = ? AND day = ?')
+		.bind(releaseId, currency, TODAY)
+		.first<{ lowest_price: number; num_for_sale: number }>();
+
+describe('fix round 4', () => {
+	const slowAt = at('2026-11-14T12:10:00.000Z');
+	const hooked = (f: ReturnType<typeof fakeFetch>, before: () => Promise<unknown>) =>
+		((async (input: string | URL | Request, init?: RequestInit) => {
+			await before();
+			return f.fetch(input, init);
+		}) as typeof fetch);
+
+	describe('a rate stop on the last row of a selection leaves the flag not done', () => {
+		for (const how of ['429', 'low remaining'] as const) {
+			const answer = (): Reply => (how === '429' ? { status: 429 } : { remaining: 3 });
+			it(`priority 1, ${how}`, async () => {
+				await addUser(1, 'BRL');
+				for (const i of [1, 2]) {
+					await addRelease(i);
+					await owns(1, i);
+				}
+				await run(fakeFetch((_c, n) => (n >= 2 ? answer() : undefined)), 40, db, NOW);
+				expect((await jobState(1))!.enrich_done).toBe(0);
+			});
+			it(`priority 2, ${how}`, async () => {
+				await addUser(1, 'BRL');
+				await addRelease(1, ago(2));
+				await wants(1, 1);
+				await run(fakeFetch(answer), 40, db, slowAt);
+				expect((await jobState(1))!.snap_day).toBe('');
+			});
+			it(`priority 3, ${how}`, async () => {
+				await addUser(1, 'BRL');
+				await addRelease(1, ago(2));
+				await owns(1, 1);
+				await run(fakeFetch(answer), 40, db, slowAt);
+				expect((await jobState(1))!.unpriced_done).toBe(0);
+			});
+			it(`priority 4, ${how}`, async () => {
+				await addUser(1, 'BRL');
+				await addRelease(1, ago(2));
+				await owns(1, 1);
+				await price(1, 'BRL', ago(10));
+				await run(fakeFetch(answer), 40, db, slowAt);
+				expect((await jobState(1))!.stale_day).toBe('');
+			});
+		}
+	});
+
+	describe('a want snapshot is not lost to the in-tick attempted set', () => {
+		it('user B fetched the pair in priority 3: user A still gets today snapshot from that fetch, with no second call', async () => {
+			await addUser(1, 'BRL'); // served first
+			await addUser(2, 'BRL');
+			await addRelease(7, ago(2));
+			await owns(1, 7);
+			await wants(2, 7);
+			const f = fakeFetch();
+			await run(f, 40, db, slowAt);
+			expect(f.calls).toHaveLength(1);
+			expect(await snapshotRow(7, 'BRL')).toEqual({ lowest_price: 0.7, num_for_sale: 3 });
+			expect((await jobState(2))!.snap_day).toBe(TODAY);
+		});
+
+		it('the pair failed with backoff for the other user: it counts as a failure for A too (retry_at)', async () => {
+			await addUser(1, 'BRL');
+			await addUser(2, 'BRL');
+			await addRelease(7, ago(2));
+			await owns(1, 7);
+			await wants(2, 7);
+			const f = fakeFetch(() => ({ status: 503 }));
+			await run(f, 40, db, slowAt);
+			expect(f.calls).toHaveLength(1);
+			expect(await snapshotRow(7, 'BRL')).toBeNull();
+			expect((await jobState(2))!.retry_at).toBe('2026-11-14T13:10:00.000Z');
+		});
+
+		it('priority 1 on a wanted release already fetched by another user in this tick writes its snapshot and enrichment', async () => {
+			await addUser(1, 'BRL');
+			await addUser(2, 'BRL');
+			await addRelease(7);
+			await owns(1, 7);
+			await wants(2, 7);
+			const f = fakeFetch();
+			const r = await run(f, 40, db, NOW);
+			expect(f.calls).toHaveLength(1);
+			expect(r.enriched).toBe(1);
+			expect(await snapshotRow(7, 'BRL')).toEqual({ lowest_price: 0.7, num_for_sale: 3 });
+			expect(await enrichedCount()).toBe(1);
+		});
+	});
+
+	describe('backed-off pairs are not lost when flags go done', () => {
+		it('a pair put in backoff earlier: the user ends done with retry_at = its retry_after, and is retried then', async () => {
+			await addUser(1, 'BRL');
+			await addRelease(7);
+			await owns(1, 7);
+			await setBackoff(7, 1, '2026-11-14T18:00:00.000Z');
+			const f = fakeFetch();
+			await run(f, 40, db, NOW);
+			expect(f.calls).toHaveLength(0);
+			expect(await jobState(1)).toMatchObject({ enrich_done: 1, retry_at: '2026-11-14T18:00:00.000Z' });
+			await run(f, 40, db, at('2026-11-14T18:01:00.000Z'));
+			expect(f.calls.map((c) => c.id)).toEqual([7]);
+			expect(await enrichedCount()).toBe(1);
+		});
+
+		it('takes the earliest of the stored pair and the failures of this tick', async () => {
+			await addUser(1, 'BRL');
+			await addRelease(7);
+			await owns(1, 7);
+			await addRelease(8);
+			await owns(1, 8);
+			await setBackoff(7, 1, '2026-11-14T12:30:00.000Z');
+			await run(fakeFetch(() => ({ status: 503 })), 40, db, NOW);
+			expect((await jobState(1))!.retry_at).toBe('2026-11-14T12:30:00.000Z');
+		});
+
+		it('six users going done with pending pairs stay within 50 statements and 100 parameters', async () => {
+			await manyUsers(1, 6);
+			for (let u = 1; u <= 6; u++) {
+				const base = u * 10;
+				await addRelease(base + 1);
+				await owns(u, base + 1);
+				await addRelease(base + 2, ago(2));
+				await wants(u, base + 2);
+				await addRelease(base + 3, ago(2));
+				await owns(u, base + 3);
+				await addRelease(base + 4, ago(2));
+				await owns(u, base + 4);
+				await price(base + 4, u % 2 ? 'BRL' : 'EUR', ago(10));
+				await addRelease(base + 5, ago(2));
+				await owns(u, base + 5);
+				await setBackoff(base + 5, 1, '2026-11-14T18:00:00.000Z', u % 2 ? 'BRL' : 'EUR');
+			}
+			const c = counting();
+			const f = fakeFetch();
+			await run(f, 40, c.db, slowAt);
+			expect(f.calls).toHaveLength(24);
+			for (let u = 1; u <= 6; u++) expect((await jobState(u))!.retry_at).toBe('2026-11-14T18:00:00.000Z');
+			expect(c.stats.sqls.filter((q) => q.includes('MIN(b.retry_after)'))).toHaveLength(6);
+			expect(c.stats.prepares).toBeLessThanOrEqual(50);
+			expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
+		});
+	});
+
+	describe('reset_at race', () => {
+		it('a reset stamped exactly at the tick start (a tie) does not let the tick set done flags', async () => {
+			await addUser(1, 'BRL');
+			await addRelease(1);
+			await owns(1, 1);
+			await db.prepare("INSERT INTO job_state (user_id, reset_at) VALUES (1, '2026-11-14T12:10:00.000Z')").run();
+			await run(fakeFetch(), 40, db, slowAt);
+			expect(await jobState(1)).toMatchObject({ enrich_done: 0, unpriced_done: 0, snap_day: '' });
+		});
+	});
+
+	describe('budget left over', () => {
+		it('a second pass gives the unused budget to users whose selection was cut off by their share', async () => {
+			await manyUsers(1, 3);
+			await bulk(1, 1000, 100);
+			await bulk(2, 2000, 3);
+			await bulk(3, 3000, 3);
+			const c = counting();
+			const f = fakeFetch();
+			const r = await run(f, 40, c.db);
+			expect([calledBy(f, 1), calledBy(f, 2), calledBy(f, 3)]).toEqual([34, 3, 3]);
+			expect(r.stoppedBy).toBe('budget');
+			expect(c.stats.prepares).toBeLessThanOrEqual(50);
+			expect(await jobState(1)).toMatchObject({ enrich_done: 0 });
+			expect(await enrichedCount()).toBe(40);
+		});
+	});
+
+	describe('a late 401', () => {
+		it('does not write auth_failed_at for a user whose token changed (login) during the tick', async () => {
+			await addUser(1, 'BRL');
+			await addRelease(1);
+			await owns(1, 1);
+			const f = fakeFetch(() => ({ status: 401 }));
+			const hook = hooked(f, async () => {
+				await db.prepare("UPDATE users SET token_enc = 'fresh-token' WHERE id = 1").run();
+				await db.prepare('DELETE FROM job_state WHERE user_id = 1').run();
+			});
+			await runTick({ ...tickEnv, DB: strictDb }, NOW, 40, { fetch: hook, sleep: async () => {} });
+			expect((await jobState(1))?.auth_failed_at ?? null).toBeNull();
+		});
 	});
 });

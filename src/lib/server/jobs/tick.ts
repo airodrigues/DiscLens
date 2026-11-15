@@ -51,7 +51,7 @@ const MARK_PER_STATEMENT = 90;
 const PRICES_PER_STATEMENT = 18; // 5 params per row
 const BACKOFF_PER_STATEMENT = 30; // 3 params per row + 1
 const CLEAR_PER_STATEMENT = 45; // 2 params per row
-const STATE_PER_STATEMENT = 11; // 8 params per row + 1
+const STATE_PER_STATEMENT = 9; // 10 params per row + 1
 
 /** 1 enrichment, 2 daily want snapshots, 3 collection releases never priced, 4 stale collection prices. */
 type Phase = 1 | 2 | 3 | 4;
@@ -76,6 +76,8 @@ interface PickedUser {
 /** What the tick decided for one served user: the row written back to job_state. */
 interface UserState {
 	id: number;
+	/** The token the tick picked the user with: a 401 is recorded only while the stored token is still this one. */
+	tokenEnc: string;
 	enrichDone: boolean;
 	snapDay: string;
 	unpricedDone: boolean;
@@ -107,7 +109,7 @@ const failCount = (release: string) =>
 	`COALESCE((SELECT b2.fail_count FROM fetch_backoff b2 WHERE b2.release_id = ${release} AND b2.currency = ?2), 0) AS fc`;
 
 /**
- * Step 1: the users to serve in this tick, with their stored state. One statement with four bound parameters
+ * Step 1: the users to serve in this tick, with their stored state. One statement with five bound parameters
  * (the 24-hour cutoff for auth failures, the slow flag, today, the limit, now), however many users exist. A user
  * is a candidate when it has a token, did not fail authorization lately, and may have work: enrichment not known
  * to be finished; on slow ticks, the snapshot / never-priced / stale passes not finished; or a backoff retry that
@@ -298,21 +300,22 @@ class Writes {
 			);
 		}
 		// One multi-row upsert of the served users' state. auth_failed_at is null for a user that was served
-		// without a failure (it was null or older than 24 hours), which clears an old failure. A row whose stored
-		// reset_at is later than this tick's start was reset by a sync while the tick ran: it keeps the flags the
+		// without a failure (it was null or older than 24 hours), which clears an old failure (a failure is written only while users.token_enc is still the token the tick picked: a
+		// login during the tick replaced it). A row whose stored
+		// reset_at is at or after this tick's start (a tie counts) was reset by a sync while the tick ran: it keeps the flags the
 		// sync left (decided inside the statement, not by a read) and only takes served_at; its retry_at is the
 		// earlier of the stored and the new one.
 		for (const rows of chunks(this.states, STATE_PER_STATEMENT)) {
-			const start = `?${rows.length * 8 + 1}`;
-			const keep = (col: string) => `${col} = CASE WHEN job_state.reset_at > ${start} THEN job_state.${col} ELSE excluded.${col} END`;
+			const start = `?${rows.length * 10 + 1}`;
+			const keep = (col: string) => `${col} = CASE WHEN job_state.reset_at >= ${start} THEN job_state.${col} ELSE excluded.${col} END`;
 			out.push(
 				db
 					.prepare(
 						`INSERT INTO job_state (user_id, served_at, enrich_done, snap_day, unpriced_done, stale_day, retry_at, auth_failed_at)
-						 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?, ?)')}
+						 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?, CASE WHEN (SELECT token_enc FROM users WHERE id = ?) = ? THEN ? ELSE NULL END)')}
 						 ON CONFLICT(user_id) DO UPDATE SET served_at = excluded.served_at, ${keep('enrich_done')}, ${keep('snap_day')},
 						   ${keep('unpriced_done')}, ${keep('stale_day')},
-						   retry_at = CASE WHEN job_state.reset_at > ${start}
+						   retry_at = CASE WHEN job_state.reset_at >= ${start}
 						     THEN MIN(COALESCE(job_state.retry_at, excluded.retry_at), COALESCE(excluded.retry_at, job_state.retry_at))
 						     ELSE excluded.retry_at END,
 						   auth_failed_at = excluded.auth_failed_at`
@@ -326,6 +329,8 @@ class Writes {
 							r.unpricedDone ? 1 : 0,
 							r.staleDay,
 							r.retryAt,
+							r.id,
+							r.tokenEnc,
 							r.authFailed ? checkedAt : null
 						]),
 						checkedAt
@@ -353,15 +358,23 @@ function pruneBackoff(db: D1Database, now: Date) {
  *    A selection that comes back short (fewer rows than the limit it was asked for) and was fully worked off
  *    marks that kind of work as done in job_state, so the user's holdings are not scanned again until the
  *    flag is reset: by a finished sync, a login, or a due retry (below).
- * 4. Everything is written in batched multi-row statements at the end, job_state included.
+ *    A selection only counts as complete when every row it returned was attempted and the tick was not cut off
+ *    (rate) during or before it. A pair another user already fetched in this tick is not fetched again: its
+ *    outcome (price, settled, or failure) is reused for this user.
+ * 4. Budget left after the first pass goes to the users whose selection was cut off by their share (a second
+ *    pass from the priority where they were cut off).
+ * 5. Everything is written in batched multi-row statements at the end, job_state included.
  *
  * Retry of backed-off pairs: a pair that failed is left out of every selection until its retry_after, so the
  * selection that ran meanwhile could not see it and the user's flags may be done. The tick therefore stores in
  * `job_state.retry_at` the earliest retry_after of the pairs that failed while serving the user; the pick query
  * brings the user back when it is due, with all its flags treated as not done for that tick, and the flags are
- * rewritten from what the tick finds. Users without a due retry_at are never rescanned by this mechanism, and
- * there is no periodic reset. A finished sync sets `reset_at`; the end-of-tick upsert never writes "done" flags
- * over a reset that landed after the tick started.
+ * rewritten from what the tick finds. Every user whose flags go done in a tick also gets one statement for the
+ * earliest pending backoff among its holdings in its currency (pairs another user put in backoff, or that were
+ * there before a login or migration, are skipped by the selections), and retry_at is the earliest of that and
+ * this tick's own failures. Users without a due retry_at are never rescanned by this mechanism, and
+ * there is no periodic reset. A finished sync sets `reset_at` (a fresh clock reading when its `done` batch is built);
+ * the end-of-tick upsert never writes "done" flags over a reset stamped at or after the tick's start.
  *
  * Never throws; failures are counted and logged as codes only.
  */
@@ -408,13 +421,24 @@ export async function runTick(
 		return { enriched: 0, priced: 0, stoppedBy: 'empty' };
 	}
 
-	/** Serves one user with up to `allowance` calls; returns how many it used. */
-	async function serve(user: PickedUser, allowance: number): Promise<number> {
+	/** What a fetch of one (release, currency) pair came to in this tick; other users of the same currency reuse it. */
+	type Outcome =
+		| { kind: 'ok'; price: PriceRow; country: string | null }
+		| { kind: 'gone'; price: PriceRow }
+		| { kind: 'fail'; retryAfter: string };
+	const outcomes = new Map<string, Outcome>();
+	/** Releases that got their enrichment written (or marked) in this tick, so a reuse does not count them twice. */
+	const enrichedIds = new Set<number>();
+	const earliest = (...xs: (string | null)[]) => xs.filter((x): x is string => x !== null).sort()[0] ?? null;
+
+	/** Serving of one user, in one or two passes (a second pass spends budget that was left over). */
+	function makeServer(user: PickedUser) {
 		// A due retry: every flag counts as not done, so this tick looks again at what it can now fetch. Off the
 		// slow ticks only priority 1 runs; the other flags stay not done and retry_at stays due until a slow tick.
 		const due = user.retry_at !== null && user.retry_at <= checkedAt && (slow || user.served_at < user.retry_at);
 		const state: UserState = {
 			id: user.id,
+			tokenEnc: user.token_enc,
 			enrichDone: !due && !!user.enrich_done,
 			snapDay: due ? '' : user.snap_day,
 			unpricedDone: !due && !!user.unpriced_done,
@@ -422,22 +446,49 @@ export async function runTick(
 			retryAt: user.retry_at,
 			authFailed: false
 		};
+		const was = { enrich: state.enrichDone, snap: state.snapDay, unpriced: state.unpricedDone, stale: state.staleDay };
 		let newRetry: string | null = null;
 		writes.states.push(state);
-		let left = allowance;
+		let left = 0;
+		/** First priority that a pass could not finish for lack of allowance; null = none. */
+		let cutFrom: Phase | null = null;
 		let client: DiscogsClient | undefined;
+
+		const noteRetry = (retryAfter: string) => {
+			if (newRetry === null || retryAfter < newRetry) newRetry = retryAfter;
+		};
 
 		/** A backoff failure for the pair: written at the end, and the user's retry_at remembers when it is due (same delay as the SQL upsert). */
 		function backOff(c: Candidate) {
 			writes.addFailure(c.release_id, user.currency);
-			const hours = Math.min(MAX_BACKOFF_HOURS, 2 ** Math.min(c.fc ?? 0, 10));
+			const hours = Math.min(MAX_BACKOFF_HOURS, 2 ** Math.min(c.fc, 10));
 			const retryAfter = new Date(now.getTime() + hours * HOUR_MS).toISOString();
-			if (newRetry === null || retryAfter < newRetry) newRetry = retryAfter;
+			outcomes.set(`${c.release_id}:${user.currency}`, { kind: 'fail', retryAfter });
+			noteRetry(retryAfter);
+		}
+
+		/** The pair was already fetched in this tick: use that outcome instead of fetching again. */
+		function reuse(c: Candidate, phase: Phase, o: Outcome) {
+			if (o.kind === 'fail') {
+				noteRetry(o.retryAfter); // a failure for this user too
+				return;
+			}
+			if (phase === 1 && !enrichedIds.has(c.release_id)) {
+				enrichedIds.add(c.release_id);
+				if (o.kind === 'ok') writes.enrich.push({ id: c.release_id, country: o.country });
+				else writes.marked.push(c.release_id);
+				enriched++;
+			}
+			if (phase === 2 || (phase === 1 && !!c.wanted)) writes.snapshots.set(`${c.release_id}:${user.currency}`, o.price);
 		}
 
 		/** Runs one priority; true when its selection came back short and every row of it was worked off. */
 		async function runPhase(phase: Phase): Promise<boolean> {
-			if (left <= 0 || stop || state.authFailed) return false;
+			if (stop || state.authFailed) return false;
+			if (left <= 0) {
+				cutFrom ??= phase;
+				return false;
+			}
 			// Pairs already fetched in this tick are skipped, so they are asked for on top of the limit; a
 			// selection is short only against the limit it was really asked for.
 			let skippable = 0;
@@ -453,9 +504,15 @@ export async function runTick(
 			let complete = true;
 			for (const c of rows) {
 				const key = `${c.release_id}:${user.currency}`;
-				if (attempted.has(key)) continue;
+				if (attempted.has(key)) {
+					const prior = outcomes.get(key);
+					if (prior) reuse(c, phase, prior);
+					else complete = false; // attempted but cut off by the rate stop: not worked off
+					continue;
+				}
 				if (left <= 0 || stop || state.authFailed) {
 					complete = false;
+					cutFrom ??= left <= 0 ? phase : null;
 					break;
 				}
 				if (!client) {
@@ -481,20 +538,20 @@ export async function runTick(
 					} else {
 						// A valid body without price fields means "none for sale".
 						const country = typeof data.country === 'string' && data.country ? data.country : null;
+						const row: PriceRow = {
+							...empty,
+							lowestPrice: typeof data.lowest_price === 'number' ? data.lowest_price : null,
+							numForSale: typeof data.num_for_sale === 'number' ? data.num_for_sale : 0
+						};
 						priced++;
 						if (phase === 1) {
 							writes.enrich.push({ id: c.release_id, country });
+							enrichedIds.add(c.release_id);
 							enriched++;
 						}
 						// A wanted release also gets today's snapshot, so the same pair is not fetched again today.
-						writes.addPrice(
-							{
-								...empty,
-								lowestPrice: typeof data.lowest_price === 'number' ? data.lowest_price : null,
-								numForSale: typeof data.num_for_sale === 'number' ? data.num_for_sale : 0
-							},
-							phase === 2 || (phase === 1 && !!c.wanted)
-						);
+						writes.addPrice(row, phase === 2 || (phase === 1 && !!c.wanted));
+						outcomes.set(key, { kind: 'ok', price: row, country });
 					}
 					const known = rate.limit !== 0 || rate.used !== 0 || rate.remaining !== 0;
 					if (known && rate.remaining < RATE_FLOOR) stop = 'rate';
@@ -514,8 +571,12 @@ export async function runTick(
 						// snapshot when it is wanted), or it would be fetched again every tick.
 						fail(String(status));
 						writes.marked.push(c.release_id);
-						if (phase === 1) enriched++;
+						if (phase === 1) {
+							enrichedIds.add(c.release_id);
+							enriched++;
+						}
 						writes.addPrice(empty, phase === 2 || (phase === 1 && !!c.wanted));
+						outcomes.set(key, { kind: 'gone', price: empty });
 					} else {
 						// 5xx, network error or any other 4xx (403, 400...): back this pair off, write nothing.
 						fail(status ? String(status) : 'net');
@@ -523,46 +584,88 @@ export async function runTick(
 					}
 				}
 			}
-			return complete && rows.length < asked;
+			// Short and fully worked off, and the tick was not cut off (rate) during or before it.
+			const short = rows.length < asked;
+			if (!short && left <= 0 && complete && !stop) cutFrom ??= phase;
+			return complete && short && !stop && !state.authFailed;
 		}
 
-		if (!state.enrichDone && (await runPhase(1))) state.enrichDone = true;
-		if (slow) {
-			if (state.snapDay !== day && (await runPhase(2))) state.snapDay = day;
-			if (!state.unpricedDone && (await runPhase(3))) state.unpricedDone = true;
-			if (state.staleDay !== day && (await runPhase(4))) state.staleDay = day;
-		}
-		// retry_at: see the header comment. A due retry on a slow tick has re-evaluated everything, so it is
-		// recomputed; the leftover query finds pairs still in backoff that were not yet due.
-		const earliest = (...xs: (string | null)[]) => xs.filter((x): x is string => x !== null).sort()[0] ?? null;
-		if (due && slow && !state.authFailed) {
-			let leftover: string | null = null;
-			try {
-				leftover = await pendingBackoff(db, user, checkedAt);
-			} catch {
-				console.error(`${LOG} d1_error=retry`);
+		return {
+			get cutFrom() {
+				return cutFrom;
+			},
+			/** Spends up to `allowance` calls from priority `from` on; returns how many it used. */
+			async run(allowance: number, from: Phase): Promise<number> {
+				left = allowance;
+				cutFrom = null;
+				if (from <= 1 && !state.enrichDone && (await runPhase(1))) state.enrichDone = true;
+				if (slow) {
+					if (from <= 2 && state.snapDay !== day && (await runPhase(2))) state.snapDay = day;
+					if (from <= 3 && !state.unpricedDone && (await runPhase(3))) state.unpricedDone = true;
+					if (from <= 4 && state.staleDay !== day && (await runPhase(4))) state.staleDay = day;
+				}
+				return allowance - left;
+			},
+			/**
+			 * Decides retry_at (see the header comment). A due retry on a slow tick has re-evaluated everything,
+			 * and a user whose flags just went done may have pairs in backoff that the selections skipped (put
+			 * there by another user, or before a login or a migration): both recompute it from the earliest
+			 * pending backoff among the user's holdings, one bounded statement.
+			 */
+			async finish() {
+				const becameDone =
+					(!was.enrich && state.enrichDone) ||
+					(was.snap !== day && state.snapDay === day) ||
+					(!was.unpriced && state.unpricedDone) ||
+					(was.stale !== day && state.staleDay === day);
+				const waiting = user.retry_at !== null && user.retry_at <= checkedAt; // due, or waiting for a slow tick
+				if (!state.authFailed && ((due && slow) || (becameDone && !waiting))) {
+					let pending: string | null;
+					try {
+						pending = await pendingBackoff(db, user, checkedAt);
+					} catch {
+						console.error(`${LOG} d1_error=retry`);
+						pending = due ? null : user.retry_at;
+					}
+					state.retryAt = earliest(newRetry, pending);
+				} else if (due) {
+					state.retryAt = newRetry ?? user.retry_at; // off a slow tick: stays due until the slow tick re-evaluates
+				} else if (waiting) {
+					state.retryAt = user.retry_at; // already handled on a non-slow tick, waiting for a slow one
+				} else {
+					state.retryAt = earliest(user.retry_at, newRetry);
+				}
+				if (state.authFailed) authFailed.add(user.id);
 			}
-			state.retryAt = earliest(newRetry, leftover);
-		} else if (due) {
-			state.retryAt = newRetry ?? user.retry_at; // off a slow tick: stays due until the slow tick re-evaluates
-		} else if (user.retry_at !== null && user.retry_at <= checkedAt) {
-			state.retryAt = user.retry_at; // already handled on a non-slow tick, waiting for a slow one
-		} else {
-			state.retryAt = earliest(user.retry_at, newRetry);
-		}
-		if (state.authFailed) authFailed.add(user.id);
-		return allowance - left;
+		};
 	}
 
 	// Step 2: equal shares, the remainder to the first users, unused shares carried forward.
 	const shares = picked.map((_, i) => Math.floor(remaining / picked.length) + (i < remaining % picked.length ? 1 : 0));
+	const servers: ReturnType<typeof makeServer>[] = [];
 	let pool = 0;
 	for (let i = 0; i < picked.length; i++) {
 		if (stop) break;
 		const allowance = Math.min(shares[i] + pool, remaining);
 		if (allowance <= 0) continue; // not reached by the budget: not marked as served, it goes first next time
-		pool = allowance - (await serve(picked[i], allowance));
+		const server = makeServer(picked[i]);
+		servers.push(server);
+		pool = allowance - (await server.run(allowance, 1));
 	}
+	// Second pass: budget that is left goes to the users whose selection was cut off by their share, from the
+	// priority where they were cut off (earlier priorities are already decided).
+	const cut = servers.filter((s) => s.cutFrom !== null);
+	if (!stop && remaining > 0 && cut.length > 0) {
+		const spare = remaining;
+		pool = 0;
+		for (let j = 0; j < cut.length; j++) {
+			if (stop || remaining <= 0) break;
+			const allowance = Math.min(Math.floor(spare / cut.length) + (j < spare % cut.length ? 1 : 0) + pool, remaining);
+			if (allowance <= 0) continue;
+			pool = allowance - (await cut[j].run(allowance, cut[j].cutFrom!));
+		}
+	}
+	for (const server of servers) await server.finish();
 
 	try {
 		const statements = writes.statements(db, now, day, slow);
