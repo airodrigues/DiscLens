@@ -20,14 +20,15 @@ export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'cur
 		loadDeals(db, user, today, DEALS_PREVIEW),
 		getRandomItem(db, user.id)
 	]);
-	// Users whose badge was never computed (accounts from before the feature) get it once, here.
+	// Users whose badge was never computed (accounts from before the feature) get it once, here, but only after a
+	// completed sync: during a first sync the collection is still partial.
 	let badgeRow = facets.badge;
-	if (badgeRow && badgeRow.badge_at === null && facets.total > 0) {
+	if (badgeRow && badgeRow.badge_at === null && badgeRow.last_sync_at !== null && facets.total > 0) {
 		const [, fresh] = await db.batch([
 			badgeUpdateStatement(db, user.id),
 			db.prepare(`SELECT ${BADGE_COLUMNS}, badge_at FROM users WHERE id = ?`).bind(user.id)
 		]);
-		badgeRow = (fresh.results[0] as unknown as BadgeRow & { badge_at: string | null }) ?? badgeRow;
+		badgeRow = (fresh.results[0] as unknown as typeof badgeRow) ?? badgeRow;
 	}
 	// Total per decade, summed from the decade x genre rows (they arrive ordered by decade).
 	const perDecade: Array<{ decade: number; n: number }> = [];

@@ -46,6 +46,7 @@ export function badgeUpdateStatement(
 			badge_genre = CASE WHEN (SELECT n FROM withGenre) >= ${BADGE_MIN} THEN (SELECT label FROM top) END,
 			badge_count = CASE WHEN (SELECT n FROM withGenre) >= ${BADGE_MIN} THEN (SELECT n FROM top) END,
 			badge_total = CASE WHEN (SELECT n FROM withGenre) >= ${BADGE_MIN} THEN (SELECT COUNT(*) FROM collection_items WHERE user_id = ?1) END,
+			-- json_group_array keeps the order of its ordered subquery (SQLite aggregates in row order)
 			badge_styles = CASE WHEN (SELECT n FROM withGenre) >= ${BADGE_MIN}
 				THEN (SELECT json_group_array(label) FROM (SELECT label FROM sc ORDER BY n DESC, label)) END,
 			badge_seen_genre = CASE WHEN (SELECT n FROM withGenre) >= ${BADGE_MIN} THEN badge_seen_genre END,

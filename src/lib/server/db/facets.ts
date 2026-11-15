@@ -103,7 +103,7 @@ export interface DashboardFacets {
 	labels: CountRow[];
 	value: CollectionValue | null;
 	/** The user's badge columns and when they were computed (null = never). */
-	badge: (BadgeRow & { badge_at: string | null }) | null;
+	badge: (BadgeRow & { badge_at: string | null; last_sync_at: string | null }) | null;
 }
 
 /** Everything the dashboard counts, plus the collection value, in one D1 round trip. */
@@ -125,7 +125,7 @@ export async function getDashboardFacets(
 		s.artists,
 		s.labels,
 		db.prepare('SELECT minimum, median, maximum FROM collection_value WHERE user_id = ?').bind(userId),
-		db.prepare('SELECT badge_genre, badge_count, badge_total, badge_styles, badge_seen_genre, badge_at FROM users WHERE id = ?').bind(userId)
+		db.prepare('SELECT badge_genre, badge_count, badge_total, badge_styles, badge_seen_genre, badge_at, last_sync_at FROM users WHERE id = ?').bind(userId)
 	]);
 	const t = totals.results[0] as { total: number; unknown_year: number; unknown_country: number; unknown_genre: number };
 	return {

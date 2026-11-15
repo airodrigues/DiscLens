@@ -147,6 +147,15 @@ describe('shell data', () => {
 });
 
 describe('lazy compute in the dashboard', () => {
+	it('does not compute while the user has never completed a sync (partial collection)', async () => {
+		await db.prepare('UPDATE users SET badge_genre = NULL, badge_count = NULL, badge_total = NULL, badge_styles = NULL, badge_at = NULL, last_sync_at = NULL WHERE id = 5').run();
+		const d = await loadDashboard(db, { id: 5, currency: 'USD' }, today);
+		expect(d.badge.badge).toBeNull();
+		expect((await row(5)).badge_at).toBeNull();
+		await db.prepare("UPDATE users SET last_sync_at = '2026-01-01T00:00:00Z' WHERE id = 5").run();
+		expect((await loadDashboard(db, { id: 5, currency: 'USD' }, today)).badge.badge).toMatchObject({ genre: 'Jazz' });
+	});
+
 	it('computes once when badge_at is NULL and the collection is not empty, and not again', async () => {
 		await db
 			.prepare('UPDATE users SET badge_genre = NULL, badge_count = NULL, badge_total = NULL, badge_styles = NULL, badge_at = NULL, badge_seen_genre = NULL WHERE id = 3')
