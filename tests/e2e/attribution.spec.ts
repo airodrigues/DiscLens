@@ -59,7 +59,12 @@ test('Garimpo secondary rows have a sibling Discogs link and no link sits inside
 	for (let i = 0; i < n; i++) {
 		await expect(rows.nth(i).locator(':scope > a[href*="/release/"]')).toHaveCount(1);
 	}
-	await expect(versions.locator('button a')).toHaveCount(0);
+	const list = page.getByTestId('result-list').locator('li');
+	expect(await list.count()).toBeGreaterThan(0);
+	for (let i = 0; i < (await list.count()); i++) {
+		await expect(list.nth(i).locator(':scope > a[href*="/release/"]')).toHaveCount(1);
+	}
+	await expect(page.locator('main button a')).toHaveCount(0);
 	expect(await noHScroll(page)).toBe(true);
 });
 

@@ -172,6 +172,13 @@ test.describe('installable app and offline Garimpo (seed user 1)', () => {
 		await expect(page.getByTestId('main-result')).toContainText('Golden Orchestra');
 		await expect(page.getByTestId('offline-price')).toHaveText('Sem conexão — preço indisponível.');
 		await expect(page.getByTestId('main-price')).toHaveCount(0);
+		// Offline attribution: the main result and every other row link to the release on Discogs.
+		await expect(page.getByTestId('main-result').locator('a[href*="/release/"]')).toHaveCount(1);
+		const offlineRows = page.getByTestId('result-item');
+		for (let i = 0; i < (await offlineRows.count()); i++) {
+			await expect(offlineRows.nth(i).locator(':scope > a[href*="/release/"]')).toHaveCount(1);
+		}
+		await expect(page.locator('main button a')).toHaveCount(0);
 
 		await search(page, 'distant horizon (want)');
 		await expect(page.getByTestId('main-banner')).toContainText('Está na sua wantlist');

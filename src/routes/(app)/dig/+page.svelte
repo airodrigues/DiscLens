@@ -2,7 +2,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { ExternalLink, ScanBarcode, Search } from 'lucide-svelte';
+	import { ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
 	import { formatPrice, mainPriceFontSize } from '#lib/format.js';
 	import { href } from '#lib/i18n.js';
@@ -16,14 +16,11 @@
 	import CoverThumb from '#lib/components/CoverThumb.svelte';
 	import InstallHint from '#lib/components/InstallHint.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
-	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
+	import SecondaryRow from '#lib/components/SecondaryRow.svelte';
 	import StatusBanner from '#lib/components/StatusBanner.svelte';
 
 	const DEBOUNCE_MS = 350;
 	const MONO_LABEL = 'font-mono text-[12px] font-normal tracking-[0.08em] text-muted uppercase';
-
-	const ROW_BUTTON =
-		'block w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent';
 
 	const PRICE_SIZE = { 32: 'text-[32px]', 26: 'text-[26px]', 22: 'text-[22px]' } as const;
 
@@ -374,21 +371,7 @@
 					<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_more_results()}</h2>
 					<ul data-testid="result-list" class="m-0 flex list-none flex-col border-t border-line p-0">
 						{#each others as r (r.id)}
-							<li data-testid="result-item" class="flex items-stretch">
-								<button type="button" onclick={() => select(r.id)} class="{ROW_BUTTON} min-w-0 flex-1">
-									<ReleaseRow release={r} badge={r.status} discogsLink={false} />
-								</button>
-								<a
-									href={releaseUrl(r.id)}
-									target="_blank"
-									rel="noopener"
-									aria-label={m.view_on_discogs()}
-									title={m.view_on_discogs()}
-									class="inline-flex min-h-11 w-11 shrink-0 items-center justify-center border-b border-line text-muted hover:text-ink"
-								>
-									<ExternalLink size={18} aria-hidden="true" />
-								</a>
-							</li>
+							<SecondaryRow testid="result-item" release={r} badge={r.status} onselect={() => select(r.id)} />
 						{/each}
 					</ul>
 				</section>
@@ -438,25 +421,11 @@
 						<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_other_editions()}</h2>
 						<ul data-testid="other-versions" class="m-0 flex list-none flex-col p-0">
 							{#each detail.otherVersions as v (v.id)}
-								<li class="flex items-stretch">
-									<button type="button" onclick={() => select(v.id)} class="{ROW_BUTTON} min-w-0 flex-1">
-										<ReleaseRow
-											release={v}
-											badge={v.status === 'have' || v.status === 'want' ? v.status : undefined}
-											discogsLink={false}
-										/>
-									</button>
-									<a
-										href={releaseUrl(v.id)}
-										target="_blank"
-										rel="noopener"
-										aria-label={m.view_on_discogs()}
-										title={m.view_on_discogs()}
-										class="inline-flex min-h-11 w-11 shrink-0 items-center justify-center border-b border-line text-muted hover:text-ink"
-									>
-										<ExternalLink size={18} aria-hidden="true" />
-									</a>
-								</li>
+								<SecondaryRow
+									release={v}
+									badge={v.status === 'have' || v.status === 'want' ? v.status : undefined}
+									onselect={() => select(v.id)}
+								/>
 							{/each}
 						</ul>
 					</section>
@@ -489,15 +458,7 @@
 				<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_more_results()}</h2>
 				<ul data-testid="result-list" class="m-0 flex list-none flex-col border-t border-line p-0">
 					{#each others as r (r.id)}
-						<li data-testid="result-item">
-							<button
-								type="button"
-								onclick={() => select(r.id)}
-								class={ROW_BUTTON}
-							>
-								<ReleaseRow release={r} badge={r.status} />
-							</button>
-						</li>
+						<SecondaryRow testid="result-item" release={r} badge={r.status} onselect={() => select(r.id)} />
 					{/each}
 				</ul>
 			</section>
