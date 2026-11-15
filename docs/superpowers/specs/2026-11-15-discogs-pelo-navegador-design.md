@@ -1,6 +1,6 @@
 # Discogs pelo navegador — design
 
-Status: rascunho para aprovação do dono (2026-11-15). Caminho escolhido pelo dono: "o navegador de cada pessoa fala com o Discogs".
+Status: para aprovação do dono (2026-11-15). Caminho escolhido pelo dono: "o navegador de cada pessoa fala com o Discogs".
 
 ## Por que
 
@@ -86,6 +86,24 @@ O token de acesso passa pelo navegador uma vez, no passo 5. Isso é inevitável 
 - `users` ganha `token_hash` = SHA-256 de **`key` e `secret` juntos** (único). A `key` sozinha não serve: ela viaja aberta em toda URL assinada e pode vazar em histórico ou logs. O `secret` nunca sai do servidor depois do login. Quando uma conta é encontrada pelo hash, o par guardado nunca é sobrescrito.
 - `users.id` deixa de ser o id do Discogs e passa a ser interno. `discogs_id` e `username` viram colunas informativas, sem unicidade e sem papel na autorização.
 - Quem forjar respostas só cria uma conta nova para si mesmo; não chega à conta de ninguém. Os caminhos `{eu}` são assinados com o token da própria pessoa, então o Discogs nega dados privados de outra pessoa.
+- **O Discogs entrega um token novo a cada login** (medido em 2026-11-15: duas entradas seguidas do dono, impressões `c3c643…` e `9c4b2d…`). Então um login novo, sem outra prova, é sempre uma conta nova. Para a mesma pessoa usar mais de um aparelho e não perder dados:
+  - **Código para ligar aparelhos** (decisão do dono): em Configurações, "Conectar outro aparelho" mostra um código de 6 dígitos, válido por 10 minutos e de uso único, guardado no D1 só como hash e ligado à conta. Na tela de entrada, "Tenho um código" abre um campo. O código certo cria uma sessão na mesma conta, sem passar pelo Discogs. Proteções: no máximo 5 tentativas erradas por código (depois ele é invalidado), checagem de `Origin` e limite de requisições da regra da Cloudflare.
+  - **Sessão de 1 ano**, renovada a cada uso (hoje a sessão é mais curta), para quase ninguém precisar entrar de novo.
+  - **Troca de token com sessão ativa:** se a pessoa fizer o login do Discogs num aparelho que já tem sessão válida e o `discogs_id` informado for o mesmo da conta, o token novo substitui o guardado na mesma conta. Se for outro `discogs_id` (aparelho compartilhado), a sessão antiga é encerrada e nasce outra conta.
+  - **"Sair" em todos os aparelhos e entrar de novo** cria uma conta nova. A confirmação do "Sair" avisa: "Seu histórico fica nesta conta; para entrar em outro aparelho, use 'Conectar outro aparelho' antes de sair." A coleção volta na sincronização automática; perdem-se o histórico de preços (Oportunidades) e o "já vi" do selo. Contas sem nenhuma sessão há 30 dias são apagadas pela limpeza.
+
+**Proteções obrigatórias do login e de todas as rotas `POST` novas:**
+
+- Todas as rotas novas (`auth/*`, `discogs/sign`, `sync/next`, `sync/step`, `work/*`, `search/match`, `release/*/match`) exigem `Origin` igual ao do app (`src/lib/server/origin.ts`). A proteção nativa do SvelteKit não cobre corpo JSON. Sem essa checagem, uma página de terceiros poderia fazer o navegador da vítima postar o token do atacante e ligá-lo à conta da vítima.
+- `auth/access` e `auth/complete` exigem o cookie `dl_oauth` daquele login, e `complete` o consome (uso único). O `oauth_token` recebido tem que ser o do cookie.
+
+O token de acesso passa pelo navegador uma vez, no passo 5. Isso é inevitável sem chamada do servidor e é o mesmo nível de confiança da própria sessão. Ele nunca é guardado no navegador.
+
+**Identidade da conta = o token, não o username.** O servidor não pode conferir com o Discogs quem é a pessoa, então:
+
+- `users` ganha `token_hash` = SHA-256 de **`key` e `secret` juntos** (único). A `key` sozinha não serve: ela viaja aberta em toda URL assinada e pode vazar em histórico ou logs. O `secret` nunca sai do servidor depois do login. Quando uma conta é encontrada pelo hash, o par guardado nunca é sobrescrito.
+- `users.id` deixa de ser o id do Discogs e passa a ser interno. `discogs_id` e `username` viram colunas informativas, sem unicidade e sem papel na autorização.
+- Quem forjar respostas só cria uma conta nova para si mesmo; não chega à conta de ninguém. Os caminhos `{eu}` são assinados com o token da própria pessoa, então o Discogs nega dados privados de outra pessoa.
 - **Nova entrada da mesma pessoa:**
   - Se o Discogs devolver o mesmo token, cai na mesma conta.
   - Se devolver outro, a pessoa ainda tiver uma sessão válida no aparelho **e** o `discogs_id` informado for o mesmo da conta, o token novo é ligado à conta atual (troca do token). Se o `discogs_id` for outro (aparelho compartilhado), a sessão antiga é encerrada e entra-se na outra conta (ou nasce uma).
@@ -140,12 +158,15 @@ Hoje a tarefa agendada (`workers/cron`) busca países (P1) e preços da wantlist
 
 ### 7. Testes e modo simulado
 
+- O `oauth_callback` enviado no `request_token` é respeitado pelo Discogs (`oauth_callback_confirmed=true`, medido), então o login local volta para `localhost` sem mexer no cadastro do app no Discogs. As rotas de produção ficam fora do `wrangler.jsonc` (ver AGENTS.md) para o `wrangler dev` continuar se vendo como `localhost`.
+
 - Hoje `DISCOGS_MOCK=1` troca o `fetch` do servidor por fixtures. Agora quem chama é o navegador. Em modo simulado (só em `localhost`, como hoje), a rota de assinatura devolve URLs para uma rota local `/disclens/__mock/discogs/...`, que responde com as mesmas fixtures. Ela só existe com `DISCOGS_MOCK` e localhost, e o e2e continua sem tocar no Discogs real.
 - Testes de unidade:
   - assinatura HMAC-SHA1 contra um vetor conhecido (RFC 5849);
   - lista fechada de caminhos e parâmetros;
   - limite de assinaturas;
   - conta por `token_hash` e troca de token com sessão;
+  - código de aparelho: emissão, uso único, expiração, 5 tentativas;
   - validação dos corpos recebidos;
   - isolamento por usuário (um usuário gravando não muda o que outro vê).
 - e2e:
@@ -172,8 +193,8 @@ Os limites que passam a mandar são os **diários**: 100 mil requisições ao Wo
 ## Decidido pelo dono
 
 - Caminho 1, o navegador fala com o Discogs (2026-11-15).
-- [pendente] O token secret do usuário passa pelo navegador uma única vez, no login. É inevitável neste caminho.
-- [pendente] Mais de um aparelho por pessoa: depende do teste de reentrada (se o Discogs devolve o mesmo token).
+- Mais de um aparelho por pessoa: código de 6 dígitos para ligar aparelhos e sessão de 1 ano (2026-11-15, depois do teste que mostrou token novo a cada login).
+- A confirmar na aprovação deste documento: o token secret do usuário passa pelo navegador uma única vez, no login. É inevitável neste caminho.
 - Nada de repassador externo nem dependência de cota extra.
 
 ## Chamadas minhas (o dono pode mudar)
