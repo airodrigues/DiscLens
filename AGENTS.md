@@ -26,7 +26,7 @@ SvelteKit 3 / Svelte 5 + TypeScript, `adapter-cloudflare` (Cloudflare Worker com
 - Base path `/disclens` em todo link e asset (`base` de `$app/paths`).
 - Toda chamada ao Discogs passa por `src/lib/server/discogs/`, com `User-Agent: DiscLens/1.0 +https://toolcraftweb.com/disclens`. Fase 1 é somente leitura (`GET`).
 - Nenhum segredo ou token no cliente, em logs, em respostas JSON ou no repositório. Segredos ficam em `.dev.vars` (local, ignorado pelo git) e em segredos do Worker.
-- Visual: fundo `#0D0D0C`, texto `#F1EDE4`, texto-suave `#9A948A`, linha `#2A2926`, destaque `#FFC83D`, barra-neutra `#5E5A52`, séries `#8F897E` e `#4A4741`. Texto sobre destaque é `#0D0D0C`. Raio 2px. Sem cartões com fundo — seções separadas por linhas. Fontes Archivo e IBM Plex Mono, servidas pelo app.
+- Visual: fundo `#1C1B19`, texto `#F1EDE4`, texto-suave `#A39D92`, linha `#34322E`, destaque `#FFC83D` (só para ação, atual e oferta), barra-neutra `#5E5A52`, séries `#8F897E` e `#4A4741`, séries s1–s8 (`#2A9E8F`, `#D9603F`, `#6F7FE6`, `#7F9832`, `#C95E8C`, `#3F8FD0`, `#BA7C30`, `#9A74D1`), mapa map1–map5 (`#62511F`, `#8A6C20`, `#B38A24`, `#DDAA2E`, `#FFC83D`) e sem dados `#2E2C28`. Texto sobre destaque é `#1C1B19`. Cor nunca é o único indicador: toda marca colorida tem rótulo, legenda ou nome acessível. Raio 2px. Sem cartões com fundo — seções separadas por linhas. Fontes Archivo e IBM Plex Mono, servidas pelo app.
 - Alvos de toque ≥ 44px (busca e câmera 52px). Sem rolagem horizontal em 390px. Estado nunca só por cor.
 - Gráficos em SVG/CSS próprios, sem biblioteca.
 - Todo texto de interface em `messages/pt.json` e `messages/en.json`. Dados do Discogs não são traduzidos.

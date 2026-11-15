@@ -51,7 +51,7 @@
 			<div><MonoLabel>{m.dash_value_label()}</MonoLabel></div>
 			{#if data.value}
 				<div class="mt-2 text-[40px] font-extrabold tracking-[-0.02em]">{data.value.median}</div>
-				<div aria-hidden="true" class="relative mt-[18px] h-0.5 bg-series4">
+				<div aria-hidden="true" class="relative mt-[18px] h-0.5 bg-bar">
 					<span class="absolute -top-[5px] left-[38%] h-3 w-3 rounded-full bg-accent"></span>
 				</div>
 				<div class="mt-2.5 flex justify-between gap-4 font-mono text-[12px] text-muted">

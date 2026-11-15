@@ -101,7 +101,7 @@ test.describe('installable app and offline Garimpo (seed user 1)', () => {
 		await expect(page.getByTestId('dig-input')).toBeVisible();
 		const manifestHref = await page.locator('link[rel="manifest"]').getAttribute('href');
 		expect(new URL(manifestHref!, page.url()).pathname).toBe('/disclens/manifest.webmanifest');
-		await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0D0D0C');
+		await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1C1B19');
 		await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute(
 			'content',
 			'black-translucent'
@@ -116,8 +116,8 @@ test.describe('installable app and offline Garimpo (seed user 1)', () => {
 			scope: '/disclens/',
 			id: '/disclens/',
 			display: 'standalone',
-			background_color: '#0D0D0C',
-			theme_color: '#0D0D0C',
+			background_color: '#1C1B19',
+			theme_color: '#1C1B19',
 			lang: 'pt-BR'
 		});
 		const purposes = manifest.icons.map((i: { sizes: string; purpose: string }) => `${i.sizes}:${i.purpose}`);

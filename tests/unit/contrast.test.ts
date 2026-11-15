@@ -46,8 +46,19 @@ describe('contrast (WCAG AA, 4.5:1 for text)', () => {
 	}
 
 	it('uses the intended token values', () => {
-		expect(token('muted').toLowerCase()).toBe('#9a948a');
-		expect(token('bg').toLowerCase()).toBe('#0d0d0c');
+		expect(token('muted').toLowerCase()).toBe('#a39d92');
+		expect(token('bg').toLowerCase()).toBe('#1c1b19');
+	});
+
+	const seriesSlots = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'];
+	for (const slot of seriesSlots) {
+		it(`series ${slot} is visible on the page (3:1 non-text contrast)`, () => {
+			expect(contrast(token(slot), token('bg'))).toBeGreaterThanOrEqual(3);
+		});
+	}
+
+	it('map1 (lowest map step) is visible on the page (2.2:1)', () => {
+		expect(contrast(token('map1'), token('bg'))).toBeGreaterThanOrEqual(2.2);
 	});
 
 	it('never puts muted (or other low-contrast token) text on a filled band', () => {

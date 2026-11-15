@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
 const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'static', 'icons');
-const BG = '#0D0D0C';
+const BG = '#1C1B19';
 const INK = '#F1EDE4';
 const ACCENT = '#FFC83D';
 
