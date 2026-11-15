@@ -1,5 +1,8 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
+// Lets page.route() also see (and delay) the requests the service worker itself makes. Read when the browser starts.
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
+
 // The preview server is a production build, so the service worker is real here. This spec is the only one that
 // lets it run (playwright.config.ts blocks it elsewhere). Everything happens in contexts created by this file and
 // closed in afterAll, which discards the worker, its caches and IndexedDB.
@@ -406,6 +409,230 @@ test.describe('privacy and data minimisation', () => {
 			await search(page, 'golden orchestra');
 			await expect(page.getByTestId('dig-error')).toBeVisible();
 			await expect(page.getByTestId('offline-notice')).toHaveCount(0);
+		} finally {
+			await context.close();
+		}
+	});
+});
+
+// --- final pass: no timeout race, 30-day expiry, wipe races, false triggers ---------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PAGE_KEY = '/disclens/dig';
+const STORED_AT = 'x-disclens-stored-at';
+
+/** Replaces the cached Garimpo page by a marked copy stored `ageMs` ago. */
+const plantCachedPage = (page: Page, ageMs: number) =>
+	page.evaluate(
+		async ({ ageMs, key, header }) => {
+			const name = (await caches.keys()).find((n) => n.startsWith('disclens-pages-'))!;
+			const cache = await caches.open(name);
+			await cache.put(
+				location.origin + key,
+				new Response('<!doctype html><html><body><h1 data-testid="cached-marker">CACHED COPY</h1></body></html>', {
+					headers: { 'content-type': 'text/html', [header]: String(Date.now() - ageMs) }
+				})
+			);
+		},
+		{ ageMs, key: PAGE_KEY, header: STORED_AT }
+	);
+
+/** Writes (or, with `undefined`, deletes) the `current` meta record of the local library. */
+const setMeta = (page: Page, value: unknown) =>
+	page.evaluate(
+		(value) =>
+			new Promise<void>((resolve, reject) => {
+				const open = indexedDB.open('disclens');
+				open.onsuccess = () => {
+					const db = open.result;
+					const tx = db.transaction(['meta'], 'readwrite');
+					if (value === undefined) tx.objectStore('meta').delete('current');
+					else tx.objectStore('meta').put(value, 'current');
+					tx.oncomplete = () => (db.close(), resolve());
+					tx.onerror = () => reject(tx.error);
+				};
+			}),
+		value
+	);
+
+/** A gate a route handler can wait on, and a flag that says the handler has been reached. */
+function gate() {
+	let open!: () => void;
+	let reached!: () => void;
+	return {
+		wait: new Promise<void>((r) => (open = r)),
+		open: () => open(),
+		reached: new Promise<void>((r) => (reached = r)),
+		markReached: () => reached()
+	};
+}
+
+const postToWorker = (page: Page, message: unknown) =>
+	page.evaluate(async (message) => (await navigator.serviceWorker.ready).active!.postMessage(message), message);
+
+test.describe('no timeout race, expiry and wipe races', () => {
+	test.describe.configure({ mode: 'default' });
+
+	test('online, a slow server still gets the network page, never the cached copy', async ({ browser, baseURL }) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await plantCachedPage(page, 0);
+			await context.route('**/disclens/dig', async (route) => {
+				await new Promise((r) => setTimeout(r, 5000));
+				await route.continue();
+			});
+			const started = Date.now();
+			await page.goto('/disclens/dig');
+			expect(Date.now() - started).toBeGreaterThanOrEqual(4500); // the delay really applied to the worker's request
+			await expect(page.getByTestId('dig-input')).toBeVisible();
+			await expect(page.getByTestId('cached-marker')).toHaveCount(0);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('offline, a 29-day-old cached page is served; one stored 31 days ago is refused and deleted', async ({
+		browser,
+		baseURL
+	}) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await plantCachedPage(page, 29 * DAY_MS);
+			await context.setOffline(true);
+			await page.goto('/disclens/dig');
+			await expect(page.getByTestId('cached-marker')).toBeVisible();
+
+			await plantCachedPage(page, 31 * DAY_MS);
+			await expect(page.goto('/disclens/dig')).rejects.toThrow();
+			await context.setOffline(false);
+			await page.goto('/disclens/settings');
+			await expect.poll(() => cachedUrls(page)).not.toContain(PAGE_KEY);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('a local library saved 31 days ago is "not available yet" offline; 29 days is still used', async ({
+		browser,
+		baseURL
+	}) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await setMeta(page, { userId: 1, savedAt: Date.now() - 29 * DAY_MS });
+			await context.setOffline(true);
+			await page.reload();
+			await search(page, 'golden orchestra');
+			await expect(page.getByTestId('main-banner')).toContainText('Já tenho');
+
+			await setMeta(page, { userId: 1, savedAt: Date.now() - 31 * DAY_MS });
+			await page.reload();
+			await search(page, 'golden orchestra');
+			await expect(page.getByTestId('offline-empty')).toBeVisible();
+			await expect(page.getByTestId('main-result')).toHaveCount(0);
+			expect((await readLibrary(page)).meta).toBeNull(); // deleted, not just hidden
+		} finally {
+			await context.setOffline(false);
+			await context.close();
+		}
+	});
+
+	test('a library download that started before a wipe does not bring the copy back', async ({ browser, baseURL }) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await setMeta(page, undefined); // stale: the next page load downloads again
+			const hold = gate();
+			await page.route('**/disclens/api/library', async (route) => {
+				hold.markReached();
+				await hold.wait;
+				await route.fulfill({
+					contentType: 'application/json',
+					body: JSON.stringify({
+						userId: 1,
+						entries: [
+							{ releaseId: 1, masterId: null, title: 'Late', artist: 'Ghost', year: null, thumb: null, status: 'have' }
+						]
+					})
+				});
+			});
+			await page.reload();
+			await hold.reached; // the download is in flight
+
+			// Another tab ends the session: the landing page wipes the device.
+			await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+			const other = await context.newPage();
+			await other.goto('/disclens');
+			await expect(other.getByRole('link', { name: 'Conectar com Discogs' })).toBeVisible();
+			await expectWiped(other);
+
+			hold.open();
+			await page.waitForTimeout(1000); // the late answer has been handled by now
+			expect(await readLibrary(other)).toMatchObject({ count: 0, meta: null });
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('a page store that started before a wipe does not recreate the cache', async ({ browser, baseURL }) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await postToWorker(page, { type: 'clear-pages' });
+			await expect.poll(() => cachedUrls(page)).toEqual([]);
+			const hold = gate();
+			await context.route('**/disclens/dig', async (route) => {
+				hold.markReached();
+				await hold.wait;
+				await route.continue();
+			});
+			// The worker starts storing the Garimpo page (its own request is held) ...
+			await postToWorker(page, { type: 'cache-pages', urls: ['/disclens/dig'] });
+			await hold.reached;
+			// ... a wipe lands while the request is in flight ...
+			await postToWorker(page, { type: 'clear-pages' });
+			await page.waitForTimeout(300);
+			hold.open();
+			// ... and the late answer must not put anything back.
+			await page.waitForTimeout(1500);
+			expect(await cachedUrls(page)).toEqual([]);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('a trailing-slash redirect between app screens is not "session gone"', async ({ browser, baseURL }) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			// A second stored page (English) that a false wipe would remove, and that the redirect itself never re-creates.
+			await page.goto('/disclens/en/dig');
+			await expect.poll(() => cachedUrls(page)).toContain('/disclens/en/dig');
+			await page.goto('/disclens/dig/');
+			await expect(page).toHaveURL(/\/disclens\/dig$/);
+			await expect(page.getByTestId('dig-input')).toBeVisible();
+			await page.waitForTimeout(1000); // the worker's check of the redirect has finished by now
+			expect(await cachedUrls(page)).toEqual(expect.arrayContaining([PAGE_KEY, '/disclens/en/dig']));
+			expect((await readLibrary(page)).count).toBe(LIBRARY_ENTRIES);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('the worker alone wipes the page cache when an app screen bounces to the landing page', async ({
+		browser,
+		baseURL
+	}) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			// The landing document is replaced by an empty one, so none of the app's own wipe code can run.
+			await page.route(
+				(url) => url.pathname === '/disclens',
+				(route) =>
+					route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>blank</title><p>landing stub</p>' })
+			);
+			await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+			await page.goto('/disclens/dig');
+			await expect(page).toHaveURL(/\/disclens\/?$/);
+			await expect(page.getByText('landing stub')).toBeVisible();
+			await expect.poll(() => cachedUrls(page)).toEqual([]);
+			expect((await readLibrary(page)).count).toBe(LIBRARY_ENTRIES); // the page-side wipe never ran
 		} finally {
 			await context.close();
 		}

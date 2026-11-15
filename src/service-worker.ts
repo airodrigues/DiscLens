@@ -6,14 +6,18 @@
 //
 // Caches:
 //   disclens-shell-<version>  immutable build assets + static files, filled on install, cache-first.
-//   disclens-pages-<version>  HTML of the Garimpo page ONLY (/dig, /en/dig); the network always goes first and
-//                             the stored copy is served only when the request fails (no timeout race). Wiped on logout and
-//                             whenever an app screen answers with a redirect (the session is gone).
+//   disclens-pages-<version>  HTML of the Garimpo page ONLY (/dig, /en/dig). The network always goes first and the
+//                             stored copy is served only when the request fails (no timeout race). Each copy carries
+//                             the time it was stored and is refused (and deleted) after 30 days. Wiped on logout and
+//                             whenever an app screen ends up somewhere that is not an app screen (session gone).
 // Only navigations to the six app screens are intercepted; landing, login and every other path go straight to the
 // network. Never cached or intercepted: /api/*, /auth/*, non-GET requests, cross-origin requests, redirects and
 // anything that is not a plain 200 (so a logged-out bounce to the landing page is never stored).
 import { version } from '$app/env';
 import { assets, immutable } from '$app/manifest';
+import { isExpired } from './lib/offline/age';
+import { createWipeGuard } from './lib/offline/guard';
+import { isAppScreenPath, isDigPath, redirectEndsSession } from './lib/offline/paths';
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
@@ -22,17 +26,15 @@ const BASE = SCOPE.replace(/\/$/, ''); // '/disclens'
 const PREFIX = 'disclens-';
 const SHELL = `${PREFIX}shell-${version}`;
 const PAGES = `${PREFIX}pages-${version}`;
+const STORED_AT = 'x-disclens-stored-at';
+// Bumped by every wipe; a store that began before a wipe must not put data back.
+const wipes = createWipeGuard();
 
 const PRECACHE = [...immutable, ...assets].map((a) => `${BASE}/${a.path.replace(/^\//, '')}`);
 const PRECACHED = new Set(PRECACHE);
 
-// Screens behind the login: '/disclens/dig', '/disclens/en/settings', ...
-const APP_SCREEN = new RegExp(`^${BASE}(/en)?/(dashboard|collection|wantlist|deals|dig|settings)/?$`);
-// The only page ever stored: it works offline; the others hold account data and are useless offline.
-const DIG = new RegExp(`^${BASE}(/en)?/dig/?$`);
-
-const isAppScreen = (url: URL) => APP_SCREEN.test(url.pathname);
-const isDig = (url: URL) => DIG.test(url.pathname);
+const isAppScreen = (url: URL) => isAppScreenPath(url.pathname, BASE);
+const isDig = (url: URL) => isDigPath(url.pathname, BASE);
 /** Cache key of the Garimpo page in the language of the given path. */
 const digKeyFor = (url: URL) => {
 	const english = url.pathname === `${BASE}/en` || url.pathname.startsWith(`${BASE}/en/`);
@@ -46,24 +48,56 @@ function cacheable(res: Response, url: URL): boolean {
 	return res.url === '' || new URL(res.url).pathname === url.pathname;
 }
 
-/** The session is gone when an app screen answers with a redirect somewhere else (the landing page). */
-const sessionGone = (res: Response, url: URL) =>
-	res.type === 'opaqueredirect' || (res.redirected && new URL(res.url).pathname !== url.pathname);
-
 async function clearPages(): Promise<void> {
+	wipes.wipe();
 	for (const name of await caches.keys()) if (name.startsWith(`${PREFIX}pages-`)) await caches.delete(name);
 }
 
-/** Stores the Garimpo page; any other URL is ignored. */
-async function storePage(url: URL, res: Response): Promise<void> {
-	if (!isDig(url) || !cacheable(res, url)) return;
-	await (await caches.open(PAGES)).put(digKeyFor(url), res);
+/** A copy of the response labelled with the time it was stored. */
+function stamped(res: Response): Response {
+	const headers = new Headers(res.headers);
+	headers.set(STORED_AT, String(Date.now()));
+	return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-/** Looks at an app-screen answer: a vanished session wipes the page caches, a good Garimpo page is stored. */
-async function settle(url: URL, res: Response): Promise<void> {
-	if (sessionGone(res, url)) await clearPages();
-	else await storePage(url, res);
+/** The stored Garimpo page for this URL's language; a copy older than 30 days (or unlabelled) is deleted and absent. */
+async function storedDig(url: URL): Promise<Response | undefined> {
+	const cache = await caches.open(PAGES);
+	const key = digKeyFor(url);
+	const hit = await cache.match(key);
+	if (!hit) return undefined;
+	if (isExpired(hit.headers.get(STORED_AT))) {
+		await cache.delete(key);
+		return undefined;
+	}
+	return hit;
+}
+
+/** Stores the Garimpo page; any other URL is ignored. `token` says which wipe generation the request began in. */
+async function storePage(url: URL, res: Response, token: number): Promise<void> {
+	if (!isDig(url) || !cacheable(res, url)) return;
+	const copy = stamped(res);
+	const cache = await caches.open(PAGES);
+	// Re-checked immediately before the write, and again right after it: a wipe in between removes what was written.
+	if (!wipes.valid(token)) return;
+	await cache.put(digKeyFor(url), copy);
+	if (!wipes.valid(token)) await cache.delete(digKeyFor(url));
+}
+
+/**
+ * Looks at an app-screen answer. A navigation's redirect is opaque (the target is hidden), so it is followed once
+ * here to see where it ends: an app screen (trailing slash) is fine, anything else means the session is gone.
+ */
+async function settle(url: URL, res: Response, token: number): Promise<void> {
+	if (res.type === 'opaqueredirect') {
+		const probe = await fetch(url.href, { credentials: 'same-origin' });
+		void probe.body?.cancel().catch(() => {});
+		if (redirectEndsSession(new URL(probe.url).pathname, BASE)) await clearPages();
+	} else if (res.redirected) {
+		if (redirectEndsSession(new URL(res.url).pathname, BASE)) await clearPages();
+	} else {
+		await storePage(url, res, token);
+	}
 }
 
 sw.addEventListener('install', (event) => {
@@ -88,9 +122,10 @@ sw.addEventListener('activate', (event) => {
 });
 
 async function navigate(event: FetchEvent, url: URL): Promise<Response> {
+	const token = wipes.token();
 	// Kept alive for the whole event so a late answer can still be settled (stored, or the caches wiped).
 	const network = fetch(event.request).then(async (res) => {
-		await settle(url, res.clone()).catch(() => {});
+		await settle(url, res.clone(), token).catch(() => {});
 		return res;
 	});
 	event.waitUntil(network.catch(() => {}));
@@ -99,10 +134,10 @@ async function navigate(event: FetchEvent, url: URL): Promise<Response> {
 		return await network;
 	} catch {
 		// No network: an app screen ends on the cached Garimpo page of the same locale (address bar and content
-		// agree); without a copy the browser shows its own offline error.
-		const dig = await (await caches.open(PAGES)).match(digKeyFor(url));
-		if (!dig) return Response.error();
-		return isDig(url) ? dig : Response.redirect(digKeyFor(url), 302);
+		// agree); without a fresh copy the browser shows its own offline error.
+		const copy = await storedDig(url);
+		if (!copy) return Response.error();
+		return isDig(url) ? copy : Response.redirect(digKeyFor(url), 302);
 	}
 }
 
@@ -138,8 +173,9 @@ sw.addEventListener('message', (event) => {
 				message.urls.map(async (raw) => {
 					const url = new URL(String(raw), sw.location.origin);
 					if (url.origin !== sw.location.origin || !isDig(url)) return;
+					const token = wipes.token();
 					try {
-						await settle(url, await fetch(url.href, { credentials: 'same-origin' }));
+						await settle(url, await fetch(url.href, { credentials: 'same-origin' }), token);
 					} catch {
 						// offline: nothing to refresh
 					}
