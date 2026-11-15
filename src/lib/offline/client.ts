@@ -36,12 +36,13 @@ export async function cacheDigPage(): Promise<void> {
 
 /** Downloads /api/library and replaces the local copy, labelled with the user id the SERVER answered for. */
 export async function refreshLibrary(): Promise<void> {
+	const startedAt = Date.now();
 	try {
 		const res = await fetch(resolve('/api/library'));
 		if (!res.ok) return;
 		const body = (await res.json()) as { userId: number; entries: LibraryEntry[] };
 		if (typeof body.userId !== 'number' || !Array.isArray(body.entries)) return;
-		await saveLibrary(body.entries, body.userId);
+		await saveLibrary(body.entries, body.userId, startedAt);
 	} catch {
 		// offline or server trouble: keep whatever copy there is
 	}
