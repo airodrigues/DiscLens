@@ -60,3 +60,66 @@ export function formatShares(rows: CountRow[], total: number): Array<Bucket & { 
 	if (total === 0) return [];
 	return rows.map((r) => ({ label: r.label, count: r.n, share: r.n / total }));
 }
+
+export interface DecadeSegment {
+	label: string | null;
+	slot: number;
+	count: number;
+}
+
+export interface DecadeStack {
+	label: string;
+	count: number;
+	segments: DecadeSegment[];
+}
+
+/** 1..slots.length for a genre in the top list (rank order), 0 ("Outros") for anything else. */
+export function genreSlot(genre: string | null, slots: string[]): number {
+	if (genre === null) return 0;
+	const i = slots.indexOf(genre);
+	return i < 0 ? 0 : i + 1;
+}
+
+/** Decades from first to last (empty ones included), each split by top-genre slot 1.. and then Outros (slot 0). */
+export function decadeStacks(rows: Array<{ decade: number; genre: string | null; n: number }>, slots: string[]): DecadeStack[] {
+	if (rows.length === 0) return [];
+	const byDecade = new Map<number, Map<number, number>>();
+	for (const r of rows) {
+		const slot = genreSlot(r.genre, slots);
+		const bySlot = byDecade.get(r.decade) ?? new Map<number, number>();
+		bySlot.set(slot, (bySlot.get(slot) ?? 0) + r.n);
+		byDecade.set(r.decade, bySlot);
+	}
+	const decades = [...byDecade.keys()];
+	const first = Math.min(...decades);
+	const last = Math.max(...decades);
+	const out: DecadeStack[] = [];
+	for (let decade = first; decade <= last; decade += 10) {
+		const bySlot = byDecade.get(decade) ?? new Map<number, number>();
+		const segments: DecadeSegment[] = [];
+		for (const slot of [1, 2, 3, 4, 5, 6, 0]) {
+			const count = bySlot.get(slot) ?? 0;
+			if (count > 0) segments.push({ label: slot === 0 ? null : (slots[slot - 1] ?? null), slot, count });
+		}
+		out.push({ label: `${decade}s`, count: segments.reduce((n, s) => n + s.count, 0), segments });
+	}
+	return out;
+}
+
+function ym(total: number): string {
+	return `${String(Math.floor(total / 12)).padStart(4, '0')}-${String((total % 12) + 1).padStart(2, '0')}`;
+}
+
+/** 'YYYY-MM-01' of the month `back` months before the month of `today` ('YYYY-MM-DD'). */
+export function monthStart(today: string, back: number): string {
+	return `${ym(Number(today.slice(0, 4)) * 12 + (Number(today.slice(5, 7)) - 1) - back)}-01`;
+}
+
+/** The last `length` months up to the month of `today`, oldest first, zero-filled. */
+export function monthSeries(rows: Array<{ month: string; n: number }>, today: string, length = 24): Array<{ month: string; count: number }> {
+	const counts = new Map(rows.map((r) => [r.month, r.n]));
+	const end = Number(today.slice(0, 4)) * 12 + (Number(today.slice(5, 7)) - 1);
+	const out: Array<{ month: string; count: number }> = [];
+	for (let t = end - (length - 1); t <= end; t++) out.push({ month: ym(t), count: counts.get(ym(t)) ?? 0 });
+	return out;
+}

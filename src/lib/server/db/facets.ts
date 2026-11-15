@@ -1,9 +1,20 @@
 // Aggregations over a user's collection done in SQL (GROUP BY, json_each), so a page never loads the whole collection
 // just to count it. Relative imports only.
 import type { CollectionValue } from '../../types';
+import { monthStart } from '../../stats';
 
 /** `releases.genres` as a JSON array, or '[]' when the column holds anything else (never throws on malformed JSON). */
 const GENRES = `CASE WHEN json_valid(r.genres) THEN CASE WHEN json_type(r.genres) = 'array' THEN r.genres ELSE '[]' END ELSE '[]' END`;
+/** `releases.styles` as a JSON array, same guard as GENRES. */
+const STYLES = `CASE WHEN json_valid(r.styles) THEN CASE WHEN json_type(r.styles) = 'array' THEN r.styles ELSE '[]' END ELSE '[]' END`;
+/** First genre of the item when it is text, else NULL (malformed, non-array or non-string first element). */
+const PRIMARY = `CASE WHEN json_type(${GENRES}, '$[0]') = 'text' THEN json_extract(${GENRES}, '$[0]') END`;
+/** Top genres by item count (a genre counts once per item even when the array repeats it). Binds ?1 user, ?2 limit. */
+const GENRE_COUNTS = `SELECT value AS label, COUNT(*) AS n FROM (
+						SELECT DISTINCT ci.instance_id AS item, g.value AS value
+						FROM collection_items ci JOIN releases r ON r.id = ci.release_id, json_each(${GENRES}) g
+						WHERE ci.user_id = ?1 AND g.type = 'text')
+					 GROUP BY value ORDER BY n DESC, value LIMIT ?2`;
 /** Floor decade of a year, valid for any integer and without SQLite's optional math functions. */
 const DECADE = `(r.year - ((r.year % 10) + 10) % 10)`;
 const KNOWN_YEAR = `r.year IS NOT NULL AND r.year <> 0`;
@@ -15,7 +26,7 @@ export interface CountRow {
 }
 
 /** Each statement counts one dimension; every result is bounded by the number of distinct values, not by the collection. */
-function statements(db: D1Database, userId: number, topGenres: number, topCountries: number) {
+function statements(db: D1Database, userId: number, topGenres: number, topCountries: number, monthsFrom: string) {
 	return {
 		totals: db
 			.prepare(
@@ -26,9 +37,15 @@ function statements(db: D1Database, userId: number, topGenres: number, topCountr
 				 ${OWNED}`
 			)
 			.bind(userId),
+		// Decade x primary genre; a primary genre outside the top ones becomes NULL ("Outros").
 		decades: db
-			.prepare(`SELECT ${DECADE} AS decade, COUNT(*) AS n ${OWNED} AND ${KNOWN_YEAR} GROUP BY decade ORDER BY decade`)
-			.bind(userId),
+			.prepare(
+				`WITH top AS (${GENRE_COUNTS})
+				 SELECT decade, CASE WHEN p IN (SELECT label FROM top) THEN p END AS genre, COUNT(*) AS n FROM (
+					SELECT ${DECADE} AS decade, ${PRIMARY} AS p ${OWNED} AND ${KNOWN_YEAR})
+				 GROUP BY decade, genre ORDER BY decade`
+			)
+			.bind(userId, topGenres),
 		formats: db
 			.prepare(`SELECT r.format AS label, COUNT(*) AS n ${OWNED} GROUP BY r.format ORDER BY n DESC, label`)
 			.bind(userId),
@@ -39,15 +56,33 @@ function statements(db: D1Database, userId: number, topGenres: number, topCountr
 			)
 			.bind(userId, topCountries),
 		// A genre counts once per item even when the array repeats it.
-		genres: db
+		genres: db.prepare(GENRE_COUNTS).bind(userId, topGenres),
+		// A style counts once per item; its genre is the primary genre most common among the items with that style.
+		styles: db
 			.prepare(
-				`SELECT value AS label, COUNT(*) AS n FROM (
-					SELECT DISTINCT ci.instance_id AS item, g.value AS value
-					FROM collection_items ci JOIN releases r ON r.id = ci.release_id, json_each(${GENRES}) g
-					WHERE ci.user_id = ?1 AND g.type = 'text')
-				 GROUP BY value ORDER BY n DESC, value LIMIT ?2`
+				`WITH s AS (
+					SELECT DISTINCT ci.instance_id AS item, j.value AS style, ${PRIMARY} AS p
+					FROM collection_items ci JOIN releases r ON r.id = ci.release_id, json_each(${STYLES}) j
+					WHERE ci.user_id = ?1 AND j.type = 'text'),
+				 g AS (SELECT style, p, COUNT(*) AS n FROM s GROUP BY style, p),
+				 ranked AS (
+					SELECT style, p, ROW_NUMBER() OVER (PARTITION BY style ORDER BY n DESC, p IS NULL, p) AS rn,
+						SUM(n) OVER (PARTITION BY style) AS total
+					FROM g)
+				 SELECT style AS label, p AS genre, total AS n FROM ranked WHERE rn = 1 ORDER BY total DESC, style LIMIT 10`
 			)
-			.bind(userId, topGenres)
+			.bind(userId),
+		months: db
+			.prepare(`SELECT substr(ci.date_added, 1, 7) AS month, COUNT(*) AS n ${OWNED} AND ci.date_added >= ?2 GROUP BY month ORDER BY month`)
+			.bind(userId, monthsFrom),
+		artists: db
+			.prepare(`SELECT r.artist AS label, COUNT(*) AS n ${OWNED} AND r.artist <> '' GROUP BY r.artist ORDER BY n DESC, label LIMIT 6`)
+			.bind(userId),
+		labels: db
+			.prepare(
+				`SELECT r.label AS label, COUNT(*) AS n ${OWNED} AND r.label IS NOT NULL AND r.label <> '' GROUP BY r.label ORDER BY n DESC, label LIMIT 6`
+			)
+			.bind(userId)
 	};
 }
 
@@ -56,10 +91,15 @@ export interface DashboardFacets {
 	unknownYear: number;
 	unknownCountry: number;
 	unknownGenre: number;
-	decades: Array<{ decade: number; n: number }>;
+	/** Decade x primary genre (genre NULL = outside the top genres, or none). */
+	decadeGenres: Array<{ decade: number; genre: string | null; n: number }>;
 	formats: CountRow[];
 	countries: CountRow[];
 	genres: CountRow[];
+	styles: Array<{ label: string; n: number; genre: string | null }>;
+	months: Array<{ month: string; n: number }>;
+	artists: CountRow[];
+	labels: CountRow[];
 	value: CollectionValue | null;
 }
 
@@ -67,15 +107,20 @@ export interface DashboardFacets {
 export async function getDashboardFacets(
 	db: D1Database,
 	userId: number,
-	top: { genres: number; countries: number } = { genres: 6, countries: 5 }
+	today: string,
+	top: { genres: number; countries: number } = { genres: 6, countries: 250 }
 ): Promise<DashboardFacets> {
-	const s = statements(db, userId, top.genres, top.countries);
-	const [totals, decades, formats, countries, genres, value] = await db.batch([
+	const s = statements(db, userId, top.genres, top.countries, monthStart(today, 23));
+	const [totals, decades, formats, countries, genres, styles, months, artists, labels, value] = await db.batch([
 		s.totals,
 		s.decades,
 		s.formats,
 		s.countries,
 		s.genres,
+		s.styles,
+		s.months,
+		s.artists,
+		s.labels,
 		db.prepare('SELECT minimum, median, maximum FROM collection_value WHERE user_id = ?').bind(userId)
 	]);
 	const t = totals.results[0] as { total: number; unknown_year: number; unknown_country: number; unknown_genre: number };
@@ -84,10 +129,14 @@ export async function getDashboardFacets(
 		unknownYear: t.unknown_year,
 		unknownCountry: t.unknown_country,
 		unknownGenre: t.unknown_genre,
-		decades: decades.results as unknown as Array<{ decade: number; n: number }>,
+		decadeGenres: decades.results as unknown as DashboardFacets['decadeGenres'],
 		formats: formats.results as unknown as CountRow[],
 		countries: countries.results as unknown as CountRow[],
 		genres: genres.results as unknown as CountRow[],
+		styles: styles.results as unknown as DashboardFacets['styles'],
+		months: months.results as unknown as DashboardFacets['months'],
+		artists: artists.results as unknown as CountRow[],
+		labels: labels.results as unknown as CountRow[],
 		value: (value.results[0] as unknown as CollectionValue | undefined) ?? null
 	};
 }

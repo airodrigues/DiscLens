@@ -1,5 +1,40 @@
 import { describe, expect, it } from 'vitest';
-import { decadeBreakdown, formatShares, percentLabels, topBreakdown } from '../../src/lib/stats';
+import { decadeBreakdown, decadeStacks, formatShares, genreSlot, monthSeries, percentLabels, topBreakdown } from '../../src/lib/stats';
+
+describe('dashboard v2 helpers', () => {
+	it('monthSeries gives 24 zero months from 2024-12 to 2026-11', () => {
+		const s = monthSeries([], '2026-11-15');
+		expect(s).toHaveLength(24);
+		expect(s[0]).toEqual({ month: '2024-12', count: 0 });
+		expect(s.at(-1)).toEqual({ month: '2026-11', count: 0 });
+		expect(s.every((m) => m.count === 0)).toBe(true);
+	});
+	it('genreSlot is the 1-based rank, or 0 for none and for genres outside the top', () => {
+		expect(genreSlot('Jazz', ['Rock', 'Jazz'])).toBe(2);
+		expect(genreSlot(null, ['Rock', 'Jazz'])).toBe(0);
+		expect(genreSlot('Pop', ['Rock', 'Jazz'])).toBe(0);
+	});
+	it('decadeStacks fills a missing middle decade and orders segments by slot, Outros last', () => {
+		const out = decadeStacks(
+			[
+				{ decade: 1970, genre: null, n: 1 },
+				{ decade: 1970, genre: 'Jazz', n: 2 },
+				{ decade: 1990, genre: 'Rock', n: 4 }
+			],
+			['Rock', 'Jazz']
+		);
+		expect(out.map((d) => d.label)).toEqual(['1970s', '1980s', '1990s']);
+		expect(out[0]).toEqual({
+			label: '1970s',
+			count: 3,
+			segments: [
+				{ label: 'Jazz', slot: 2, count: 2 },
+				{ label: null, slot: 0, count: 1 }
+			]
+		});
+		expect(out[1]).toEqual({ label: '1980s', count: 0, segments: [] });
+	});
+});
 
 // The counting is SQL (src/lib/server/db/facets.ts), checked against the old JS aggregation on the seed data in
 // tests/unit/f2-dashboard.test.ts. These cover the shaping that stays in JS.

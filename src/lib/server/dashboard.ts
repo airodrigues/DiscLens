@@ -1,4 +1,4 @@
-import { decadeBreakdown, formatShares, topBreakdown } from '../stats';
+import { decadeBreakdown, decadeStacks, formatShares, genreSlot, monthSeries, topBreakdown } from '../stats';
 import type { User } from '../types';
 import { getDashboardFacets } from './db/facets';
 import { getRandomItem } from './db/library';
@@ -12,17 +12,34 @@ const DEALS_PREVIEW = 4;
  */
 export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'currency'>, today: string) {
 	const [facets, dealInfo, pick] = await Promise.all([
-		getDashboardFacets(db, user.id),
+		getDashboardFacets(db, user.id, today),
 		loadDeals(db, user, today, DEALS_PREVIEW),
 		getRandomItem(db, user.id)
 	]);
+	// Total per decade, summed from the decade x genre rows (they arrive ordered by decade).
+	const perDecade: Array<{ decade: number; n: number }> = [];
+	for (const r of facets.decadeGenres) {
+		const last = perDecade.at(-1);
+		if (last && last.decade === r.decade) last.n += r.n;
+		else perDecade.push({ decade: r.decade, n: r.n });
+	}
+	const genres = topBreakdown(facets.genres, facets.unknownGenre);
+	const genreSlots = genres.buckets.map((b) => b.label);
+	const months = monthSeries(facets.months, today);
 	const countries = topBreakdown(facets.countries, facets.unknownCountry);
 	return {
 		total: facets.total,
 		value: facets.value,
 		wantCount: dealInfo.wantCount,
-		decades: decadeBreakdown(facets.decades, facets.unknownYear),
-		genres: topBreakdown(facets.genres, facets.unknownGenre),
+		decades: decadeBreakdown(perDecade, facets.unknownYear),
+		genres,
+		genreSlots,
+		decadeStacks: decadeStacks(facets.decadeGenres, genreSlots),
+		styles: facets.styles.map((s) => ({ label: s.label, count: s.n, genre: s.genre, slot: genreSlot(s.genre, genreSlots) })),
+		months,
+		added12: months.slice(-12).reduce((n, m) => n + m.count, 0),
+		artists: topBreakdown(facets.artists, 0).buckets,
+		labels: topBreakdown(facets.labels, 0).buckets,
 		countries,
 		// Pressing-country data is only meaningful once most items have a country.
 		countriesCollecting: countries.unknown > facets.total / 2,
