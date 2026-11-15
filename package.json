@@ -24,7 +24,8 @@
 		"db:seed:local": "wrangler d1 execute DB --local --file seed/dev.sql",
 		"cron:dev": "wrangler dev --config workers/cron/wrangler.jsonc --test-scheduled --port 8788 --persist-to .wrangler/state",
 		"db:seed:gen": "node scripts/gen-seed.mjs",
-		"map:gen": "node scripts/gen-world-map.mjs"
+		"map:gen": "node scripts/gen-world-map.mjs",
+		"og:gen": "node scripts/gen-og.mjs"
 	},
 	"devDependencies": {
 		"@cloudflare/vitest-plugin": "^1.8.2",

@@ -76,6 +76,7 @@ test('coming back to a stale tab runs the check again; a manual sync from Settin
 	await asUser(context, 7);
 	const steps = await countSyncSteps(page, 300);
 	await page.goto('/disclens/dashboard');
+	await expect(page.getByTestId('sync-auto')).toBeVisible();
 	await expect(page.getByTestId('sync-auto')).toHaveCount(0);
 	expect(steps.n).toBe(1);
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

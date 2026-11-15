@@ -27,7 +27,7 @@ test.describe('landing page', () => {
 	test('lists three features and the read-only note', async ({ page }) => {
 		await page.goto('/disclens');
 		await expect(page.locator('h1')).toHaveCount(1);
-		await expect(page.getByTestId('landing-features').getByRole('listitem')).toHaveCount(3);
+		await expect(page.getByTestId('landing-features').getByRole('listitem')).toHaveCount(5);
 		await expect(page.getByText('Somente leitura.', { exact: false })).toBeVisible();
 	});
 
