@@ -82,6 +82,17 @@ export async function failSyncStep(
 		.run();
 }
 
+/** Sends the sync back to the folders phase and releases the lock; only while `lock` is still this step's. */
+export async function restartSync(db: D1Database, userId: number, now: string, lock: string): Promise<void> {
+	await db
+		.prepare(
+			`UPDATE sync_state SET phase = 'folders', page = 1, pages = NULL, error = NULL, updated_at = ?, locked_at = NULL
+			 WHERE user_id = ? AND locked_at = ?`
+		)
+		.bind(now, userId, lock)
+		.run();
+}
+
 // Fenced: applies only while this step still holds the lock it claimed. A step whose lock was taken over
 // changes nothing and leaves the newer lock alone; its row upserts are idempotent and may stand.
 function advance(db: D1Database, userId: number, next: Next, now: string, lock: string) {
@@ -116,11 +127,11 @@ export async function commitFolders(
 	lock: string
 ): Promise<boolean> {
 	return applied(db, [
-		db.prepare('DELETE FROM folders WHERE user_id = ?').bind(userId),
+		db.prepare(`DELETE FROM folders WHERE user_id = ? AND ${HOLDS_LOCK}`).bind(userId, userId, lock),
 		...folders.map((f) =>
 			db
-				.prepare('INSERT INTO folders (user_id, id, name, count) VALUES (?, ?, ?, ?)')
-				.bind(userId, f.id, f.name, f.count)
+				.prepare(`INSERT INTO folders (user_id, id, name, count) SELECT ?, ?, ?, ? WHERE ${HOLDS_LOCK}`)
+				.bind(userId, f.id, f.name, f.count, userId, lock)
 		),
 		advance(db, userId, next, now, lock)
 	]);
@@ -301,11 +312,12 @@ export async function commitValue(
 	return applied(db, [
 		db
 			.prepare(
-				`INSERT INTO collection_value (user_id, minimum, median, maximum, fetched_at) VALUES (?, ?, ?, ?, ?)
+				`INSERT INTO collection_value (user_id, minimum, median, maximum, fetched_at) SELECT ?, ?, ?, ?, ?
+				 WHERE ${HOLDS_LOCK}
 				 ON CONFLICT(user_id) DO UPDATE SET minimum = excluded.minimum, median = excluded.median,
 				   maximum = excluded.maximum, fetched_at = excluded.fetched_at`
 			)
-			.bind(userId, v.minimum, v.median, v.maximum, now),
+			.bind(userId, v.minimum, v.median, v.maximum, now, userId, lock),
 		db.prepare(`UPDATE users SET last_sync_at = ? WHERE id = ? AND ${HOLDS_LOCK}`).bind(now, userId, userId, lock),
 		advance(db, userId, { phase: 'done', page: 1, pages: null }, now, lock)
 	]);

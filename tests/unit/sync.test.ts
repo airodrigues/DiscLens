@@ -465,3 +465,111 @@ describe('mock failure injection', () => {
 		await expect(client.get('/users/mockuser/wants', { per_page: 100, page: 1 })).resolves.toBeTruthy();
 	});
 });
+
+describe('folder and value validation', () => {
+	beforeEach(async () => {
+		await syncToDone(mockClient());
+	});
+
+	it.each([
+		['an empty object', () => ({})],
+		['folders that is not an array', () => ({ folders: 'x' })]
+	])('a folders body with %s fails as unknown and keeps the folders', async (_name, body) => {
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/collection/folders')) {
+				for (const k of Object.keys(data)) delete data[k];
+				Object.assign(data, body());
+			}
+		});
+		const p = await runSyncStep(db, client, user, Date.now() + 20 * 60_000); // stale: restarts at folders
+		expect(p).toMatchObject({ phase: 'folders', error: 'unknown' });
+		expect(await getFolders(db, user.id)).toHaveLength(2);
+	});
+
+	it('a genuinely empty folders array is accepted', async () => {
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/collection/folders')) data.folders = [];
+		});
+		const p = await runSyncStep(db, client, user);
+		expect(p).toMatchObject({ phase: 'collection', error: null });
+		expect(await getFolders(db, user.id)).toEqual([]);
+	});
+
+	it.each([
+		['an empty object', () => ({})],
+		['one missing string', () => ({ minimum: 'a', median: 'b' })],
+		['a number instead of a string', () => ({ minimum: 'a', median: 'b', maximum: 3 })]
+	])('a value body with %s fails as unknown and keeps the stored value', async (_name, body) => {
+		const before = await getCollectionValue(db, user.id);
+		const client = hooked(undefined, (path, data) => {
+			if (path.endsWith('/collection/value')) {
+				for (const k of Object.keys(data)) delete data[k];
+				Object.assign(data, body());
+			}
+		});
+		let p = await runSyncStep(db, client, user);
+		for (let i = 0; i < 6 && p.phase !== 'value'; i++) p = await runSyncStep(db, client, user); // now at the value step
+		p = await runSyncStep(db, client, user);
+		expect(p).toMatchObject({ phase: 'value', error: 'unknown' });
+		expect(await getCollectionValue(db, user.id)).toEqual(before);
+	});
+});
+
+describe('folders and value writes are fenced by the sync lock', () => {
+	it('a folders step whose lock was taken over leaves the folders alone', async () => {
+		await syncToDone(mockClient());
+		await db.prepare("UPDATE sync_state SET phase = 'folders', page = 1, pages = NULL, locked_at = NULL WHERE user_id = ?").bind(user.id).run();
+		const stolen = new Date(Date.now() + 1000).toISOString();
+		const client = hooked(async () => {
+			await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stolen, user.id).run();
+		}, (path, data) => {
+			if (path.endsWith('/collection/folders')) data.folders = [{ id: 77, name: 'Late', count: 1 }];
+		});
+		await expect(runSyncStep(db, client, user)).rejects.toBeInstanceOf(SyncBusyError);
+		expect((await getFolders(db, user.id)).map((f) => f.name)).not.toContain('Late');
+		expect(await getFolders(db, user.id)).toHaveLength(2);
+	});
+
+	it('a value step whose lock was taken over leaves value and last_sync_at alone', async () => {
+		await syncToDone(mockClient());
+		await db.prepare("UPDATE sync_state SET phase = 'value', page = 1, locked_at = NULL WHERE user_id = ?").bind(user.id).run();
+		const before = await getCollectionValue(db, user.id);
+		const stolen = new Date(Date.now() + 1000).toISOString();
+		const client = hooked(async () => {
+			await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stolen, user.id).run();
+		}, (path, data) => {
+			if (path.endsWith('/collection/value')) Object.assign(data, { minimum: 'LATE', median: 'LATE', maximum: 'LATE' });
+		});
+		await expect(runSyncStep(db, client, user)).rejects.toBeInstanceOf(SyncBusyError);
+		expect(await getCollectionValue(db, user.id)).toEqual(before);
+	});
+});
+
+describe('a listing that shrank mid-sync', () => {
+	it.each([
+		['collection', isCollectionPage(2)],
+		['wants', (p: string, q?: Record<string, string | number>) => p.endsWith('/wants') && q?.page === 2]
+	])('a 404 on %s page 2 restarts from folders on the next step', async (phase, match) => {
+		const client = hooked(failOnce(match, () => new DiscogsError(404, 'gone')), (path, data, q) => {
+			if (phase === 'wants' && path.endsWith('/wants')) {
+				const all = [...data.wants];
+				data.pagination = { page: q!.page, pages: 2, items: 12, per_page: 6, urls: {} };
+				data.wants = q!.page === 1 ? all.slice(0, 6) : all.slice(6);
+			}
+		});
+		let p: SyncProgress = await runSyncStep(db, client, user);
+		while (!(p.phase === phase && p.page === 2)) p = await runSyncStep(db, client, user);
+		const after404 = await runSyncStep(db, client, user);
+		expect(after404).toMatchObject({ phase: 'folders', page: 1, error: null });
+		expect(await getSyncState(db, user.id)).toMatchObject({ phase: 'folders', page: 1 });
+		const rest = await syncToDone(client);
+		expect(rest.at(-1)).toMatchObject({ phase: 'done', error: null });
+	});
+
+	it('a 404 on page 1 stays an unknown error', async () => {
+		const client = hooked(failOnce(isCollectionPage(1), () => new DiscogsError(404, 'x')));
+		await runSyncStep(db, client, user);
+		const p = await runSyncStep(db, client, user);
+		expect(p).toEqual({ phase: 'collection', page: 1, pages: null, error: 'unknown' });
+	});
+});

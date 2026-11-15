@@ -8,6 +8,7 @@ import {
 	commitWantsPage,
 	failSyncStep,
 	getSyncState,
+	restartSync,
 	type CollectionEntry,
 	type WantEntry
 } from './db/sync';
@@ -39,9 +40,12 @@ export class SyncBusyError extends Error {
 /** A failed step, reduced to a short stable code (never raw error text). */
 class SyncFailure extends Error {
 	code: string;
-	constructor(code: string) {
+	/** HTTP status of the failed Discogs call, when there was one. */
+	status?: number;
+	constructor(code: string, status?: number) {
 		super(code);
 		this.code = code;
+		this.status = status;
 	}
 }
 
@@ -52,7 +56,7 @@ async function discogs<T>(client: DiscogsClient, path: string, query?: Record<st
 		if (err instanceof DiscogsError) {
 			if (err.status === 429) throw new SyncFailure('rate_limited');
 			if (err.status === 401) throw new SyncFailure('unauthorized');
-			throw new SyncFailure(err.status >= 500 ? 'discogs_unavailable' : 'unknown');
+			throw new SyncFailure(err.status >= 500 ? 'discogs_unavailable' : 'unknown', err.status);
 		}
 		throw new SyncFailure('discogs_unavailable'); // network failure
 	}
@@ -61,6 +65,7 @@ async function discogs<T>(client: DiscogsClient, path: string, query?: Record<st
 type Rec = Record<string, unknown>;
 const isRecord = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, fallback: string) => (typeof v === 'string' && v ? v : fallback);
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
 const invalid = () => new SyncFailure('unknown');
 
@@ -110,9 +115,11 @@ export async function runSyncStep(
 	try {
 		switch (state.phase) {
 			case 'folders': {
-				const data = await discogs<{ folders?: unknown[] }>(client, `/users/${name}/collection/folders`);
+				const data = await discogs<unknown>(client, `/users/${name}/collection/folders`);
+				// A body without a folders array must never read as "no folders": that would wipe the user's folders.
+				if (!isRecord(data) || !Array.isArray(data.folders)) throw invalid();
 				// Folder 0 is Discogs' virtual "All"; the app has its own all-folders view.
-				const folders = (data.folders ?? [])
+				const folders = data.folders
 					.filter(isRecord)
 					.filter((f) => isInt(f.id) && f.id !== 0)
 					.map((f) => ({ id: f.id as number, name: str(f.name, String(f.id)), count: Number(f.count) || 0 }));
@@ -181,17 +188,9 @@ export async function runSyncStep(
 				break;
 			}
 			case 'value': {
-				const v = await discogs<{ minimum?: unknown; median?: unknown; maximum?: unknown }>(
-					client,
-					`/users/${name}/collection/value`
-				);
-				applied = await commitValue(
-					db,
-					user.id,
-					{ minimum: str(v.minimum, '-'), median: str(v.median, '-'), maximum: str(v.maximum, '-') },
-					lock,
-					lock
-				);
+				const v = await discogs<unknown>(client, `/users/${name}/collection/value`);
+				if (!isRecord(v) || !isText(v.minimum) || !isText(v.median) || !isText(v.maximum)) throw invalid();
+				applied = await commitValue(db, user.id, { minimum: v.minimum, median: v.median, maximum: v.maximum }, lock, lock);
 				break;
 			}
 			case 'done':
@@ -199,6 +198,17 @@ export async function runSyncStep(
 		}
 	} catch (err) {
 		const code = err instanceof SyncFailure ? err.code : 'unknown';
+		// A page beyond the first that no longer exists means the list shrank mid-sync: retrying it would
+		// never succeed, so the sync starts over from the folders (the next step) instead of reporting an error.
+		if (
+			err instanceof SyncFailure &&
+			err.status === 404 &&
+			state.page > 1 &&
+			(state.phase === 'collection' || state.phase === 'wants')
+		) {
+			await restartSync(db, user.id, lock, lock);
+			return { phase: 'folders', page: 1, pages: null, error: null };
+		}
 		await failSyncStep(db, user.id, code, lock, lock);
 		return { ...state, error: code };
 	}
