@@ -1,3 +1,5 @@
+import { placeCountries } from '../countries';
+import mapIds from '../geo/map-ids.json';
 import { decadeBreakdown, decadeStacks, formatShares, genreSlot, monthSeries, topBreakdown } from '../stats';
 import type { User } from '../types';
 import { getDashboardFacets } from './db/facets';
@@ -5,6 +7,7 @@ import { getRandomItem } from './db/library';
 import { loadDeals } from './deals';
 
 const DEALS_PREVIEW = 4;
+const DRAWABLE = new Set<string>(mapIds);
 
 /**
  * Everything the dashboard shows. The collection is never loaded: the counts come from GROUP BY queries (one D1 round
@@ -41,6 +44,7 @@ export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'cur
 		artists: topBreakdown(facets.artists, 0).buckets,
 		labels: topBreakdown(facets.labels, 0).buckets,
 		countries,
+		countryMap: placeCountries(countries.buckets, DRAWABLE),
 		// Pressing-country data is only meaningful once most items have a country.
 		countriesCollecting: countries.unknown > facets.total / 2,
 		formats: formatShares(facets.formats, facets.total),

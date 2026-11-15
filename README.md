@@ -33,3 +33,7 @@ Esses dados são apagados:
 Eles também expiram 30 dias depois da última atualização feita com conexão: depois disso a cópia é descartada e o Garimpo avisa que a cópia offline ainda não está disponível.
 
 Risco residual aceito: se a sessão terminar enquanto o aparelho está sem conexão, a cópia local continua utilizável até o aparelho ficar online de novo (quando ela é apagada) ou até passarem os 30 dias.
+
+## Créditos
+
+Os contornos do mapa-múndi vêm do Natural Earth (domínio público), pelo pacote `world-atlas`; o arquivo estático é gerado por `npm run map:gen`.

@@ -73,6 +73,8 @@ for (let i = 0; i < 60; i++) {
 	if (i === 5) Object.assign(opts, { year: null, thumb: null }); // no year AND no thumb
 	if (i === 17) opts.year = null;
 	if (i === 11 || i === 23) opts.country = null;
+	if (i === 2 || i === 3) opts.country = 'Europe';
+	if (i === 4) opts.country = 'USSR';
 	if (i === 29) opts.title = longTitle();
 	releases.push(release(1001 + i, i, opts));
 }

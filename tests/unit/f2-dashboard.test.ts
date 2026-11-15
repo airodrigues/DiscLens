@@ -133,6 +133,17 @@ describe('dashboard: SQL facets equal the old whole-collection JS aggregation', 
 		});
 	}
 
+	it('places the demo user countries on and off the map', async () => {
+		const now = await loadDashboard(db, { id: 1, currency: 'BRL' }, today);
+		expect(now.countryMap.offMap).toEqual(
+			expect.arrayContaining([
+				{ discogs: 'Europe', kind: 'region', count: 2 },
+				{ discogs: 'USSR', kind: 'former', count: 1 }
+			])
+		);
+		expect(now.countryMap.onMap.find((c) => c.a2 === 'BR')).toMatchObject({ id: '076' });
+	});
+
 	it('the odd-shaped user is as expected (guards the fixture itself)', async () => {
 		const now = await loadDashboard(db, { id: 11, currency: 'BRL' }, today);
 		expect(now.total).toBe(9);
