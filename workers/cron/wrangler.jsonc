@@ -4,6 +4,9 @@
 	"main": "index.ts",
 	"compatibility_date": "2026-11-14",
 	"compatibility_flags": ["nodejs_compat"],
+	// A cron-only Worker: nothing should answer HTTP for it.
+	"workers_dev": false,
+	"preview_urls": false,
 	"triggers": { "crons": ["* * * * *"] },
 	// Deliberately small to stay under the free plan's 10 ms CPU per invocation; raise without a code change.
 	"vars": { "TICK_BUDGET": "6", "TICK_USERS": "3", "TICK_SLOW_EVERY": "1" },
