@@ -184,5 +184,7 @@
 	"dash_map_former": "former country",
 	"dash_map_loading": "loading map…",
 	"dash_map_error": "Couldn't load the map.",
-	"dash_map_aria": "World map: pressing countries in the collection"
+	"dash_map_aria": "World map: pressing countries in the collection",
+	"dash_map_includes": "includes {count} from {name}",
+	"dash_map_name_gdr": "East Germany"
 }

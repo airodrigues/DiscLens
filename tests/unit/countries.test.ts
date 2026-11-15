@@ -3,6 +3,35 @@ import { DISCOGS_COUNTRIES, countryName, mapStep, placeCountries } from '../../s
 import mapIds from '../../src/lib/geo/map-ids.json';
 
 describe('placeCountries', () => {
+	it('folds East Germany into Germany and keeps other former countries off-map', () => {
+		const r = placeCountries(
+			[
+				{ label: 'Germany', count: 3 },
+				{ label: 'German Democratic Republic (GDR)', count: 2 },
+				{ label: 'USSR', count: 1 }
+			],
+			new Set(['276'])
+		);
+		expect(r.onMap).toEqual([
+			{ id: '276', a2: 'DE', count: 5, merged: [{ discogs: 'German Democratic Republic (GDR)', count: 2 }] }
+		]);
+		expect(r.offMap).toEqual([{ discogs: 'USSR', kind: 'former', count: 1 }]);
+	});
+
+	it('creates the Germany entry when only East Germany rows exist', () => {
+		const r = placeCountries([{ label: 'German Democratic Republic (GDR)', count: 2 }], new Set(['276']));
+		expect(r.onMap).toEqual([
+			{ id: '276', a2: 'DE', count: 2, merged: [{ discogs: 'German Democratic Republic (GDR)', count: 2 }] }
+		]);
+		expect(r.offMap).toEqual([]);
+	});
+
+	it('sends East Germany off-map as former when Germany is not drawable', () => {
+		const r = placeCountries([{ label: 'German Democratic Republic (GDR)', count: 2 }], new Set());
+		expect(r.onMap).toEqual([]);
+		expect(r.offMap).toEqual([{ discogs: 'German Democratic Republic (GDR)', kind: 'former', count: 2 }]);
+	});
+
 	it('splits on-map and off-map rows with the right kinds and order', () => {
 		const r = placeCountries(
 			[

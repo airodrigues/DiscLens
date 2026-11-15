@@ -110,6 +110,8 @@ test.describe('pressing map', () => {
 		await expect(readout).toContainText(name);
 		await expect(readout).toContainText(/\d+ discos?/);
 		await expect(readout).not.toContainText(hint);
+		expect(await paths.first().evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
+		await expect(page.locator('svg path[aria-hidden="true"].stroke-ink')).toHaveCount(1);
 		// Focus survives the selection change: Tab lands on another path.
 		await page.keyboard.press('Tab');
 		const next = await page.evaluate(() => {

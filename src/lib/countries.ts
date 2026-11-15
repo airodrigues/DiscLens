@@ -4,7 +4,13 @@ export type OffMapKind = 'region' | 'former' | 'other';
 
 export interface PlacedCountries {
 	/** id = ISO 3166 numeric as in the map file ('076'); sorted by count desc, then a2. */
-	onMap: Array<{ id: string; a2: string; count: number }>;
+	onMap: Array<{
+		id: string;
+		a2: string;
+		count: number;
+		/** Former-country rows folded into this country (counted in `count`); absent when none. */
+		merged?: Array<{ discogs: string; count: number }>;
+	}>;
 	/** Sorted by count desc, then name. */
 	offMap: Array<{ discogs: string; kind: OffMapKind; count: number }>;
 }
@@ -240,14 +246,22 @@ const REGIONS: ReadonlySet<string> = new Set([
 ]);
 
 const FORMER: ReadonlySet<string> = new Set([
-	'USSR', 'Yugoslavia', 'Czechoslovakia', 'German Democratic Republic (GDR)', 'Serbia and Montenegro', 'Zaire', 'Burma'
+	'USSR', 'Yugoslavia', 'Czechoslovakia', 'Serbia and Montenegro', 'Zaire', 'Burma'
 ]);
+
+/** Former countries counted on a current country: Discogs name -> table name of the target. */
+export const FOLDED_FORMER: Record<string, string> = { 'German Democratic Republic (GDR)': 'Germany' };
 
 /** Groups Discogs pressing-country rows: drawable countries (summed per ISO id) and everything else, with a reason. */
 export function placeCountries(rows: Bucket[], drawable: ReadonlySet<string>): PlacedCountries {
-	const byId = new Map<string, { id: string; a2: string; count: number }>();
+	const byId = new Map<string, PlacedCountries['onMap'][number]>();
 	const off: PlacedCountries['offMap'] = [];
+	const folded: Bucket[] = [];
 	for (const row of rows) {
+		if (Object.hasOwn(FOLDED_FORMER, row.label)) {
+			folded.push(row);
+			continue;
+		}
 		const c = Object.hasOwn(DISCOGS_COUNTRIES, row.label) ? DISCOGS_COUNTRIES[row.label] : undefined;
 		if (c && drawable.has(c.num)) {
 			const cur = byId.get(c.num);
@@ -257,6 +271,20 @@ export function placeCountries(rows: Bucket[], drawable: ReadonlySet<string>): P
 			const kind: OffMapKind = c ? 'other' : REGIONS.has(row.label) ? 'region' : FORMER.has(row.label) ? 'former' : 'other';
 			off.push({ discogs: row.label, kind, count: row.count });
 		}
+	}
+	for (const row of folded) {
+		const t = DISCOGS_COUNTRIES[FOLDED_FORMER[row.label]];
+		if (t && drawable.has(t.num)) {
+			const cur = byId.get(t.num) ?? { id: t.num, a2: t.a2, count: 0 };
+			cur.count += row.count;
+			(cur.merged ??= []).push({ discogs: row.label, count: row.count });
+			byId.set(t.num, cur);
+		} else {
+			off.push({ discogs: row.label, kind: 'former', count: row.count });
+		}
+	}
+	for (const c of byId.values()) {
+		c.merged?.sort((a, b) => b.count - a.count || (a.discogs < b.discogs ? -1 : a.discogs > b.discogs ? 1 : 0));
 	}
 	return {
 		onMap: [...byId.values()].sort((a, b) => b.count - a.count || a.a2.localeCompare(b.a2)),

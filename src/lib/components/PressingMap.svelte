@@ -15,9 +15,18 @@
 	const fmt = (n: number) => n.toLocaleString(locale);
 	const countText = (n: number) => (n === 1 ? m.dash_map_count_one() : m.dash_map_count({ count: fmt(n) }));
 
-	const named = $derived(map.onMap.map((c) => ({ ...c, name: countryName(c.a2, locale) })));
+	const formerName = (discogs: string) =>
+		discogs === 'German Democratic Republic (GDR)' ? m.dash_map_name_gdr() : discogs;
+	const includesNote = (c: PlacedCountries['onMap'][number]) =>
+		(c.merged ?? [])
+			.map((x) => m.dash_map_includes({ count: fmt(x.count), name: formerName(x.discogs) }))
+			.join(', ');
+
+	const named = $derived(
+		map.onMap.map((c) => ({ ...c, name: countryName(c.a2, locale), note: includesNote(c) }))
+	);
 	const counts = $derived(new Map(map.onMap.map((c) => [c.id, c.count])));
-	const labels = $derived(new Map(named.map((c) => [c.id, `${c.name}: ${countText(c.count)}`])));
+	const labels = $derived(new Map(named.map((c) => [c.id, `${c.name}: ${countText(c.count)}${c.note ? `, ${c.note}` : ''}`])));
 	const top = $derived(named.slice(0, 8));
 	const topMax = $derived(Math.max(1, top[0]?.count ?? 1));
 	const sel = $derived(named.find((c) => c.id === selected) ?? null);
@@ -57,6 +66,8 @@
 					<span class="min-w-0 text-[18px] font-semibold">{sel.name}</span>
 					<span class="font-mono text-[14px] whitespace-nowrap">{countText(sel.count)}</span>
 					<span class="font-mono text-[12px] whitespace-nowrap text-muted">{m.dash_map_share({ pct: pct.toLocaleString(locale) })}</span>
+					{#if sel.note}<span class="font-mono text-[12px] text-muted">{sel.note}</span>{/if}
+					{#if sel.note}<span class="font-mono text-[12px] text-muted">{sel.note}</span>{/if}
 				{:else}
 					<span class="text-[14px] text-muted">{m.dash_map_hint()}</span>
 				{/if}

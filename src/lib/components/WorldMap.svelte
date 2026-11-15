@@ -42,7 +42,8 @@
 		return () => ctrl.abort();
 	});
 
-	// DOM order stays fixed (moving a focused node would drop focus); the selected outline is an overlay.
+	// DOM order stays fixed (moving a focused node would drop focus); the selected (and focused: focus selects) outline is an overlay.
+	// Inline outline:none because the global :focus-visible rule would draw the path's bounding box.
 	const selShape = $derived(selected && shapes ? (shapes.find((s) => s.id === selected) ?? null) : null);
 </script>
 
@@ -72,7 +73,8 @@
 							role="button"
 							tabindex="0"
 							aria-label={labels.get(id)}
-							class="{FILLS[mapStep(n)]} cursor-pointer stroke-bg outline-none"
+							class="{FILLS[mapStep(n)]} cursor-pointer stroke-bg"
+							style="outline: none"
 							stroke-width="0.6"
 							stroke-linejoin="round"
 							onmouseenter={() => onpick(id)}
@@ -95,7 +97,7 @@
 						d={selShape.d}
 						aria-hidden="true"
 						class="pointer-events-none fill-none stroke-ink"
-						stroke-width="1.6"
+						stroke-width="2"
 						stroke-linejoin="round"
 					/>
 				{/if}
