@@ -89,9 +89,12 @@ of `collection_items (user_id, instance_id)` and `wants (user_id, release_id)`, 
 `price_snapshots`, `fetch_backoff` and `releases` reached by their primary keys. A user's holdings are scanned at
 most once per priority per reset, not every tick: a selection that comes back short sets its done flag
 (`enrich_done`, `unpriced_done`; `snap_day` and `stale_day` hold the UTC day) and the user drops out of the pick
-query. The flags are reset by a finished sync, by a login (the row is deleted) and, for `enrich_done` and
-`unpriced_done` only, by one `UPDATE` over all rows on the tick at 00:00 UTC (it lets backed-off pairs be retried
-once a day). A 401 or an undecryptable token sets `auth_failed_at`; that user is not picked for 24 hours.
+query. The flags are reset by a finished sync (which also sets `reset_at`) and by a login (the row is deleted).
+Backed-off pairs are retried by a targeted mechanism, not a periodic reset: when a fetch fails with a backoff, the
+user's `retry_at` keeps the earliest `retry_after` among its failed pairs; the pick query brings the user back once
+`retry_at <= now` (on a non-slow tick once, for priority 1; the other priorities on the next slow tick), with all
+its flags treated as not done, and the flags and `retry_at` are rewritten from what that tick found. A 401 or an
+undecryptable token sets `auth_failed_at`; that user is not picked for 24 hours.
 
 Statements per tick (D1 statements, not Discogs calls; measured with a statement counter in the unit tests):
 
@@ -103,22 +106,24 @@ Statements per tick (D1 statements, not Discogs calls; measured with a statement
 | Worst case, 6 users, all priorities each, budget 40 | at most 45 (asserted); about 38 by count (1 + 24 + about 13 writes) |
 
 Every statement binds at most 100 parameters, independent of the number of users (a unit test with 30 token users
-fails any statement over 100). The pick statement binds 4 values.
+fails any statement over 100). The pick statement binds 5 values.
 
 Rough rows read per day, an estimate and not a measurement on D1:
 
 - Steady state, 1,000 users with 5,000 items each, all flags done: every tick runs the pick, which reads the user
   rows and looks up each `job_state` row: about 1,440 ticks x 1,000 user rows = 1.4M, plus about as many
   `job_state` primary-key lookups, so about 2.9M rows per day, independent of the size of the collections.
-- The daily reset is not free: after 00:00 UTC every user is picked again and its holdings are scanned once per
-  priority. For a user with 5,000 collection items and 1,000 wants that is roughly 12k rows for enrichment
-  (holdings plus `releases` lookups), 2k for want snapshots, 10k for never-priced and 10k for stale prices, about
-  34k rows per user per day, so about 34M rows per day for 1,000 users on top of the steady state. That exceeds the
-  free plan's 5M rows per day (roughly 100 such users fit); the free plan is for a handful of users. If it matters,
-  the targeted reset the design allows (only users that have a `fetch_backoff` pair whose `retry_after` has passed)
-  cuts it to the users that actually need a retry.
-- A sync that reaches `done` resets that user's flags, so its next tick rescans that one user.
+- There is no daily rescan: a user is scanned again only when a sync finished for it, when it logs in again, or
+  when one of its backed-off pairs comes due. With a typical few failing pairs per day that is a small fraction of
+  the users, each costing about 34k rows for one full re-evaluation (5,000 collection items and 1,000 wants: roughly
+  12k for enrichment, 2k for want snapshots, 10k for never-priced, 10k for stale prices). The steady-state figure
+  above is therefore the estimate to plan with; a first sync or a burst of failing pairs adds the 34k rows per
+  affected user. Whether the free plan's 5M rows per day holds depends on how many users are re-evaluated per day
+  (about 100 per day would use it up), which is not measured.
+- A due retry costs one extra statement (the earliest backoff still pending among the user's holdings) so that a pair
+  that was not yet due is not forgotten; six due users on a slow tick measured 38 statements.
 
-Known limit: the tick writes the flags it decided at the end, from the state it read when picking. A sync that
-finishes for the same user in those few seconds has its reset overwritten, and the new holdings wait for the next
-daily reset. This is not guarded.
+Known limit, closed: a sync that finishes while a tick is running sets `reset_at`; the tick's final upsert keeps the
+flags the sync left for any row whose `reset_at` is later than the tick's start (decided inside the SQL statement).
+A pair that is in backoff when a sync resets the user is not recorded in `retry_at` by the rescan (selections skip
+backed-off pairs); it is picked up when its backoff is over and the user is next scanned for another reason.

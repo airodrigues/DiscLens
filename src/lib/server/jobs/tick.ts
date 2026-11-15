@@ -51,13 +51,15 @@ const MARK_PER_STATEMENT = 90;
 const PRICES_PER_STATEMENT = 18; // 5 params per row
 const BACKOFF_PER_STATEMENT = 30; // 3 params per row + 1
 const CLEAR_PER_STATEMENT = 45; // 2 params per row
-const STATE_PER_STATEMENT = 12; // 7 params per row
+const STATE_PER_STATEMENT = 11; // 8 params per row + 1
 
 /** 1 enrichment, 2 daily want snapshots, 3 collection releases never priced, 4 stale collection prices. */
 type Phase = 1 | 2 | 3 | 4;
 interface Candidate {
 	release_id: number;
 	wanted?: number;
+	/** Failures already stored for the pair (0 when none): gives the next backoff delay. */
+	fc: number;
 }
 /** A picked user with its stored job state (defaults when it has no row yet). */
 interface PickedUser {
@@ -68,6 +70,8 @@ interface PickedUser {
 	snap_day: string;
 	unpriced_done: number;
 	stale_day: string;
+	retry_at: string | null;
+	served_at: string;
 }
 /** What the tick decided for one served user: the row written back to job_state. */
 interface UserState {
@@ -76,6 +80,8 @@ interface UserState {
 	snapDay: string;
 	unpricedDone: boolean;
 	staleDay: string;
+	/** Earliest retry_after of the pairs that failed with a backoff while serving this user; null = none pending. */
+	retryAt: string | null;
 	authFailed: boolean;
 }
 interface PriceRow {
@@ -96,24 +102,32 @@ function chunks<T>(rows: T[], size: number): T[][] {
 const backedOff = (release: string) =>
 	`EXISTS (SELECT 1 FROM fetch_backoff b WHERE b.release_id = ${release} AND b.currency = ?2 AND b.retry_after > ?3)`;
 
+/** The failure count stored for the pair (release, the user's currency): 0 when it has no backoff row. */
+const failCount = (release: string) =>
+	`COALESCE((SELECT b2.fail_count FROM fetch_backoff b2 WHERE b2.release_id = ${release} AND b2.currency = ?2), 0) AS fc`;
+
 /**
  * Step 1: the users to serve in this tick, with their stored state. One statement with four bound parameters
- * (the 24-hour cutoff for auth failures, the slow flag, today, the limit), however many users exist. A user is
- * a candidate when it has a token, did not fail authorization lately, and may have work: enrichment not known
- * to be finished, or, on slow ticks, the snapshot / never-priced / stale passes not finished.
+ * (the 24-hour cutoff for auth failures, the slow flag, today, the limit, now), however many users exist. A user
+ * is a candidate when it has a token, did not fail authorization lately, and may have work: enrichment not known
+ * to be finished; on slow ticks, the snapshot / never-priced / stale passes not finished; or a backoff retry that
+ * is due (`retry_at <= now`; off the slow ticks only once, while `served_at` is still before `retry_at`, so a due
+ * retry waiting for the next slow tick is not picked every minute).
  */
-function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day: string }) {
+function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day: string; now: string }) {
 	return db
 		.prepare(
 			`SELECT u.id, u.currency, u.token_enc, COALESCE(j.enrich_done, 0) AS enrich_done, COALESCE(j.snap_day, '') AS snap_day,
-				COALESCE(j.unpriced_done, 0) AS unpriced_done, COALESCE(j.stale_day, '') AS stale_day
+				COALESCE(j.unpriced_done, 0) AS unpriced_done, COALESCE(j.stale_day, '') AS stale_day,
+				j.retry_at AS retry_at, COALESCE(j.served_at, '') AS served_at
 			 FROM users u LEFT JOIN job_state j ON j.user_id = u.id
 			 WHERE u.token_enc IS NOT NULL AND (j.auth_failed_at IS NULL OR j.auth_failed_at < ?1)
 			   AND (COALESCE(j.enrich_done, 0) = 0 OR (?2 = 1 AND (COALESCE(j.snap_day, '') <> ?3
-			        OR COALESCE(j.unpriced_done, 0) = 0 OR COALESCE(j.stale_day, '') <> ?3)))
+			        OR COALESCE(j.unpriced_done, 0) = 0 OR COALESCE(j.stale_day, '') <> ?3))
+			        OR (j.retry_at IS NOT NULL AND j.retry_at <= ?5 AND (?2 = 1 OR COALESCE(j.served_at, '') < j.retry_at)))
 			 ORDER BY COALESCE(j.served_at, ''), u.id LIMIT ?4`
 		)
-		.bind(at.authCutoff, at.slow ? 1 : 0, at.day, USERS_PER_TICK)
+		.bind(at.authCutoff, at.slow ? 1 : 0, at.day, USERS_PER_TICK, at.now)
 		.all<PickedUser>();
 }
 
@@ -135,7 +149,7 @@ function selectForUser(
 		// "wanted": the user wants the release, so today's snapshot is written together with the enrichment.
 		return db
 			.prepare(
-				`SELECT h.release_id AS release_id, EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = h.release_id) AS wanted
+				`SELECT h.release_id AS release_id, ${failCount('h.release_id')}, EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = h.release_id) AS wanted
 				 FROM (SELECT release_id FROM collection_items WHERE user_id = ?1 UNION SELECT release_id FROM wants WHERE user_id = ?1) h
 				 JOIN releases r ON r.id = h.release_id
 				 WHERE r.enriched_at IS NULL AND NOT ${backedOff('h.release_id')}
@@ -146,7 +160,7 @@ function selectForUser(
 	if (phase === 2) {
 		return db
 			.prepare(
-				`SELECT w.release_id AS release_id FROM wants w
+				`SELECT w.release_id AS release_id, ${failCount('w.release_id')} FROM wants w
 				 WHERE w.user_id = ?1
 				   AND NOT EXISTS (SELECT 1 FROM price_snapshots s WHERE s.release_id = w.release_id AND s.currency = ?2 AND s.day = ?5)
 				   AND NOT ${backedOff('w.release_id')}
@@ -157,7 +171,7 @@ function selectForUser(
 	if (phase === 3) {
 		return db
 			.prepare(
-				`SELECT DISTINCT ci.release_id AS release_id FROM collection_items ci
+				`SELECT DISTINCT ci.release_id AS release_id, ${failCount('ci.release_id')} FROM collection_items ci
 				 WHERE ci.user_id = ?1
 				   AND NOT EXISTS (SELECT 1 FROM release_prices rp WHERE rp.release_id = ci.release_id AND rp.currency = ?2)
 				   AND NOT ${backedOff('ci.release_id')}
@@ -167,12 +181,27 @@ function selectForUser(
 	}
 	return db
 		.prepare(
-			`SELECT DISTINCT ci.release_id AS release_id, rp.checked_at AS checked_at FROM collection_items ci
+			`SELECT DISTINCT ci.release_id AS release_id, ${failCount('ci.release_id')}, rp.checked_at AS checked_at FROM collection_items ci
 			 JOIN release_prices rp ON rp.release_id = ci.release_id AND rp.currency = ?2
 			 WHERE ci.user_id = ?1 AND rp.checked_at < ?5 AND NOT ${backedOff('ci.release_id')}
 			 ORDER BY rp.checked_at, ci.release_id LIMIT ?4`
 		)
 		.bind(...who, at.staleBefore);
+}
+
+/**
+ * For a user whose due retry was just re-evaluated: the earliest retry_after, still in the future, of pairs in
+ * backoff among its holdings (a pair that was not due yet when another one was retried). Only run for due users.
+ */
+async function pendingBackoff(db: D1Database, user: PickedUser, now: string): Promise<string | null> {
+	const row = await db
+		.prepare(
+			`SELECT MIN(b.retry_after) AS t FROM (SELECT release_id FROM collection_items WHERE user_id = ?1 UNION SELECT release_id FROM wants WHERE user_id = ?1) h
+			 JOIN fetch_backoff b ON b.release_id = h.release_id AND b.currency = ?2 AND b.retry_after > ?3`
+		)
+		.bind(user.id, user.currency, now)
+		.first<{ t: string | null }>();
+	return row?.t ?? null;
 }
 
 /** Everything a tick learned, written in a few multi-row statements at the end. */
@@ -269,15 +298,23 @@ class Writes {
 			);
 		}
 		// One multi-row upsert of the served users' state. auth_failed_at is null for a user that was served
-		// without a failure (it was null or older than 24 hours), which clears an old failure.
+		// without a failure (it was null or older than 24 hours), which clears an old failure. A row whose stored
+		// reset_at is later than this tick's start was reset by a sync while the tick ran: it keeps the flags the
+		// sync left (decided inside the statement, not by a read) and only takes served_at; its retry_at is the
+		// earlier of the stored and the new one.
 		for (const rows of chunks(this.states, STATE_PER_STATEMENT)) {
+			const start = `?${rows.length * 8 + 1}`;
+			const keep = (col: string) => `${col} = CASE WHEN job_state.reset_at > ${start} THEN job_state.${col} ELSE excluded.${col} END`;
 			out.push(
 				db
 					.prepare(
-						`INSERT INTO job_state (user_id, served_at, enrich_done, snap_day, unpriced_done, stale_day, auth_failed_at)
-						 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?)')}
-						 ON CONFLICT(user_id) DO UPDATE SET served_at = excluded.served_at, enrich_done = excluded.enrich_done,
-						   snap_day = excluded.snap_day, unpriced_done = excluded.unpriced_done, stale_day = excluded.stale_day,
+						`INSERT INTO job_state (user_id, served_at, enrich_done, snap_day, unpriced_done, stale_day, retry_at, auth_failed_at)
+						 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?, ?)')}
+						 ON CONFLICT(user_id) DO UPDATE SET served_at = excluded.served_at, ${keep('enrich_done')}, ${keep('snap_day')},
+						   ${keep('unpriced_done')}, ${keep('stale_day')},
+						   retry_at = CASE WHEN job_state.reset_at > ${start}
+						     THEN MIN(COALESCE(job_state.retry_at, excluded.retry_at), COALESCE(excluded.retry_at, job_state.retry_at))
+						     ELSE excluded.retry_at END,
 						   auth_failed_at = excluded.auth_failed_at`
 					)
 					.bind(
@@ -288,8 +325,10 @@ class Writes {
 							r.snapDay,
 							r.unpricedDone ? 1 : 0,
 							r.staleDay,
+							r.retryAt,
 							r.authFailed ? checkedAt : null
-						])
+						]),
+						checkedAt
 					)
 			);
 		}
@@ -313,12 +352,16 @@ function pruneBackoff(db: D1Database, now: Date) {
  *    releases never priced, 4 stale collection prices) with one bounded query per priority over its own rows.
  *    A selection that comes back short (fewer rows than the limit it was asked for) and was fully worked off
  *    marks that kind of work as done in job_state, so the user's holdings are not scanned again until the
- *    flag is reset: by a finished sync, a login, or the daily reset below.
+ *    flag is reset: by a finished sync, a login, or a due retry (below).
  * 4. Everything is written in batched multi-row statements at the end, job_state included.
  *
- * Daily reset: on the tick whose UTC hour and minute are both 0, `enrich_done` and `unpriced_done` go back to 0
- * for all rows, once per UTC day. It is what lets pairs that were in backoff when a selection ran be retried;
- * `snap_day` and `stale_day` need no reset, they are compared with today.
+ * Retry of backed-off pairs: a pair that failed is left out of every selection until its retry_after, so the
+ * selection that ran meanwhile could not see it and the user's flags may be done. The tick therefore stores in
+ * `job_state.retry_at` the earliest retry_after of the pairs that failed while serving the user; the pick query
+ * brings the user back when it is due, with all its flags treated as not done for that tick, and the flags are
+ * rewritten from what the tick finds. Users without a due retry_at are never rescanned by this mechanism, and
+ * there is no periodic reset. A finished sync sets `reset_at`; the end-of-tick upsert never writes "done" flags
+ * over a reset that landed after the tick started.
  *
  * Never throws; failures are counted and logged as codes only.
  */
@@ -345,14 +388,11 @@ export async function runTick(
 	let enriched = 0;
 	let stop: 'rate' | undefined;
 
-	// Step 0 (once per UTC day) and step 1.
+	// Step 1.
 	let picked: PickedUser[] = [];
 	try {
-		if (now.getUTCHours() === 0 && now.getUTCMinutes() === 0) {
-			await db.prepare('UPDATE job_state SET enrich_done = 0, unpriced_done = 0').run();
-		}
 		const authCutoff = new Date(now.getTime() - AUTH_RETRY_HOURS * HOUR_MS).toISOString();
-		picked = (await pickUsers(db, { authCutoff, slow, day })).results;
+		picked = (await pickUsers(db, { authCutoff, slow, day, now: checkedAt })).results;
 	} catch {
 		console.error(`${LOG} d1_error=users`); // fixed text: a D1 error message may carry SQL or values
 		return { enriched: 0, priced: 0, stoppedBy: 'empty' };
@@ -370,17 +410,30 @@ export async function runTick(
 
 	/** Serves one user with up to `allowance` calls; returns how many it used. */
 	async function serve(user: PickedUser, allowance: number): Promise<number> {
+		// A due retry: every flag counts as not done, so this tick looks again at what it can now fetch. Off the
+		// slow ticks only priority 1 runs; the other flags stay not done and retry_at stays due until a slow tick.
+		const due = user.retry_at !== null && user.retry_at <= checkedAt && (slow || user.served_at < user.retry_at);
 		const state: UserState = {
 			id: user.id,
-			enrichDone: !!user.enrich_done,
-			snapDay: user.snap_day,
-			unpricedDone: !!user.unpriced_done,
-			staleDay: user.stale_day,
+			enrichDone: !due && !!user.enrich_done,
+			snapDay: due ? '' : user.snap_day,
+			unpricedDone: !due && !!user.unpriced_done,
+			staleDay: due ? '' : user.stale_day,
+			retryAt: user.retry_at,
 			authFailed: false
 		};
+		let newRetry: string | null = null;
 		writes.states.push(state);
 		let left = allowance;
 		let client: DiscogsClient | undefined;
+
+		/** A backoff failure for the pair: written at the end, and the user's retry_at remembers when it is due (same delay as the SQL upsert). */
+		function backOff(c: Candidate) {
+			writes.addFailure(c.release_id, user.currency);
+			const hours = Math.min(MAX_BACKOFF_HOURS, 2 ** Math.min(c.fc ?? 0, 10));
+			const retryAfter = new Date(now.getTime() + hours * HOUR_MS).toISOString();
+			if (newRetry === null || retryAfter < newRetry) newRetry = retryAfter;
+		}
 
 		/** Runs one priority; true when its selection came back short and every row of it was worked off. */
 		async function runPhase(phase: Phase): Promise<boolean> {
@@ -424,7 +477,7 @@ export async function runTick(
 					if (typeof data !== 'object' || data === null || data.id !== c.release_id) {
 						// Not the release we asked for: write nothing and retry later.
 						fail('invalid');
-						writes.addFailure(c.release_id, user.currency);
+						backOff(c);
 					} else {
 						// A valid body without price fields means "none for sale".
 						const country = typeof data.country === 'string' && data.country ? data.country : null;
@@ -466,7 +519,7 @@ export async function runTick(
 					} else {
 						// 5xx, network error or any other 4xx (403, 400...): back this pair off, write nothing.
 						fail(status ? String(status) : 'net');
-						writes.addFailure(c.release_id, user.currency);
+						backOff(c);
 					}
 				}
 			}
@@ -478,6 +531,24 @@ export async function runTick(
 			if (state.snapDay !== day && (await runPhase(2))) state.snapDay = day;
 			if (!state.unpricedDone && (await runPhase(3))) state.unpricedDone = true;
 			if (state.staleDay !== day && (await runPhase(4))) state.staleDay = day;
+		}
+		// retry_at: see the header comment. A due retry on a slow tick has re-evaluated everything, so it is
+		// recomputed; the leftover query finds pairs still in backoff that were not yet due.
+		const earliest = (...xs: (string | null)[]) => xs.filter((x): x is string => x !== null).sort()[0] ?? null;
+		if (due && slow && !state.authFailed) {
+			let leftover: string | null = null;
+			try {
+				leftover = await pendingBackoff(db, user, checkedAt);
+			} catch {
+				console.error(`${LOG} d1_error=retry`);
+			}
+			state.retryAt = earliest(newRetry, leftover);
+		} else if (due) {
+			state.retryAt = newRetry ?? user.retry_at; // off a slow tick: stays due until the slow tick re-evaluates
+		} else if (user.retry_at !== null && user.retry_at <= checkedAt) {
+			state.retryAt = user.retry_at; // already handled on a non-slow tick, waiting for a slow one
+		} else {
+			state.retryAt = earliest(user.retry_at, newRetry);
 		}
 		if (state.authFailed) authFailed.add(user.id);
 		return allowance - left;

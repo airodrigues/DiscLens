@@ -115,9 +115,11 @@ interface JobState {
 	unpriced_done: number;
 	stale_day: string;
 	auth_failed_at: string | null;
+	retry_at: string | null;
+	reset_at: string;
 }
 const jobState = (userId: number) => db.prepare('SELECT * FROM job_state WHERE user_id = ?').bind(userId).first<JobState>();
-/** Emulates what the daily reset (or a sync) does, so a test can look at one selection in isolation. */
+/** Puts every done flag back, so a test can look at one selection again in isolation. */
 const resetFlags = () => db.prepare("UPDATE job_state SET enrich_done = 0, unpriced_done = 0, snap_day = '', stale_day = ''").run();
 const markAllDone = (day = TODAY) =>
 	db
@@ -518,13 +520,14 @@ describe('fairness', () => {
 
 /** A D1 stand-in that counts prepared statements and the largest bind list, delegating to the real one. */
 function counting() {
-	const stats = { prepares: 0, maxBinds: 0 };
+	const stats = { prepares: 0, maxBinds: 0, sqls: [] as string[] };
 	const wrapped = new Proxy(db, {
 		get(target, prop) {
 			const v = Reflect.get(target, prop, target);
 			if (prop === 'prepare') {
 				return (sql: string) => {
 					stats.prepares++;
+					stats.sqls.push(sql);
 					const stmt = target.prepare(sql);
 					return new Proxy(stmt, {
 						get(t, p) {
@@ -650,25 +653,22 @@ describe('backoff for failing fetches', () => {
 		await run(f, 40, db, at('2026-11-14T12:00:00.000Z'));
 		expect(f.calls).toHaveLength(1);
 		expect(await backoff(1)).toEqual({ fail_count: 1, retry_after: '2026-11-14T13:00:00.000Z' });
-		await resetFlags(); // stands in for the daily reset: done flags are not rescanned
 		await run(f, 40, db, at('2026-11-14T12:30:00.000Z'));
 		expect(f.calls).toHaveLength(1); // still backed off
-		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T13:00:00.000Z'));
 		expect(f.calls).toHaveLength(2);
 		expect(await backoff(1)).toEqual({ fail_count: 2, retry_after: '2026-11-14T15:00:00.000Z' });
-		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T14:30:00.000Z'));
 		expect(f.calls).toHaveLength(2);
-		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T15:00:00.000Z'));
 		expect(await backoff(1)).toEqual({ fail_count: 3, retry_after: '2026-11-14T19:00:00.000Z' }); // +4 h
+		expect((await jobState(1))!.retry_at).toBe('2026-11-14T19:00:00.000Z'); // the pair's retry_after
 		await db.prepare('UPDATE fetch_backoff SET fail_count = 9, retry_after = ? WHERE release_id = 1').bind('2026-11-15T00:00:00.000Z').run();
-		await resetFlags();
+		await db.prepare('UPDATE job_state SET retry_at = ?').bind('2026-11-15T00:00:00.000Z').run();
 		await run(f, 40, db, at('2026-11-15T00:00:00.000Z'));
 		expect(await backoff(1)).toEqual({ fail_count: 10, retry_after: '2026-11-16T00:00:00.000Z' }); // capped at 24 h
 		await db.prepare('UPDATE fetch_backoff SET fail_count = 1000 WHERE release_id = 1').run();
-		await resetFlags();
+		await db.prepare('UPDATE job_state SET retry_at = ?').bind('2026-11-16T00:00:00.000Z').run();
 		await run(f, 40, db, at('2026-11-16T00:00:00.000Z'));
 		expect((await backoff(1))!.retry_after).toBe('2026-11-17T00:00:00.000Z');
 		expect(await enrichedCount()).toBe(0); // never marked: it may still succeed later
@@ -1139,7 +1139,9 @@ describe('the job_state flags', () => {
 			snap_day: TODAY,
 			unpriced_done: 1,
 			stale_day: TODAY,
-			auth_failed_at: null
+			auth_failed_at: null,
+			retry_at: null,
+			reset_at: ''
 		});
 	});
 
@@ -1200,32 +1202,217 @@ describe('the job_state flags', () => {
 		await run(fakeFetch(), 40, broken, slow);
 		expect(await jobState(1)).toBeNull();
 	});
+});
 
-	it('daily reset: at 00:00 UTC enrich_done and unpriced_done go back to 0, at no other minute', async () => {
+describe('targeted retry of backed-off pairs', () => {
+	const t0 = at('2026-11-14T12:00:00.000Z');
+
+	it('a 5xx makes the user done with retry_at = the pair retry_after; nothing queries the user until then', async () => {
+		await addUser(1, 'BRL');
+		for (let u = 2; u <= 31; u++) await addUser(u, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await markAllDone();
+		await db.prepare("UPDATE job_state SET enrich_done = 0 WHERE user_id = 1").run();
+		const f = fakeFetch(() => ({ status: 503 }));
+		await run(f, 40, db, t0);
+		expect(f.calls).toHaveLength(1);
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, unpriced_done: 1, retry_at: '2026-11-14T13:00:00.000Z' });
+		const idleSlow = counting();
+		await run(f, 40, idleSlow.db, at('2026-11-14T12:30:00.000Z'));
+		expect(idleSlow.stats.prepares).toBeLessThanOrEqual(2);
+		const idle = counting();
+		await run(f, 40, idle.db, at('2026-11-14T12:59:00.000Z'));
+		expect(idle.stats.prepares).toBe(1);
+		expect(f.calls).toHaveLength(1);
+	});
+
+	it('at retry_at the user is picked, the pair refetched and, on success, retry_at is cleared by the next slow tick', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		let fail = true;
+		const f = fakeFetch(() => (fail ? { status: 503 } : undefined));
+		await run(f, 40, db, t0);
+		fail = false;
+		await run(f, 40, db, at('2026-11-14T13:01:00.000Z')); // non-slow: priority 1 only, retry_at stays due
+		expect(f.calls).toHaveLength(2);
+		expect(await enrichedCount()).toBe(1);
+		expect(await backoff(1)).toBeNull();
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: '', retry_at: '2026-11-14T13:00:00.000Z' });
+		const next = counting();
+		await run(f, 40, next.db, at('2026-11-14T13:02:00.000Z'));
+		expect(next.stats.prepares).toBe(1); // not picked every minute while waiting for the slow tick
+		await run(f, 40, db, at('2026-11-14T13:10:00.000Z'));
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: TODAY, unpriced_done: 1, stale_day: TODAY, retry_at: null });
+	});
+
+	it('a due retry on a slow tick re-evaluates every priority and clears retry_at when nothing failed again', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		let fail = true;
+		const f = fakeFetch(() => (fail ? { status: 500 } : undefined));
+		await run(f, 40, db, t0);
+		fail = false;
+		await run(f, 40, db, at('2026-11-14T13:10:00.000Z'));
+		expect(f.calls).toHaveLength(2);
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, unpriced_done: 1, snap_day: TODAY, stale_day: TODAY, retry_at: null });
+	});
+
+	it('a repeated failure moves retry_at to the new, doubled retry_after', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const f = fakeFetch(() => ({ status: 503 }));
+		await run(f, 40, db, t0);
+		await run(f, 40, db, at('2026-11-14T13:00:00.000Z'));
+		expect(await backoff(1)).toEqual({ fail_count: 2, retry_after: '2026-11-14T15:00:00.000Z' });
+		expect((await jobState(1))!.retry_at).toBe('2026-11-14T15:00:00.000Z');
+	});
+
+	it('keeps the earliest of a retry_at still in the future and the new failures', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await db.prepare("INSERT INTO job_state (user_id, retry_at) VALUES (1, '2026-11-14T12:30:00.000Z')").run();
+		await run(fakeFetch(() => ({ status: 503 })), 40, db, t0);
+		expect((await jobState(1))!.retry_at).toBe('2026-11-14T12:30:00.000Z');
+		await db.prepare("UPDATE job_state SET retry_at = '2026-11-14T20:00:00.000Z', enrich_done = 0").run();
+		await db.prepare('DELETE FROM fetch_backoff').run();
+		await run(fakeFetch(() => ({ status: 503 })), 40, db, t0);
+		expect((await jobState(1))!.retry_at).toBe('2026-11-14T13:00:00.000Z');
+	});
+
+	it('users without a due retry_at are not rescanned: with 30 done users and one due user only that user gets queries', async () => {
+		for (let u = 1; u <= 31; u++) await addUser(u, 'BRL');
+		await addRelease(1);
+		await owns(31, 1);
+		await markAllDone();
+		await db.prepare("UPDATE job_state SET retry_at = '2026-11-14T11:59:00.000Z' WHERE user_id = 31").run();
+		await db.prepare("UPDATE job_state SET retry_at = '2026-11-14T18:00:00.000Z' WHERE user_id = 5").run();
+		const c = counting();
+		const f = fakeFetch();
+		await run(f, 40, c.db, at('2026-11-14T12:01:00.000Z'));
+		expect(f.calls.map((x) => x.token)).toEqual(['tok-31']);
+		expect(c.stats.sqls.filter((q) => q.includes('FROM collection_items'))).toHaveLength(1);
+		expect(c.stats.prepares).toBeLessThanOrEqual(10);
+	});
+
+	it('a pair still in backoff when another one is retried keeps retry_at set (it is not lost)', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await addRelease(2);
+		await owns(1, 2);
+		await setBackoff(2, 1, '2026-11-14T18:00:00.000Z'); // failed earlier, not due yet
+		let fail = true;
+		const f = fakeFetch(() => (fail ? { status: 503 } : undefined));
+		await run(f, 40, db, t0); // release 1 fails: retry_at 13:00
+		expect((await jobState(1))!.retry_at).toBe('2026-11-14T13:00:00.000Z');
+		fail = false;
+		await run(f, 40, db, at('2026-11-14T13:10:00.000Z')); // release 1 succeeds, release 2 is still in backoff
+		expect(f.calls.map((c) => c.id)).toEqual([1, 1]);
+		expect((await jobState(1))!.retry_at).toBe('2026-11-14T18:00:00.000Z');
+		await run(f, 40, db, at('2026-11-14T18:10:00.000Z'));
+		expect(f.calls.map((c) => c.id)).toEqual([1, 1, 2]);
+		expect((await jobState(1))!.retry_at).toBeNull();
+	});
+
+	it('six due users on a slow tick stay within 45 statements and 100 parameters', async () => {
+		await manyUsers(1, 6);
+		for (let u = 1; u <= 6; u++) {
+			const base = u * 10;
+			await addRelease(base + 1);
+			await owns(u, base + 1);
+			await addRelease(base + 2, ago(2));
+			await wants(u, base + 2);
+			await addRelease(base + 3, ago(2));
+			await owns(u, base + 3);
+			await addRelease(base + 4, ago(2));
+			await owns(u, base + 4);
+			await price(base + 4, u % 2 ? 'BRL' : 'EUR', ago(10));
+		}
+		await markAllDone();
+		await db.prepare("UPDATE job_state SET retry_at = '2026-11-14T11:00:00.000Z'").run();
+		const c = counting();
+		const f = fakeFetch();
+		await run(f, 40, c.db);
+		expect(f.calls).toHaveLength(24);
+		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
+	});
+
+	it('there is no daily reset: a done user stays done across 00:00 UTC', async () => {
 		await addUser(1, 'BRL');
 		await addRelease(1);
 		await owns(1, 1);
 		await markAllDone('2026-11-14');
 		const f = fakeFetch();
-		await run(f, 40, db, at('2026-11-14T23:59:00.000Z'));
-		await run(f, 40, db, at('2026-11-15T00:01:00.000Z'));
-		await run(f, 40, db, at('2026-11-15T01:00:00.000Z'));
+		const c = counting();
+		await run(f, 40, c.db, at('2026-11-14T23:59:00.000Z'));
+		await run(f, 40, c.db, at('2026-11-15T00:00:00.000Z'));
+		expect(c.stats.prepares).toBeLessThanOrEqual(1 + 6); // the 00:00 tick is slow, and a new day brings snap_day / stale_day passes
 		expect(f.calls).toHaveLength(0);
-		await run(f, 40, db, at('2026-11-16T00:00:00.000Z'));
+		expect(c.stats.sqls.some((q) => q.startsWith('UPDATE job_state'))).toBe(false);
+	});
+});
+
+describe('a sync finishing during a tick', () => {
+	/** A fetch that first runs `before` (the sync-done hook landing mid-tick), then answers like the fake. */
+	const withHook = (f: ReturnType<typeof fakeFetch>, before: () => Promise<unknown>) =>
+		((async (input: string | URL | Request, init?: RequestInit) => {
+			await before();
+			return f.fetch(input, init);
+		}) as typeof fetch);
+
+	it("keeps the flags the sync reset left (not done) and only updates served_at; the next tick picks the user again", async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const start = at('2026-11-14T12:10:00.000Z');
+		const f = fakeFetch();
+		const hooked = withHook(f, () =>
+			db
+				.prepare(
+					`INSERT INTO job_state (user_id, reset_at) VALUES (1, '2026-11-14T12:10:02.000Z')
+					 ON CONFLICT(user_id) DO UPDATE SET enrich_done = 0, unpriced_done = 0, snap_day = '', reset_at = excluded.reset_at`
+				)
+				.run()
+		);
+		await runTick({ ...tickEnv, DB: strictDb }, start, 40, { fetch: hooked, sleep: async () => {} });
 		expect(f.calls).toHaveLength(1);
-		expect(await jobState(1)).toMatchObject({ enrich_done: 1, unpriced_done: 1 });
+		expect(await jobState(1)).toMatchObject({
+			served_at: start.toISOString(),
+			enrich_done: 0,
+			unpriced_done: 0,
+			snap_day: '',
+			reset_at: '2026-11-14T12:10:02.000Z'
+		});
+		// the next tick picks the user again and, finding nothing left, marks it done
+		const next = counting();
+		await run(fakeFetch(), 40, next.db, at('2026-11-14T12:11:00.000Z'));
+		expect(next.stats.prepares).toBeGreaterThan(1);
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1 });
 	});
 
-	it('a backed-off item is retried by the daily reset once its backoff is over, not before', async () => {
+	it('a failure of this tick is still recorded as retry_at when the sync reset landed', async () => {
 		await addUser(1, 'BRL');
 		await addRelease(1);
 		await owns(1, 1);
 		const f = fakeFetch(() => ({ status: 503 }));
-		await run(f, 40, db, at('2026-11-14T12:00:00.000Z'));
-		await run(f, 40, db, at('2026-11-14T18:00:00.000Z'));
-		expect(f.calls).toHaveLength(1); // finished for the day although the backoff is over
-		await run(f, 40, db, at('2026-11-15T00:00:00.000Z'));
-		expect(f.calls).toHaveLength(2);
+		const hooked = withHook(f, () => db.prepare("INSERT INTO job_state (user_id, reset_at) VALUES (1, '2026-11-14T12:10:02.000Z')").run());
+		await runTick({ ...tickEnv, DB: strictDb }, at('2026-11-14T12:10:00.000Z'), 40, { fetch: hooked, sleep: async () => {} });
+		expect(await jobState(1)).toMatchObject({ enrich_done: 0, retry_at: '2026-11-14T13:10:00.000Z' });
+	});
+
+	it('a reset older than the tick start does not hold the flags back', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await db.prepare("INSERT INTO job_state (user_id, reset_at) VALUES (1, '2026-11-14T11:00:00.000Z')").run();
+		await run(fakeFetch(), 40, db, at('2026-11-14T12:10:00.000Z'));
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, unpriced_done: 1, reset_at: '2026-11-14T11:00:00.000Z' });
 	});
 });
 

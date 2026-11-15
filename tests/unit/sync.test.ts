@@ -96,11 +96,12 @@ describe('full sync against the fixtures', () => {
 			.run();
 		const steps = await syncToDone(mockClient());
 		expect(steps.at(-1)!.phase).toBe('done');
-		const rows = await db.prepare('SELECT * FROM job_state ORDER BY user_id').all();
-		expect(rows.results).toEqual([
-			{ user_id: 9001, served_at: 's', enrich_done: 0, snap_day: '', unpriced_done: 0, stale_day: '2026-11-14', auth_failed_at: 'f' },
-			{ user_id: 9002, served_at: 's', enrich_done: 1, snap_day: '2026-11-14', unpriced_done: 1, stale_day: '2026-11-14', auth_failed_at: null }
-		]);
+		const rows = await db.prepare('SELECT * FROM job_state ORDER BY user_id').all<Record<string, unknown>>();
+		expect(rows.results[0]).toMatchObject({ user_id: 9001, served_at: 's', enrich_done: 0, snap_day: '', unpriced_done: 0, stale_day: '2026-11-14', auth_failed_at: 'f' });
+		// reset_at is the moment of the reset: a running tick that started earlier must not overwrite the flags
+		expect(String(rows.results[0].reset_at)).toMatch(/^\d{4}-\d\d-\d\dT/);
+		expect(Math.abs(Date.now() - Date.parse(String(rows.results[0].reset_at)))).toBeLessThan(60_000);
+		expect(rows.results[1]).toMatchObject({ user_id: 9002, enrich_done: 1, snap_day: '2026-11-14', unpriced_done: 1, reset_at: '' });
 	});
 
 	it('reaching done creates the job_state row when there is none, and a step that is not the last leaves it alone', async () => {
