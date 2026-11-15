@@ -1,0 +1,15 @@
+{
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"name": "disclens-cron",
+	"main": "index.ts",
+	"compatibility_date": "2026-11-14",
+	"compatibility_flags": ["nodejs_compat"],
+	"triggers": { "crons": ["* * * * *"] },
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "disclens-db",
+			"database_id": "00000000-0000-0000-0000-000000000000"
+		}
+	]
+}

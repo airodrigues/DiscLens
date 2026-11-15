@@ -19,6 +19,7 @@
 		"db:migrate:real": "wrangler d1 migrations apply DB --local --persist-to .wrangler/real",
 		"dev:real": "npm run build && wrangler dev --port 5180 --persist-to .wrangler/real",
 		"db:seed:local": "wrangler d1 execute DB --local --file seed/dev.sql",
+		"cron:dev": "wrangler dev --config workers/cron/wrangler.jsonc --test-scheduled --port 8788",
 		"db:seed:gen": "node scripts/gen-seed.mjs"
 	},
 	"devDependencies": {

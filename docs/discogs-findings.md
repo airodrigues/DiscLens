@@ -58,3 +58,24 @@ Result keys: `country`, `year`, `format`, `label`, `type`, `genre`, `style`, `id
 - `title` is `"Artist - Title"` combined (there is no separate artist field); split on the first ` - `.
 - `year` is a string, `country` a string, `format` an array of strings (e.g. Vinyl, LP, Album),
   `barcode` an array of strings, `master_id` a number, `thumb` a string URL.
+
+## Scheduled job
+
+`workers/cron` (Worker `disclens-cron`, cron `* * * * *`) runs `runTick` from `src/lib/server/jobs/tick.ts`.
+Every `/releases/{id}?curr_abbr=X` call uses the stored OAuth token of a user who has the release and that
+user's currency (app-key auth ignores `curr_abbr`, see above). Budget per tick: 40 calls (the free plan allows
+about 50 outbound requests per invocation); at most about 13 D1 statements per tick at that budget.
+
+- `wrangler deploy --dry-run --outdir <tmp>` from `workers/cron`: succeeded, total upload 238 KiB (gzip 17.6 KiB),
+  binding `env.DB`. Nothing was uploaded.
+- Local run (`npm run cron:dev` with `--persist-to .wrangler/crontest`, `DISCOGS_MOCK=1`, 1 user with a token,
+  60 unenriched releases in the collection, 15 of them also wanted), `GET /__scheduled`:
+  - tick 1: `enriched=40 priced=40 stoppedBy=budget`, 44 ms for the whole request (wrangler's own timing);
+  - tick 2: `enriched=20 priced=20 stoppedBy=empty` (20 ms); tick 3: `enriched=0 priced=0 stoppedBy=empty` (10 ms).
+  - All 15 wanted releases got today's snapshot as part of their enrichment call (10 in tick 1, 5 in tick 2).
+- CPU time: `wrangler dev` does not print CPU time and the mock fetch answers instantly, so only the wall-clock
+  figure above exists. It cannot show whether a real 40-call tick stays inside the free plan's 10 ms CPU limit
+  (real calls are mostly I/O wait, which is not CPU). Check the CPU time in the Workers metrics after the first deploy.
+- Local D1 reads per day: an idle tick reads only the pending releases (indexed), today's wants and the
+  collection items whose price is stale. The stale-collection check scans `collection_items` every minute, which
+  grows with the collection size; watch D1 "rows read" on the free plan (5M per day) once libraries are large.

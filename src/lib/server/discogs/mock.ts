@@ -54,6 +54,23 @@ function paged(url: URL, key: 'releases' | 'wants', all: unknown[]) {
 	});
 }
 
+const MOCK_COUNTRIES = ['Brazil', 'UK', 'US', 'Germany', 'Japan', 'France'];
+
+/**
+ * A release with no fixture still answers in the id range of the mock user's library (500000-699999), with
+ * numbers derived from the id so repeated runs agree; any other unknown id stays a 404.
+ */
+function generatedRelease(id: number) {
+	if (id < 500_000 || id > 699_999) return undefined;
+	return {
+		id,
+		title: `Mock release ${id}`,
+		country: MOCK_COUNTRIES[id % MOCK_COUNTRIES.length],
+		lowest_price: ((id * 37) % 9000) / 10 + 5,
+		num_for_sale: id % 17
+	};
+}
+
 /** Search, release and master-version endpoints, backed by the search/releases/master-versions fixtures. */
 function catalog(url: URL, fail: MockFail | undefined): Response | undefined {
 	const failing = (kind: MockFail['kind']) => (fail?.kind === kind ? new Response('{}', { status: fail.status }) : undefined);
@@ -71,7 +88,7 @@ function catalog(url: URL, fail: MockFail | undefined): Response | undefined {
 	if (release) {
 		const failed = failing('release');
 		if (failed) return failed;
-		const body = (releaseFixtures as Record<string, unknown>)[release[1]];
+		const body = (releaseFixtures as Record<string, unknown>)[release[1]] ?? generatedRelease(Number(release[1]));
 		return body ? json(body) : new Response('{}', { status: 404 });
 	}
 	const versions = /^\/masters\/(\d+)\/versions$/.exec(url.pathname);
