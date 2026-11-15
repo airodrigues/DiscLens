@@ -8,6 +8,7 @@
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
+	import PressingMap from '#lib/components/PressingMap.svelte';
 	import RandomPick from '#lib/components/RandomPick.svelte';
 	import StackedBar from '#lib/components/StackedBar.svelte';
 	import Stat from '#lib/components/Stat.svelte';
@@ -71,6 +72,15 @@
 		/>
 	</section>
 
+	<section class={section}>
+		{#if data.countriesCollecting}
+			<h2 class={h2}>{m.dash_map_title()}</h2>
+			<p class="m-0 mt-3 text-[14px] text-muted">{m.dash_countries_collecting()}</p>
+		{:else}
+			<PressingMap map={data.countryMap} unknown={data.countries.unknown} total={data.total} />
+		{/if}
+	</section>
+
 	<div class="grid grid-cols-1 gap-x-14 gap-y-10 lg:grid-cols-2">
 		<section class={section}>
 			<h2 class={h2}>{m.dash_by_decade()}</h2>
@@ -93,24 +103,6 @@
 			<section>
 				<h2 class={h2}>{m.dash_formats()}</h2>
 				<div class="mt-[18px]"><StackedBar data={data.formats} /></div>
-			</section>
-			<section>
-				<h2 class={h2}>{m.dash_countries()}</h2>
-				{#if data.countriesCollecting}
-					<p class="m-0 mt-3 text-[14px] text-muted">{m.dash_countries_collecting()}</p>
-				{:else}
-					<ul class="m-0 mt-3 flex list-none flex-col p-0 text-[14px]">
-						{#each data.countries.buckets as c (c.label)}
-							<li class="flex justify-between border-b border-line py-[9px]">
-								<span>{c.label}</span>
-								<span class="font-mono text-[12px] text-muted">{c.count}</span>
-							</li>
-						{/each}
-					</ul>
-					{#if data.countries.unknown > 0}
-						<p class={note}>{m.dash_unknown_country({ count: data.countries.unknown })}</p>
-					{/if}
-				{/if}
 			</section>
 		</div>
 		<section class={section}>

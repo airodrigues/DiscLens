@@ -8,7 +8,7 @@ test('dashboard shows totals, value and every breakdown section', async ({ page 
 	await expect(page.getByText('R$ 86.400,00')).toBeVisible();
 	await expect(page.getByText('R$ 52.100,00')).toBeVisible();
 	await expect(page.getByText('R$ 141.900,00')).toBeVisible();
-	for (const name of ['Por década', 'Por gênero', 'Formatos', 'Países de prensagem']) {
+	for (const name of ['Por década', 'Por gênero', 'Formatos', 'Onde seus discos foram prensados']) {
 		await expect(page.getByRole('heading', { name })).toBeVisible();
 	}
 	await expect(page.getByRole('heading', { name: 'Oportunidades na wantlist' })).toBeVisible();
@@ -92,4 +92,37 @@ test('decade chart uses short axis labels without truncation at 390px', async ({
 		[...el.querySelectorAll('span')].some((s) => s.scrollWidth > s.clientWidth)
 	);
 	expect(truncated).toBe(false);
+});
+
+test.describe('pressing map', () => {
+	test('map paths are focusable and the readout shows a count', async ({ page }) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto('/disclens/dashboard');
+		await expect(page.getByRole('heading', { name: 'Onde seus discos foram prensados' })).toBeVisible();
+		const paths = page.locator('svg path[tabindex="0"]');
+		await expect(paths.first()).toBeAttached();
+		expect(await paths.count()).toBeGreaterThan(0);
+		await paths.first().focus();
+		await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'discos' }).first()).toBeVisible();
+	});
+
+	test('top list selects a country and the off-map list shows regions', async ({ page }) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto('/disclens/dashboard');
+		const brasil = page.locator('ol').getByRole('button', { name: /Brasil/ });
+		await brasil.click();
+		await expect(brasil).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'Brasil' })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Fora do mapa' })).toBeVisible();
+		await expect(page.getByText('Europe', { exact: false }).first()).toBeVisible();
+		await expect(page.getByText('USSR', { exact: false }).first()).toBeVisible();
+	});
+
+	test('a failed map download keeps the lists and shows an error line', async ({ page }) => {
+		await page.route('**/geo/world-110m.json', (r) => r.abort());
+		await page.goto('/disclens/dashboard');
+		await expect(page.getByText('Não foi possível carregar o mapa.')).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Mais prensados' })).toBeVisible();
+		await expect(page.locator('svg path[tabindex="0"]')).toHaveCount(0);
+	});
 });
