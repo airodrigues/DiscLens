@@ -273,3 +273,19 @@ test('the main result shows a full-width band for every match state', async ({ p
 	// Filled and outlined bands have the same height.
 	for (const h of heights) expect(Math.abs(h - heights[0])).toBeLessThanOrEqual(0.5);
 });
+
+test('a five-digit price stays inside its column at 390px', async ({ page }) => {
+	await open(page);
+	await search(page, 'grail pressing');
+	const price = page.getByTestId('main-price');
+	await expect(price).toHaveText(/^R\$\s12\.345,00$/);
+	const fit = await price.evaluate((el) => {
+		const column = el.parentElement!.getBoundingClientRect();
+		const range = document.createRange();
+		range.selectNodeContents(el);
+		const text = range.getBoundingClientRect();
+		return { size: getComputedStyle(el).fontSize, inside: text.right <= column.right + 0.5 && el.scrollWidth <= el.clientWidth };
+	});
+	expect(fit).toEqual({ size: '22px', inside: true });
+	expect(await noHorizontalScroll(page)).toBe(true);
+});

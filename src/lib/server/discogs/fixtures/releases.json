@@ -502,5 +502,44 @@
 		"lowest_price": 60,
 		"num_for_sale": 3,
 		"blocked_from_sale": false
+	},
+	"910701": {
+		"id": 910701,
+		"title": "Grail Pressing",
+		"artists": [
+			{
+				"name": "Dona Marta",
+				"id": 1
+			}
+		],
+		"year": 1982,
+		"country": "Brazil",
+		"master_id": 0,
+		"thumb": "https://i.discogs.com/mock-910701.jpg",
+		"formats": [
+			{
+				"name": "Vinyl",
+				"qty": "1",
+				"descriptions": [
+					"LP",
+					"Album"
+				]
+			}
+		],
+		"labels": [
+			{
+				"name": "Mock Label",
+				"catno": "ML-1"
+			}
+		],
+		"genres": [
+			"Rock"
+		],
+		"styles": [
+			"Indie Rock"
+		],
+		"lowest_price": 12345,
+		"num_for_sale": 1,
+		"blocked_from_sale": false
 	}
 }

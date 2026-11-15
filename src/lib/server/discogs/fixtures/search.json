@@ -394,6 +394,47 @@
 					"resource_url": "https://api.discogs.com/releases/910601"
 				}
 			]
+		},
+		{
+			"match": "grail pressing",
+			"results": [
+				{
+					"id": 910701,
+					"type": "release",
+					"title": "Dona Marta - Grail Pressing",
+					"year": "1994",
+					"country": "US",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-910701.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [],
+					"uri": "/release/910701",
+					"resource_url": "https://api.discogs.com/releases/910701"
+				}
+			]
 		}
 	],
 	"barcodes": {

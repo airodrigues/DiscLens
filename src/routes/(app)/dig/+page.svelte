@@ -20,6 +20,8 @@
 	const ROW_BUTTON =
 		'block w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent';
 
+	const PRICE_SIZE = { 32: 'text-[32px]', 26: 'text-[26px]', 22: 'text-[22px]' } as const;
+
 	type Phase = 'idle' | 'loading' | 'ready' | 'none' | 'error';
 
 	let query = $state('');
@@ -306,9 +308,7 @@
 						<div class={MONO_LABEL}>{m.dig_lowest_price()}</div>
 						<div
 							data-testid="main-price"
-							class="mt-1 font-extrabold tracking-[-0.02em] whitespace-nowrap tabular-nums {mainPriceFontSize(mainPrice) === 32
-								? 'text-[32px]'
-								: 'text-[26px]'}"
+							class="mt-1 font-extrabold tracking-[-0.02em] whitespace-nowrap tabular-nums {PRICE_SIZE[mainPriceFontSize(mainPrice)]}"
 						>
 							{mainPrice}
 						</div>

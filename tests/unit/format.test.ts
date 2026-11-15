@@ -7,6 +7,8 @@ describe('mainPriceFontSize', () => {
 		expect(mainPriceFontSize('R$ 210,00')).toBe(32);
 		expect(mainPriceFontSize('R$ 999,99')).toBe(32);
 		expect(mainPriceFontSize('R$ 1.234,50')).toBe(26);
+		expect(mainPriceFontSize('R$ 12.345,00')).toBe(22);
+		expect(mainPriceFontSize('R$ 10.000,00')).toBe(22);
 		expect(mainPriceFontSize('—')).toBe(32);
 	});
 });
