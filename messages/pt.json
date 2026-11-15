@@ -185,6 +185,6 @@
 	"dash_map_loading": "carregando mapa…",
 	"dash_map_error": "Não foi possível carregar o mapa.",
 	"dash_map_aria": "Mapa-múndi: países de prensagem da coleção",
-	"dash_map_includes": "inclui {count} de {name}",
-	"dash_map_name_gdr": "Alemanha Oriental"
+	"dash_map_includes": "inclui {count} {name}",
+	"dash_map_name_gdr": "da Alemanha Oriental"
 }

@@ -67,7 +67,6 @@
 					<span class="font-mono text-[14px] whitespace-nowrap">{countText(sel.count)}</span>
 					<span class="font-mono text-[12px] whitespace-nowrap text-muted">{m.dash_map_share({ pct: pct.toLocaleString(locale) })}</span>
 					{#if sel.note}<span class="font-mono text-[12px] text-muted">{sel.note}</span>{/if}
-					{#if sel.note}<span class="font-mono text-[12px] text-muted">{sel.note}</span>{/if}
 				{:else}
 					<span class="text-[14px] text-muted">{m.dash_map_hint()}</span>
 				{/if}

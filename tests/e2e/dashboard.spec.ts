@@ -134,6 +134,20 @@ test.describe('pressing map', () => {
 		await expect(page.getByText('USSR', { exact: false }).first()).toBeVisible();
 	});
 
+	test('East Germany note appears once in the readout and in the map label', async ({ page }) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto('/disclens/dashboard');
+		await page.locator('ol').getByRole('button', { name: /Alemanha/ }).click();
+		const readout = page.locator('section [aria-live="polite"]').filter({ has: page.locator('span') }).first();
+		await expect(readout).toContainText('inclui 1 da Alemanha Oriental');
+		const text = await readout.innerText();
+		expect(text.split('inclui 1 da Alemanha Oriental').length - 1).toBe(1);
+		await expect(page.locator('svg path[aria-label^="Alemanha"]')).toHaveAttribute(
+			'aria-label',
+			/inclui 1 da Alemanha Oriental/
+		);
+	});
+
 	test('a failed map download keeps the lists and shows an error line', async ({ page }) => {
 		await page.route('**/geo/world-110m.json', (r) => r.abort());
 		await page.goto('/disclens/dashboard');
