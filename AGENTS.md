@@ -77,7 +77,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [ ] Tarefa 15 — Publicação (só com autorização do dono)
 - [x] Painel v2 — mapa de prensagem, paleta nova, gráficos coloridos (2026-11-15)
 - [x] Conformidade com os termos da API do Discogs e SEO da página de entrada (2026-11-15; revisão final aprovada após correções)
-- [x] Selo de gênero — selo na barra lateral e no Painel, tela "Seu selo", animação de comemoração e imagens para compartilhar (2026-11-15; leva final e revisão final pendentes)
+- [x] Selo de gênero — selo na barra lateral e no Painel, tela "Seu selo", animação de comemoração e imagens para compartilhar (2026-11-15; revisão final aprovada após correções)
 
 ## Decisões já tomadas fora do plano
 
@@ -162,4 +162,5 @@ Decisões:
 - Lugares: barra lateral (abaixo do logo), topo do Painel em todas as larguras, linha em Configurações e tela `/badge` (com atribuição ao Discogs e `noindex`).
 - Imagens para compartilhar (quadrada 1080×1080 e stories 1080×1920) geradas no aparelho com Canvas (`src/lib/badge/layout.ts`, `image.ts`, `BadgeShare.svelte`); nada vai ao servidor. `@usuário` só com a caixa marcada (sempre desmarcada ao abrir). Termos do Discogs: a imagem leva "Dados fornecidos pelo Discogs", o topo diz só "Minha coleção" e "DiscLens" é sempre o texto de marca maior (teste garante). Compartilhar usa Web Share com arquivo quando disponível; senão baixa. Testar o compartilhamento num iPhone real depois de publicar (item 8 da lista).
 - Seed: usuários 1 e 3 já viram o selo (Rock); 4 (Latin) e 5 (Jazz) não viram — abrem a comemoração; 6 tem só 5 itens (sem selo); 31 e 32 têm selo ainda não calculado (`badge_at` nulo).
+- Testes e2e intermitentes conhecidos (passam ao rodar sozinhos; investigar antes de publicar): `install.spec`, `library.spec` "390px collection (list)", `auth.spec` "a 401 from Discogs ends the session" e `attribution.spec` "release rows link to the release on Discogs" (largura do link medida antes de o layout assentar).
 
