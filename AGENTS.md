@@ -76,6 +76,8 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Revisão do branch inteiro e leva de correções
 - [ ] Tarefa 15 — Publicação (só com autorização do dono)
 - [x] Painel v2 — mapa de prensagem, paleta nova, gráficos coloridos (2026-11-15)
+- [x] Conformidade com os termos da API do Discogs e SEO da página de entrada (2026-11-15; leva final de ajustes pendente)
+- [ ] Selo de gênero — Tarefa 1 feita (dados e API); Tarefas 2–5 pendentes. A página de entrada já anuncia o selo: terminar antes de publicar.
 
 ## Decisões já tomadas fora do plano
 
@@ -102,14 +104,16 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 
 Todas as tarefas de implementação, os três checkpoints e a revisão do branch inteiro estão concluídos na branch `fase-1`. Falta, nesta ordem: teste do dono com login real, publicação (com autorização dele) e envio ao GitHub (quando ele pedir).
 
+0. Antes de publicar, escrever ao suporte do Discogs (https://support.discogs.com) descrevendo o DiscLens (gratuito, somente leitura, "DiscLens for Discogs", atribuição, frescor de 6 h, histórico de preços) e pedir confirmação de que o uso está de acordo com os termos da API — decisão do dono. Ver `docs/discogs-terms-review.md`.
 1. Teste com login real antes de publicar: `npm run db:migrate:real` e `npm run dev:real`, abrir http://localhost:5180/disclens/, entrar com o Discogs, sincronizar e abrir um disco no Garimpo. Confirma o OAuth, a sincronização real e se o preço vem na moeda do perfil.
-2. Criar o banco D1 e trocar os dois `database_id` de exemplo (app e `workers/cron`). Aplicar as migrations 0001–0009 com `wrangler d1 migrations apply DB --remote`.
+2. Criar o banco D1 e trocar os dois `database_id` de exemplo (app e `workers/cron`). Aplicar todas as migrations (hoje 0001–0010) com `wrangler d1 migrations apply DB --remote`.
 3. Segredos nos DOIS Workers: `DISCOGS_CONSUMER_KEY`, `DISCOGS_CONSUMER_SECRET`, `TOKEN_ENC_KEY` (gerar um novo; nunca o dos testes). Nenhum dos dois pode ter `DEV_USER_ID`, `DISCOGS_MOCK` ou `ALLOW_MOCK`. O dono digita os segredos.
 4. Rotas `toolcraftweb.com/disclens*` e `toolcraftweb.com/DiscLens*` no Worker do app (`workers_dev` e `preview_urls` já estão desligados, então sem rota o app não tem endereço). Conferir que `https://toolcraftweb.com/` continua igual.
 5. Instalar com `npm ci` completo antes do build (por causa do `prepare`).
 6. Regra de limite de requisições na Cloudflare para `/disclens/auth/login`.
 7. Depois de publicar, ler no painel: tempo de CPU do painel, oportunidades, coleção, `/api/search`, `/api/sync/step` e da tarefa agendada (limite gratuito: 10 ms) e linhas lidas do D1 por dia (limite: 5 milhões). Se passar, baixar `TICK_BUDGET`/`TICK_USERS` ou subir `TICK_SLOW_EVERY` em `workers/cron/wrangler.jsonc`. Observar nos logs do cron `write_failed` ou `d1_error` repetidos.
 8. Testar a leitura de código de barras pela câmera no celular (precisa de HTTPS, só funciona publicado).
+9. SEO na raiz do domínio (fora deste Worker): publicar `robots.txt` e `sitemap.xml` em `https://toolcraftweb.com/` com o conteúdo de `docs/seo-root-files.md`; conferir `https://toolcraftweb.com/disclens/og/disclens-og.png` e testar a prévia de link (WhatsApp/Telegram) e o Rich Results Test do Google para a página de entrada; cadastrar o sitemap no Google Search Console.
 
 E-mail de contato do produto, quando for exibido em algum lugar: `contact@toolcraftweb.com`. Os commits usam o e-mail pessoal do dono (decisão dele).
 
@@ -132,3 +136,15 @@ Decisões:
 ## Dica de instalação como app (PWA) — pedido do dono em 2026-11-15, implementado
 
 Plano: `docs/superpowers/plans/2026-11-15-install-hint.md`. `installMode()` (`src/lib/install.ts`) escolhe entre `installed`, `prompt` (Android/Chromium com `beforeinstallprompt`: botão "Instalar o DiscLens"), `ios` (passos Compartilhar → Adicionar à Tela de Início), `android-manual` (menu ⋮ → Instalar app) e `desktop`. O evento do Chrome é capturado uma vez no layout raiz (`src/lib/install-prompt.svelte.ts`) e vale em qualquer tela; depois de usado (aceito ou recusado) é descartado. Aparece em Configurações (seção `#install`) e numa linha dispensável no topo do Garimpo (`localStorage` `dl_install_hint_dismissed`), nunca no computador nem quando já instalado. A instalação real só pode ser testada publicado (HTTPS) — incluir no item 8 da lista de publicação.
+
+## Conformidade com os termos da API do Discogs e SEO — pedido do dono em 2026-11-15, implementado
+
+Leitura dos termos: `docs/discogs-terms-review.md`. Plano: `docs/superpowers/plans/2026-11-15-conformidade-seo.md`. Diário: `.superpowers/sdd/2026-11-15-conformidade-seo/progress.md`.
+
+Decisões:
+- Nome público "DiscLens for Discogs" (formato aceito pela política de nomes). Nunca usar o logotipo do Discogs nem comparar o DiscLens com o Discogs ("o Discogs não faz X").
+- Aviso de não afiliação em inglês (texto exigido) com tradução: rodapé da página de entrada e Configurações (`DiscogsNotice`).
+- "Dados fornecidos pelo Discogs" (`DiscogsAttribution`) ao lado dos dados, com link sem `nofollow` para a página exata do discogs.com (`src/lib/discogs-links.ts`): Painel e Coleção → coleção do usuário; Wantlist e Oportunidades → wantlist; Garimpo → o disco (`/release/{id}`). Toda linha de disco tem "Ver no Discogs" como link irmão, nunca dentro de um botão (`SecondaryRow`). A imagem de compartilhamento do selo também leva a menção.
+- Frescor de 6 h: ver a regra da tarefa agendada em "Decisões já tomadas". O histórico de preços (snapshots de 90 dias) continua guardado e serve só para comparar; o preço exibido vem sempre de `release_prices` fresco.
+- SEO da página de entrada: `src/lib/components/Seo.svelte` monta título, descrição, canonical, hreflang (pt-BR, en, x-default), Open Graph, Twitter e JSON-LD (`WebApplication` + `FAQPage`, o mesmo texto do FAQ visível). URLs absolutas sempre com `SITE_ORIGIN` (`src/lib/seo.ts`). Canonical pt `https://toolcraftweb.com/disclens/`, en `https://toolcraftweb.com/disclens/en`. Imagem `static/og/disclens-og.png`, gerada por `npm run og:gen`. As páginas logadas (`(app)`) têm `noindex`.
+- `robots.txt` e `sitemap.xml` ficam na raiz de `toolcraftweb.com`, fora deste Worker: conteúdo em `docs/seo-root-files.md` (item 9 da lista de publicação).
