@@ -92,7 +92,23 @@ function basicOf(item: unknown): Rec {
 }
 
 /**
- * Runs exactly one Discogs call and persists its result. Throws SyncBusyError when another step is in
+ * At the start of a sync, takes the currency from the Discogs profile (it changes when the user changes it on Discogs;
+ * the login stored it only once). Best effort: a failed or odd answer is ignored, the sync goes on. Price rows carry
+ * their currency in their key, so only the user row changes: nothing stored under the old currency is touched or mixed.
+ */
+async function refreshCurrency(db: D1Database, client: DiscogsClient, userId: number, name: string): Promise<void> {
+	try {
+		const { data } = await client.get<{ curr_abbr?: unknown }>(`/users/${name}`);
+		const currency = data?.curr_abbr;
+		if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return;
+		await db.prepare('UPDATE users SET currency = ?1 WHERE id = ?2 AND currency <> ?1').bind(currency, userId).run();
+	} catch {
+		// The profile is a nicety; the folders call right after reports a real problem (revoked token, rate limit).
+	}
+}
+
+/**
+ * Runs one Discogs call (the folders step makes one more, the profile, to refresh the currency) and persists its result. Throws SyncBusyError when another step is in
  * flight or took over this step's lock. `nowMs` is injectable for tests.
  */
 export async function runSyncStep(
@@ -115,6 +131,7 @@ export async function runSyncStep(
 	try {
 		switch (state.phase) {
 			case 'folders': {
+				await refreshCurrency(db, client, user.id, name);
 				const data = await discogs<unknown>(client, `/users/${name}/collection/folders`);
 				// A body without a folders array must never read as "no folders": that would wipe the user's folders.
 				if (!isRecord(data) || !Array.isArray(data.folders)) throw invalid();

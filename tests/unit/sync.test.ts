@@ -676,3 +676,43 @@ describe('bounded restarts', () => {
 		expect(await restarts()).toBe(0);
 	});
 });
+
+describe('currency refresh at sync start (M2)', () => {
+	const currencyOf = async () => (await db.prepare('SELECT currency FROM users WHERE id = ?').bind(user.id).first<{ currency: string }>())!.currency;
+	const setCurrency = (c: string) => db.prepare('UPDATE users SET currency = ? WHERE id = ?').bind(c, user.id).run();
+	const profilePath = `/users/${user.username}`;
+
+	it('a changed Discogs currency replaces the stored one at the start of the sync, once per sync', async () => {
+		await setCurrency('EUR'); // stale: the profile says BRL
+		const profileCalls: string[] = [];
+		await syncToDone(hooked((p) => void (p === profilePath && profileCalls.push(p))));
+		expect(await currencyOf()).toBe('BRL');
+		expect(profileCalls).toHaveLength(1);
+	});
+
+	it('does not mix currencies: prices stored under the old currency stay untouched, only the user row changes', async () => {
+		await setCurrency('EUR');
+		await db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, search_text) VALUES (777, 't', 'a', 'LP', 'LP', '[]', '[]', 'x')").run();
+		await db.batch([
+			db.prepare("INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (777, 'EUR', 12, 3, '2026-01-01T00:00:00Z')"),
+			db.prepare("INSERT INTO price_snapshots (release_id, currency, day, lowest_price, num_for_sale) VALUES (777, 'EUR', '2026-01-01', 12, 3)")
+		]);
+		await runSyncStep(db, mockClient(), user);
+		expect(await currencyOf()).toBe('BRL');
+		expect(await n("SELECT COUNT(*) AS n FROM release_prices WHERE currency = 'EUR'")).toBe(1);
+		expect(await n("SELECT COUNT(*) AS n FROM price_snapshots WHERE currency = 'EUR'")).toBe(1);
+	});
+
+	it('a failing profile call never fails the sync and leaves the currency alone', async () => {
+		await setCurrency('EUR');
+		const steps = await syncToDone(hooked(failOnce((p) => p === profilePath, () => new DiscogsError(500, 'down'))));
+		expect(steps.at(-1)).toMatchObject({ phase: 'done', error: null });
+		expect(await currencyOf()).toBe('EUR');
+	});
+
+	it('an invalid currency in the profile is ignored', async () => {
+		await setCurrency('EUR');
+		await runSyncStep(db, hooked(undefined, (p, data) => { if (p === profilePath) data.curr_abbr = 'xx'; }), user);
+		expect(await currencyOf()).toBe('EUR');
+	});
+});
