@@ -80,28 +80,36 @@ about 50 outbound requests per invocation); at most about 13 D1 statements per t
   collection items whose price is stale. The stale-collection check scans `collection_items` every minute, which
   grows with the collection size; watch D1 "rows read" on the free plan (5M per day) once libraries are large.
 
-### Read cost (fix round 1)
+### Read cost
 
-Design: priority 1 (enrichment) runs on every tick behind a one-row guard
-(`SELECT 1 FROM releases WHERE enriched_at IS NULL LIMIT 1`, uses `idx_releases_enriched_at`). Priorities 2 to 4
-(daily want snapshots, collection releases never priced, stale collection prices) only run on ticks whose UTC
-minute is divisible by 10. Phases 3 and 4 look at a bounded window of 100 candidates per user (the stale ones
-through the new `idx_release_prices_checked_at`), with the round-robin numbering applied to that window only, so a
-large collection is never sorted as a whole. Pairs in `fetch_backoff` are skipped by every phase.
+Design: priority 1 (enrichment) runs behind a one-row guard: an unenriched release that is held (collection or
+wantlist) by a user with a token and whose (release, that user's currency) pair is not in backoff. Releases that
+only token-less users hold, that nobody holds, or that are in backoff do not trigger it. Priorities 2 to 4 (daily
+want snapshots, collection releases never priced, stale collection prices) only run on ticks whose UTC minute is
+divisible by 10. All selections join `users` and bind a constant number of parameters (the dead users as one JSON
+array, `now`, the limit, a day or a cutoff), so the number of users does not matter. Priority 4 numbers only the
+400 oldest stale candidates (read through `idx_release_prices_checked_at`); priorities 1 to 3 number the rows that
+need work, so the cost follows the backlog, not the collection size. Pairs in `fetch_backoff` are skipped by every
+phase, and on 10-minute ticks backoff rows more than 30 days past their `retry_after` are deleted.
+
+Priorities 2 to 4 yield to priority 1: on a tick where priority 1 spends the whole budget they are not even
+selected, so a large enrichment backlog (a first sync) delays snapshots and price refreshes until it is drained.
 
 Statements per tick (D1 statements, not Discogs calls):
 
 | Tick | Statements |
 | --- | --- |
-| Nothing pending, minute not divisible by 10 | 1 (the guard) |
-| Nothing pending, minute divisible by 10 (idle) | 5: guard, users, wants, never-priced, stale |
-| Work at budget 40 (all priority 1) | about 12: guard, users, 1 to 3 selections, then 2 enrich updates, 3 price upserts, up to 3 snapshot upserts, 1 backoff delete |
-| 40 failing items | about 6: the same reads plus 2 backoff upserts |
+| Nothing serviceable for priority 1, minute not divisible by 10 | 1 (the guard) |
+| Same, minute divisible by 10 and nothing to fetch (idle) | 6: guard, users, wants, never-priced, stale, backoff prune |
+| Priority 1 uses the whole budget of 40 | about 9 to 12 (+1 prune on a 10-minute tick): guard, users, 1 selection, 2 enrich updates, 3 price upserts, up to 3 snapshot upserts, 1 backoff delete |
+| 40 failing items | about 5: guard, users, 1 selection, 2 backoff upserts |
+
+Every write chunk stays within 100 bound parameters (checked by a unit test that fails on any statement over 100).
 
 Rough rows read per day for one user with 5,000 collection items and 1,000 wants, everything already enriched and
 priced (the steady state): 1,296 non-10 ticks x about 1 row (guard) = 1.3k; 144 idle 10-minute ticks x about
 18k rows (wants 1,000 + snapshot lookups 1,000 + backoff lookups, collection scan 5,000 + `release_prices` lookups
 5,000 + backoff lookups, stale index scan 0) = about 2.6M. Total about 2.6M of the free plan's 5M rows read per day,
-almost all from the never-priced scan of `collection_items`; before this change the same state read about 7M.
-More users add their own collection and wants to those scans, so a few thousand more items would exceed the free
-limit: the next lever is running the never-priced phase hourly instead of every 10 minutes.
+almost all from the never-priced scan of `collection_items`. These are estimates, not measured on D1. More users add
+their own collection and wants to those scans; the next lever is running the never-priced phase hourly. A guard that
+stays true for a serviceable release in a long backoff costs nothing extra: backed-off pairs do not satisfy it.
