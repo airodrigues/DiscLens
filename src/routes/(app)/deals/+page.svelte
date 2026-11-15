@@ -3,6 +3,8 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
 	import { reasonLabel } from '#lib/deal-label.js';
+	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
+	import { wantlistUrl } from '#lib/discogs-links.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
@@ -54,4 +56,5 @@
 			{/each}
 		</ul>
 	{/if}
+	<DiscogsAttribution href={wantlistUrl(data.user?.username ?? '')} class="self-start" />
 {/if}

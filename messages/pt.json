@@ -39,7 +39,6 @@
 	"landing_f2_body": "Na loja, descubra em segundos se você já tem o disco ou se ele está na sua wantlist.",
 	"landing_f3_title": "Oportunidades",
 	"landing_f3_body": "Quedas de preço nos discos que você procura.",
-	"landing_credit": "Dados fornecidos pelo Discogs",
 	"language": "Idioma",
 	"page_dashboard": "Painel",
 	"page_collection": "Coleção",
@@ -125,7 +124,6 @@
 	"settings_danger_summary": "Apagar meus dados…",
 	"settings_danger_confirm": "Esta ação é definitiva: seus dados saem do DiscLens e não podem ser recuperados.",
 	"settings_danger_action": "Apagar definitivamente",
-	"settings_footer": "Dados fornecidos pelo Discogs",
 	"auth_error": "Não foi possível conectar ao Discogs. Tente de novo.",
 	"auth_expired": "Sua conexão com o Discogs expirou. Reconecte sua conta.",
 	"settings_danger_error": "Não foi possível apagar seus dados. Tente de novo.",
@@ -218,5 +216,9 @@
 	"install_desktop": "Abra o DiscLens no celular para instalá-lo como app.",
 	"install_strip": "Use o Garimpo como app no celular.",
 	"install_how": "Como instalar",
-	"install_dismiss": "Dispensar"
+	"install_dismiss": "Dispensar",
+	"attribution_data": "Dados fornecidos pelo Discogs",
+	"view_on_discogs": "Ver no Discogs",
+	"notice_discogs": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
+	"notice_discogs_translation": "Este aplicativo usa a API do Discogs, mas não é afiliado, patrocinado nem endossado pelo Discogs. ‘Discogs’ é uma marca registrada da Zink Media, LLC."
 }

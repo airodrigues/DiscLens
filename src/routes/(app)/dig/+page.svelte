@@ -11,6 +11,8 @@
 	import type { ReleaseDetail, ReleaseWithStatus } from '#lib/types.js';
 	import BarcodeScanner from '#lib/components/BarcodeScanner.svelte';
 	import Button from '#lib/components/Button.svelte';
+	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
+	import { releaseUrl } from '#lib/discogs-links.js';
 	import CoverThumb from '#lib/components/CoverThumb.svelte';
 	import InstallHint from '#lib/components/InstallHint.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
@@ -373,7 +375,7 @@
 						{#each others as r (r.id)}
 							<li data-testid="result-item">
 								<button type="button" onclick={() => select(r.id)} class={ROW_BUTTON}>
-									<ReleaseRow release={r} badge={r.status} />
+									<ReleaseRow release={r} badge={r.status} discogsLink={false} />
 								</button>
 							</li>
 						{/each}
@@ -419,6 +421,7 @@
 						</div>
 					</div>
 				</div>
+				<DiscogsAttribution href={releaseUrl(detail.release.id)} class="-mt-2 self-start" />
 				{#if detail.otherVersions.length > 0}
 					<section>
 						<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_other_editions()}</h2>
@@ -426,7 +429,11 @@
 							{#each detail.otherVersions as v (v.id)}
 								<li>
 									<button type="button" onclick={() => select(v.id)} class={ROW_BUTTON}>
-										<ReleaseRow release={v} badge={v.status === 'have' || v.status === 'want' ? v.status : undefined} />
+										<ReleaseRow
+											release={v}
+											badge={v.status === 'have' || v.status === 'want' ? v.status : undefined}
+											discogsLink={false}
+										/>
 									</button>
 								</li>
 							{/each}

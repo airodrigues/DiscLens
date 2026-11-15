@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { ExternalLink } from 'lucide-svelte';
+	import { releaseUrl } from '#lib/discogs-links.js';
 	import { formatPrice } from '#lib/format.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { MatchStatus } from '#lib/match.js';
@@ -12,7 +14,8 @@
 		numForSale,
 		currency = 'USD',
 		badge,
-		tag
+		tag,
+		discogsLink = true
 	}: {
 		release: ReleaseSummary;
 		/** undefined hides the price column; null shows a dash (not looked up yet). */
@@ -22,6 +25,8 @@
 		badge?: MatchStatus;
 		/** Short outlined accent tag under the title, e.g. why a record is a deal. */
 		tag?: string;
+		/** False where the whole row is already a button (a link inside it would be invalid). */
+		discogsLink?: boolean;
 	} = $props();
 
 	const meta = $derived(
@@ -33,7 +38,7 @@
 </script>
 
 <div
-	class="grid min-h-[76px] grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-x-3.5 border-b border-line py-3 sm:gap-x-4"
+	class="grid min-h-[76px] grid-cols-[52px_minmax(0,1fr)_auto_auto] items-center gap-x-3.5 border-b border-line py-3 sm:gap-x-4"
 >
 	<CoverThumb src={release.thumb} size={52} seed={release.id} />
 	<div class="min-w-0">
@@ -63,5 +68,17 @@
 				<div class="mt-0.5 text-[12px] text-muted">{m.want_for_sale({ count: numForSale })}</div>
 			{/if}
 		</div>
+	{/if}
+	{#if discogsLink}
+		<a
+			href={releaseUrl(release.id)}
+			target="_blank"
+			rel="noopener"
+			aria-label={m.view_on_discogs()}
+			title={m.view_on_discogs()}
+			class="-mr-2 inline-flex h-11 w-11 items-center justify-center text-muted hover:text-ink"
+		>
+			<ExternalLink size={18} aria-hidden="true" />
+		</a>
 	{/if}
 </div>

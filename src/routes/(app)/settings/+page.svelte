@@ -1,4 +1,7 @@
 <script lang="ts">
+	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
+	import DiscogsNotice from '#lib/components/DiscogsNotice.svelte';
+	import { profileUrl } from '#lib/discogs-links.js';
 	import { href, switchLocale } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale, localizeHref, locales } from '#lib/paraglide/runtime.js';
@@ -321,13 +324,8 @@
 		</details>
 	</section>
 
-	<footer data-testid="settings-footer" class="border-t border-line py-4 font-mono text-[12px] text-muted">
-		{m.settings_footer()} ·
-		<a
-			href="https://www.discogs.com"
-			target="_blank"
-			rel="noopener"
-			class="inline-flex min-h-11 items-center text-ink underline underline-offset-4">discogs.com</a
-		>
+	<footer data-testid="settings-footer" class="flex flex-col gap-2 border-t border-line py-4">
+		<DiscogsAttribution href={profileUrl(data.user?.username ?? '')} class="self-start" />
+		<DiscogsNotice />
 	</footer>
 </div>

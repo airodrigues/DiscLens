@@ -4,6 +4,8 @@
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
+	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
+	import { collectionUrl } from '#lib/discogs-links.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FilterBar from '#lib/components/FilterBar.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
@@ -119,4 +121,5 @@
 	{/if}
 
 	<Pagination page={data.page} pages={data.pages} hrefFor={pageHref} />
+	<DiscogsAttribution href={collectionUrl(data.user?.username ?? '')} class="self-start" />
 {/if}

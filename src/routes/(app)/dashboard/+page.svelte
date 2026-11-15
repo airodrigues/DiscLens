@@ -2,6 +2,8 @@
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
+	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
+	import { collectionUrl } from '#lib/discogs-links.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import HBarList from '#lib/components/HBarList.svelte';
 	import MonthBars from '#lib/components/MonthBars.svelte';
@@ -46,6 +48,7 @@
 		</div>
 		<RandomPick initial={data.pick} />
 	</header>
+	<DiscogsAttribution href={collectionUrl(data.user?.username ?? '')} class="-mt-6 self-start" />
 
 	<section
 		aria-label={m.dash_summary()}

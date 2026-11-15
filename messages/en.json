@@ -39,7 +39,6 @@
 	"landing_f2_body": "In the shop, find out in seconds whether you already own the record or it's on your wantlist.",
 	"landing_f3_title": "Deals",
 	"landing_f3_body": "Price drops on the records you're looking for.",
-	"landing_credit": "Data provided by Discogs",
 	"language": "Language",
 	"page_dashboard": "Dashboard",
 	"page_collection": "Collection",
@@ -125,7 +124,6 @@
 	"settings_danger_summary": "Delete my data…",
 	"settings_danger_confirm": "This is permanent: your data is removed from DiscLens and cannot be recovered.",
 	"settings_danger_action": "Delete permanently",
-	"settings_footer": "Data provided by Discogs",
 	"auth_error": "Couldn't connect to Discogs. Try again.",
 	"auth_expired": "Your Discogs connection expired. Reconnect your account.",
 	"settings_danger_error": "Couldn't delete your data. Try again.",
@@ -218,5 +216,9 @@
 	"install_desktop": "Open DiscLens on your phone to install it as an app.",
 	"install_strip": "Use Digging as an app on your phone.",
 	"install_how": "How to install",
-	"install_dismiss": "Dismiss"
+	"install_dismiss": "Dismiss",
+	"attribution_data": "Data provided by Discogs",
+	"view_on_discogs": "View on Discogs",
+	"notice_discogs": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
+	"notice_discogs_translation": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC."
 }

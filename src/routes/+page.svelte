@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DiscogsNotice from '#lib/components/DiscogsNotice.svelte';
 	import { page } from '$app/state';
 	import Button from '#lib/components/Button.svelte';
 	import Logo from '#lib/components/Logo.svelte';
@@ -72,6 +73,6 @@
 				</a>
 			{/each}
 		</nav>
-		<p class="m-0 font-mono text-[12px] text-muted">{m.landing_credit()}</p>
 	</footer>
+	<DiscogsNotice class="border-t border-line pt-4" />
 </main>

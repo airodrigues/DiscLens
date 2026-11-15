@@ -2,6 +2,8 @@
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
+	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
+	import { wantlistUrl } from '#lib/discogs-links.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
@@ -32,4 +34,5 @@
 			</li>
 		{/each}
 	</ul>
+	<DiscogsAttribution href={wantlistUrl(data.user?.username ?? '')} class="self-start" />
 {/if}
