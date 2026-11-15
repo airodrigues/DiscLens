@@ -33,6 +33,8 @@
 
 	/** A code read by the camera or typed by hand: accepted when it is 8-14 digits. */
 	function handleCode(raw: string): boolean {
+		// An in-flight detect() must not call back once the overlay is closed.
+		if (disposed) return false;
 		const code = raw.trim();
 		if (!isBarcode(code)) return false;
 		stopCamera();

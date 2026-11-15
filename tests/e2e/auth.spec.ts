@@ -82,6 +82,26 @@ test('logging out while a sync step is in flight never ends at ?auth=expired', a
 	await expect(page).toHaveURL(/\/disclens\/?$/);
 });
 
+test('a failed account deletion keeps the running sync going and shows the error', async ({ page }) => {
+	let held = false;
+	await page.route('**/api/sync/step', async (route) => {
+		if (!held) {
+			held = true;
+			await new Promise((r) => setTimeout(r, 1500)); // the sync is still running when the delete is attempted
+		}
+		await route.continue().catch(() => {});
+	});
+	await page.route('**/api/account', (route) =>
+		route.request().method() === 'DELETE' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()
+	);
+	await mockLogin(page);
+	await expect.poll(() => held).toBe(true);
+	await page.getByTestId('settings-danger').locator('summary').click();
+	await page.getByTestId('delete-account').click();
+	await expect(page.getByTestId('delete-error')).toBeVisible();
+	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 20_000 });
+});
+
 test('GET on the logout route is refused and keeps the session', async ({ page }) => {
 	await mockLogin(page);
 	const res = await page.request.get('/disclens/auth/logout', { maxRedirects: 0 });

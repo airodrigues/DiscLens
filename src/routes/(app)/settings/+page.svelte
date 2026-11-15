@@ -91,6 +91,7 @@
 				}
 				if (res.status === 409) {
 					const body = (await res.json().catch(() => ({}))) as { error?: string };
+					if (stopped()) return;
 					if (body.error === 'no_token') {
 						noToken = true;
 						started = false;
@@ -161,12 +162,13 @@
 	let deleteFailed = $state(false);
 
 	async function deleteAccount() {
-		stopSync();
 		deleting = true;
 		deleteFailed = false;
 		try {
 			const res = await fetch(resolve('/api/account'), { method: 'DELETE' });
 			if (!res.ok) throw new Error('delete failed');
+			// Only a successful delete ends the sync; a failed one leaves it running.
+			stopSync();
 			window.location.assign(href('/'));
 		} catch {
 			deleteFailed = true;
