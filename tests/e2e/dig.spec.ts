@@ -8,7 +8,8 @@ import { expect, test, type Page } from '@playwright/test';
 test.use({ viewport: { width: 390, height: 844 } });
 
 test.afterAll(() => {
-	execSync('npm run db:seed:local', { stdio: 'ignore' });
+	// stdio is inherited so a failing seed shows its output; execSync throws on a non-zero exit.
+	execSync('npm run db:seed:local', { stdio: 'inherit' });
 });
 
 async function open(page: Page) {

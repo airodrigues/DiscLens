@@ -24,18 +24,17 @@ test.beforeEach(async ({ page }) => {
 test('the scanner library and its WASM are served from the app origin', async ({ page, baseURL }) => {
 	const urls: string[] = [];
 	page.on('request', (request) => urls.push(request.url()));
+	const wasmResponse = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('.wasm'), { timeout: 20_000 });
 	await page.goto('/disclens/dig');
 	await expect(page.getByTestId('dig-input')).toBeVisible();
 	await page.getByRole('button', { name: 'Ler código de barras com a câmera' }).click();
 	await expect(page.getByRole('dialog')).toBeVisible();
 	// The WASM is fetched when the detector decodes its first frame.
-	await expect.poll(() => urls.some((u) => new URL(u).pathname.endsWith('.wasm')), { timeout: 20_000 }).toBe(true);
-	await page.waitForTimeout(500);
+	expect((await wasmResponse).status()).toBe(200);
 	const origin = new URL(baseURL!).origin;
 	const external = urls.filter((u) => !u.startsWith('data:') && !u.startsWith('blob:') && new URL(u).origin !== origin);
 	expect(external).toEqual([]);
 	const wasm = urls.map((u) => new URL(u).pathname).filter((p) => p.endsWith('.wasm'));
 	expect(wasm.length).toBeGreaterThan(0);
 	for (const path of wasm) expect(path.startsWith('/disclens/')).toBe(true);
-	console.log('observed paths:', [...new Set(urls.map((u) => new URL(u).pathname))].join(' '));
 });
