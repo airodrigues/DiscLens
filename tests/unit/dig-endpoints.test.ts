@@ -82,13 +82,17 @@ describe('GET /api/library', () => {
 		expect((await library(null)).status).toBe(401);
 	});
 	it('one entry per distinct release per status; owned and wanted yields two', async () => {
-		const body = (await (await library(withToken)).json()) as Array<{ releaseId: number; status: string; masterId: number | null }>;
+		const { userId, entries: body } = (await (await library(withToken)).json()) as {
+			userId: number;
+			entries: Array<{ releaseId: number; status: string; masterId: number | null }>;
+		};
+		expect(userId).toBe(withToken.id);
 		expect(body.map((x) => `${x.releaseId}:${x.status}`)).toEqual(['1002:have', '1002:want', '2001:want']);
 		expect(body[0].masterId).toBe(50001);
 		expect(JSON.stringify(body)).not.toContain('token');
 	});
 	it('is empty for a user without library', async () => {
-		expect(await (await library(noToken)).json()).toEqual([]);
+		expect(await (await library(noToken)).json()).toEqual({ userId: noToken.id, entries: [] });
 	});
 });
 

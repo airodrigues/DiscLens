@@ -11,7 +11,7 @@
 	import { basePath } from '#lib/i18n.js';
 	import AppShell from '#lib/components/AppShell.svelte';
 	import { deLocalizeHref } from '#lib/paraglide/runtime.js';
-	import { cacheDigPage, refreshLibraryIfStale, registerServiceWorker } from '#lib/offline/client.js';
+	import { cacheDigPage, clearOfflineData, refreshLibraryIfStale, registerServiceWorker } from '#lib/offline/client.js';
 
 	let { data, children } = $props();
 
@@ -27,7 +27,12 @@
 	});
 	$effect(() => {
 		const id = data.user?.id;
-		if (id === undefined) return;
+		// Logged out (landing page, expired or revoked session, a logout that skipped the settings handler):
+		// nothing of the previous user may stay on this device.
+		if (id === undefined) {
+			void clearOfflineData();
+			return;
+		}
 		void refreshLibraryIfStale(id);
 		void cacheDigPage();
 	});

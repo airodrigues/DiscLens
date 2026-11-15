@@ -34,12 +34,14 @@ export async function cacheDigPage(): Promise<void> {
 	}
 }
 
-/** Downloads /api/library and replaces the local copy. Silent on any failure. */
-export async function refreshLibrary(userId: number): Promise<void> {
+/** Downloads /api/library and replaces the local copy, labelled with the user id the SERVER answered for. */
+export async function refreshLibrary(): Promise<void> {
 	try {
 		const res = await fetch(resolve('/api/library'));
 		if (!res.ok) return;
-		await saveLibrary((await res.json()) as LibraryEntry[], userId);
+		const body = (await res.json()) as { userId: number; entries: LibraryEntry[] };
+		if (typeof body.userId !== 'number' || !Array.isArray(body.entries)) return;
+		await saveLibrary(body.entries, body.userId);
 	} catch {
 		// offline or server trouble: keep whatever copy there is
 	}
@@ -49,12 +51,12 @@ export async function refreshLibrary(userId: number): Promise<void> {
 export async function refreshLibraryIfStale(userId: number): Promise<void> {
 	const meta = await libraryMeta();
 	if (meta && meta.userId === userId && Date.now() - meta.savedAt < MAX_AGE_MS) return;
-	await refreshLibrary(userId);
+	await refreshLibrary();
 }
 
 /** Logout / account deletion: drops the local library and every cached page. Bounded, never throws. */
 export async function clearOfflineData(): Promise<void> {
-	const wipe = (async () => {
+	const pages = (async () => {
 		try {
 			await postToWorker({ type: 'clear-pages' });
 			// Also done here: the Cache API is available to pages, so this does not depend on the worker being awake.
@@ -62,7 +64,9 @@ export async function clearOfflineData(): Promise<void> {
 		} catch {
 			// no Cache API
 		}
-		await clearLibrary();
 	})();
+	// The IndexedDB clear is awaited too (the logout form only submits afterwards); the timeout keeps a broken
+	// storage from blocking the logout.
+	const wipe = Promise.all([pages, clearLibrary()]);
 	await Promise.race([wipe, new Promise((r) => setTimeout(r, CLEAR_TIMEOUT_MS))]);
 }

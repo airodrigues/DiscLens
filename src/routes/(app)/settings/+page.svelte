@@ -116,7 +116,7 @@
 					// The sync is complete; failing to refresh the page data must not look like a sync error.
 					await invalidateAll().catch(() => {});
 					// Garimpo's offline copy follows every completed sync.
-					if (data.user) await refreshLibrary(data.user.id);
+					await refreshLibrary();
 					return;
 				}
 			}

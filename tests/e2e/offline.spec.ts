@@ -266,3 +266,148 @@ test('logout wipes the local library and the cached pages (mock user, not seed u
 		await context.close();
 	}
 });
+
+// --- fix round 1: privacy and data minimisation -----------------------------------------------------------
+
+/** A seed-user-1 context whose worker is active, whose library copy is saved and whose Garimpo page is cached. */
+async function primed(browser: Browser, baseURL: string | undefined) {
+	const context = await newContext(browser, baseURL);
+	const page = await context.newPage();
+	await page.goto('/disclens/dig');
+	await expect(page.getByTestId('dig-input')).toBeVisible();
+	await expect.poll(async () => (await workerReady(page)).active).toBe('activated');
+	await expect.poll(async () => (await readLibrary(page)).count, { timeout: 15_000 }).toBe(LIBRARY_ENTRIES);
+	await expect.poll(() => cachedUrls(page), { timeout: 15_000 }).toContain('/disclens/dig');
+	return { context, page };
+}
+
+const expectWiped = async (page: Page) => {
+	await expect.poll(async () => (await readLibrary(page)).count).toBe(0);
+	expect((await readLibrary(page)).meta).toBeNull();
+	await expect.poll(() => cachedUrls(page)).toEqual([]);
+};
+
+test.describe('privacy and data minimisation', () => {
+	test.describe.configure({ mode: 'default' });
+	test('a dead session (cookie gone) is bounced to the landing page, which wipes everything', async ({
+		browser,
+		baseURL
+	}) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+			await page.goto('/disclens/dig');
+			await expect(page).toHaveURL(/\/disclens\/?$/);
+			await expectWiped(page);
+			// The logged-out bounce itself was not stored either.
+			expect(await allCachedPaths(page)).not.toContain('/disclens/dig');
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('a logout posted without the app JS (raw POST) is still wiped when the landing page mounts', async ({
+		browser,
+		baseURL
+	}) => {
+		const context = await newContext(browser, baseURL);
+		try {
+			await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+			const page = await context.newPage();
+			await page.goto('/disclens');
+			await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
+			await expect(page).toHaveURL(/\/disclens\/settings(\?sync=1)?$/);
+			await workerReady(page);
+			await expect
+				.poll(async () => ((await readLibrary(page)).meta as { userId: number } | null)?.userId, { timeout: 15_000 })
+				.toBe(9001);
+			await page.goto('/disclens/dig');
+			await expect.poll(() => cachedUrls(page), { timeout: 15_000 }).toContain('/disclens/dig');
+			const out = await page.request.post('/disclens/auth/logout', { headers: { origin: baseURL! } });
+			expect(out.ok()).toBe(true);
+			await page.goto('/disclens');
+			await expect(page.getByRole('link', { name: 'Conectar com Discogs' })).toBeVisible();
+			await expectWiped(page);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('a copy labelled with another account is never shown offline', async ({ browser, baseURL }) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await page.evaluate(
+				() =>
+					new Promise<void>((resolve, reject) => {
+						const open = indexedDB.open('disclens');
+						open.onsuccess = () => {
+							const db = open.result;
+							const tx = db.transaction(['library', 'meta'], 'readwrite');
+							tx.objectStore('meta').put({ userId: 999, savedAt: Date.now() }, 'current');
+							tx.oncomplete = () => (db.close(), resolve());
+							tx.onerror = () => reject(tx.error);
+						};
+					})
+			);
+			await context.setOffline(true);
+			await page.reload();
+			await search(page, 'golden orchestra');
+			await expect(page.getByTestId('offline-empty')).toBeVisible();
+			await expect(page.getByTestId('main-result')).toHaveCount(0);
+		} finally {
+			await context.setOffline(false);
+			await context.close();
+		}
+	});
+
+	test('only the Garimpo page is ever stored; other screens never are', async ({ browser, baseURL }) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			for (const path of ['dashboard', 'collection', 'wantlist', 'deals', 'settings', 'en/dig', 'en/dashboard']) {
+				await page.goto(`/disclens/${path}`);
+				await expect(page.locator('html')).toHaveAttribute('data-hydrated', '');
+			}
+			await page.waitForTimeout(500); // any stray background store would have landed by now
+			const urls = await cachedUrls(page);
+			expect(urls.length).toBeGreaterThan(0);
+			for (const url of urls) expect(['/disclens/dig', '/disclens/en/dig']).toContain(url);
+		} finally {
+			await context.close();
+		}
+	});
+
+	test('offline: an app screen lands on the cached Garimpo URL; the landing page never shows it', async ({
+		browser,
+		baseURL
+	}) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await context.setOffline(true);
+			await page.goto('/disclens/dashboard');
+			await expect(page).toHaveURL(/\/disclens\/dig$/);
+			await expect(page.getByTestId('dig-input')).toBeVisible();
+
+			await expect(page.goto('/disclens')).rejects.toThrow();
+			await expect(page.goto('/disclens/auth/login')).rejects.toThrow();
+			await expect(page.goto('/disclens/en')).rejects.toThrow();
+			await expect(page.getByTestId('dig-input')).toHaveCount(0);
+		} finally {
+			await context.setOffline(false);
+			await context.close();
+		}
+	});
+
+	test('a server 5xx on search is an error, not "offline"', async ({ browser, baseURL }) => {
+		const { context, page } = await primed(browser, baseURL);
+		try {
+			await page.route('**/disclens/api/search*', (route) =>
+				route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"discogs_unavailable"}' })
+			);
+			await search(page, 'golden orchestra');
+			await expect(page.getByTestId('dig-error')).toBeVisible();
+			await expect(page.getByTestId('offline-notice')).toHaveCount(0);
+		} finally {
+			await context.close();
+		}
+	});
+});
