@@ -186,5 +186,16 @@
 	"dash_map_error": "Couldn't load the map.",
 	"dash_map_aria": "World map: pressing countries in the collection",
 	"dash_map_includes": "includes {count} {name}",
-	"dash_map_name_gdr": "from East Germany"
+	"dash_map_name_gdr": "from East Germany",
+	"dash_added12": "New in 12 months",
+	"dash_added12_hint": "records added",
+	"dash_decade_note": "Each bar split by the record's main genre.",
+	"dash_genre_note": "A record can have more than one genre.",
+	"dash_styles": "Top styles",
+	"dash_styles_note": "Color shows the style's genre.",
+	"dash_growth": "Collection growth",
+	"dash_growth_meta": "records added per month · 24 months",
+	"dash_current_month": "current month",
+	"dash_artists": "Artists",
+	"dash_labels": "Labels"
 }

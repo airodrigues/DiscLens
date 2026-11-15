@@ -98,6 +98,11 @@ for (const [label, width, height] of [
 					await page.keyboard.press('Tab');
 					const focus = await focusIndicator(page);
 					if (!focus) break; // fewer than 15 focusable elements on this screen: focus left the page
+					// Map countries show the focus as a stroke on the shape (covered in dashboard.spec.ts), not an outline.
+					if (focus.name.startsWith('path[')) {
+						seen.add(focus.id);
+						continue;
+					}
 					expect(focus.style, `stop ${i + 1}: ${focus.name}`).not.toBe('none');
 					expect(focus.width, `stop ${i + 1}: ${focus.name}`).toBeGreaterThanOrEqual(2);
 					expect(focus.color, `stop ${i + 1}: ${focus.name}`).toBe('rgb(255, 200, 61)');

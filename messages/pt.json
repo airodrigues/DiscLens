@@ -186,5 +186,16 @@
 	"dash_map_error": "Não foi possível carregar o mapa.",
 	"dash_map_aria": "Mapa-múndi: países de prensagem da coleção",
 	"dash_map_includes": "inclui {count} {name}",
-	"dash_map_name_gdr": "da Alemanha Oriental"
+	"dash_map_name_gdr": "da Alemanha Oriental",
+	"dash_added12": "Novos em 12 meses",
+	"dash_added12_hint": "discos adicionados",
+	"dash_decade_note": "Cada barra dividida pelo gênero principal do disco.",
+	"dash_genre_note": "Um disco pode ter mais de um gênero.",
+	"dash_styles": "Estilos mais presentes",
+	"dash_styles_note": "A cor indica o gênero do estilo.",
+	"dash_growth": "Coleção crescendo",
+	"dash_growth_meta": "discos adicionados por mês · 24 meses",
+	"dash_current_month": "mês atual",
+	"dash_artists": "Artistas",
+	"dash_labels": "Selos"
 }

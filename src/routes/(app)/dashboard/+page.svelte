@@ -2,22 +2,25 @@
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
-	import BarChart from '#lib/components/BarChart.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import HBarList from '#lib/components/HBarList.svelte';
+	import MonthBars from '#lib/components/MonthBars.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import ReleaseRow from '#lib/components/ReleaseRow.svelte';
 	import PressingMap from '#lib/components/PressingMap.svelte';
+	import RankList from '#lib/components/RankList.svelte';
 	import RandomPick from '#lib/components/RandomPick.svelte';
 	import StackedBar from '#lib/components/StackedBar.svelte';
+	import StackedColumns from '#lib/components/StackedColumns.svelte';
 	import Stat from '#lib/components/Stat.svelte';
 	import { reasonLabel } from '#lib/deal-label.js';
 
 	let { data } = $props();
 
-	/** '1950s' -> '50s': compact axis label; the chart summary keeps the full label. */
-	const shortDecade = (label: string) => label.slice(-3);
+	const genreRanks = $derived(data.genres.buckets.map((_, i) => i + 1));
+	const grid = 'grid grid-cols-[repeat(auto-fit,minmax(340px,1fr))] gap-x-14 gap-y-12';
+	const sub = 'm-0 mt-1.5 text-[14px] text-muted';
 	const h2 = 'm-0 text-[18px] font-semibold';
 	const section = 'min-w-0 border-t border-line pt-4';
 	const note = 'm-0 mt-2 font-mono text-[12px] text-muted';
@@ -46,7 +49,7 @@
 
 	<section
 		aria-label={m.dash_summary()}
-		class="grid grid-cols-1 gap-x-10 border-t border-ink sm:grid-cols-2 lg:grid-cols-4"
+		class="grid grid-cols-1 gap-x-10 border-t border-ink sm:grid-cols-2 lg:grid-cols-5"
 	>
 		<div class="min-w-0 py-5 sm:col-span-2">
 			<div><MonoLabel>{m.dash_value_label()}</MonoLabel></div>
@@ -70,6 +73,7 @@
 			hint={m.dash_deals_hint()}
 			accent={data.dealCount > 0}
 		/>
+		<Stat label={m.dash_added12()} value={'+' + data.added12.toLocaleString(intlLocale())} hint={m.dash_added12_hint()} />
 	</section>
 
 	<section class={section}>
@@ -81,31 +85,56 @@
 		{/if}
 	</section>
 
-	<div class="grid grid-cols-1 gap-x-14 gap-y-10 lg:grid-cols-2">
+	<div class={grid}>
 		<section class={section}>
 			<h2 class={h2}>{m.dash_by_decade()}</h2>
-			<div class="mt-5"><BarChart data={data.decades.buckets} shortLabel={shortDecade} /></div>
+			<p class={sub}>{m.dash_decade_note()}</p>
+			<div class="mt-3.5"><StackedColumns stacks={data.decadeStacks} genreSlots={data.genreSlots} /></div>
 			{#if data.decades.unknown > 0}
 				<p class={note}>{m.dash_unknown_year({ count: data.decades.unknown })}</p>
 			{/if}
 		</section>
 		<section class={section}>
 			<h2 class={h2}>{m.dash_by_genre()}</h2>
-			<div class="mt-5"><HBarList data={data.genres.buckets} /></div>
+			<p class={sub}>{m.dash_genre_note()}</p>
+			<div class="mt-5"><HBarList data={data.genres.buckets} slots={genreRanks} /></div>
 			{#if data.genres.unknown > 0}
 				<p class={note}>{m.dash_unknown_genre({ count: data.genres.unknown })}</p>
 			{/if}
 		</section>
 	</div>
 
-	<div class="grid grid-cols-1 gap-x-14 gap-y-10 lg:grid-cols-2">
-		<div class="{section} flex flex-col gap-7">
-			<section>
-				<h2 class={h2}>{m.dash_formats()}</h2>
-				<div class="mt-[18px]"><StackedBar data={data.formats} /></div>
-			</section>
-		</div>
+	<div class={grid}>
 		<section class={section}>
+			<h2 class={h2}>{m.dash_styles()}</h2>
+			<p class={sub}>{m.dash_styles_note()}</p>
+			<div class="mt-4"><RankList items={data.styles} /></div>
+		</section>
+		<section class={section}>
+			<div class="flex flex-wrap items-baseline justify-between gap-x-4">
+				<h2 class={h2}>{m.dash_growth()}</h2>
+				<span class="font-mono text-[12px] text-muted">{m.dash_growth_meta()}</span>
+			</div>
+			<div class="mt-6"><MonthBars months={data.months} /></div>
+			<div class="mt-7 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-8 gap-y-7">
+				<div class="min-w-0">
+					<h3 class="m-0 mb-2.5 text-[15px] font-semibold">{m.dash_artists()}</h3>
+					<RankList items={data.artists} compact />
+				</div>
+				<div class="min-w-0">
+					<h3 class="m-0 mb-2.5 text-[15px] font-semibold">{m.dash_labels()}</h3>
+					<RankList items={data.labels} compact />
+				</div>
+			</div>
+		</section>
+	</div>
+
+	<div class="grid grid-cols-1 gap-x-14 gap-y-12 lg:grid-cols-3">
+		<section class={section}>
+			<h2 class={h2}>{m.dash_formats()}</h2>
+			<div class="mt-[18px]"><StackedBar data={data.formats} /></div>
+		</section>
+		<section class="{section} lg:col-span-2">
 			<div class="flex items-baseline justify-between gap-4">
 				<h2 class={h2}>{m.dash_deals_title()}</h2>
 				<a href={href('/deals')} class="text-[14px]">{m.dash_deals_all()}</a>

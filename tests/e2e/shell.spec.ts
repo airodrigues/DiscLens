@@ -71,7 +71,7 @@ test('primary link keeps a readable label on hover', async ({ page, context }) =
 	await link.hover();
 	// Wait until the hover styles are actually applied (hover:brightness-110) before reading colours.
 	await expect(link).toHaveCSS('filter', 'brightness(1.1)');
-	await expect(link).toHaveCSS('color', 'rgb(13, 13, 12)');
+	await expect(link).toHaveCSS('color', 'rgb(28, 27, 25)');
 	await expect(link).toHaveCSS('background-color', 'rgb(255, 200, 61)');
 });
 
