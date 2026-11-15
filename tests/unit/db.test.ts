@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
 import migration from '../../migrations/0001_init.sql?raw';
 import migration2 from '../../migrations/0002_search_text.sql?raw';
+import migration10 from '../../migrations/0010_badge.sql?raw';
 import seed from '../../seed/dev.sql?raw';
 import {
 	getCollection,
@@ -35,6 +36,7 @@ const run = (sql: string) => db.batch(statements(sql).map((s) => db.prepare(s)))
 beforeAll(async () => {
 	await run(migration);
 	await run(migration2);
+	await run(migration10); // the seed fills users.badge_seen_genre
 	await run(seed);
 });
 

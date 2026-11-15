@@ -2,6 +2,7 @@ import { placeCountries } from '../countries';
 import mapIds from '../geo/map-ids.json';
 import { decadeBreakdown, decadeStacks, formatShares, genreSlot, monthSeries, topBreakdown } from '../stats';
 import type { User } from '../types';
+import { badgeUpdateStatement, BADGE_COLUMNS, readBadge, type BadgeRow } from './db/badge';
 import { getDashboardFacets } from './db/facets';
 import { getRandomItem } from './db/library';
 import { loadDeals } from './deals';
@@ -19,6 +20,15 @@ export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'cur
 		loadDeals(db, user, today, DEALS_PREVIEW),
 		getRandomItem(db, user.id)
 	]);
+	// Users whose badge was never computed (accounts from before the feature) get it once, here.
+	let badgeRow = facets.badge;
+	if (badgeRow && badgeRow.badge_at === null && facets.total > 0) {
+		const [, fresh] = await db.batch([
+			badgeUpdateStatement(db, user.id),
+			db.prepare(`SELECT ${BADGE_COLUMNS}, badge_at FROM users WHERE id = ?`).bind(user.id)
+		]);
+		badgeRow = (fresh.results[0] as unknown as BadgeRow & { badge_at: string | null }) ?? badgeRow;
+	}
 	// Total per decade, summed from the decade x genre rows (they arrive ordered by decade).
 	const perDecade: Array<{ decade: number; n: number }> = [];
 	for (const r of facets.decadeGenres) {
@@ -52,6 +62,7 @@ export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'cur
 		deals: dealInfo.deals,
 		dealsCollecting: !dealInfo.enoughHistory,
 		pick,
-		currency: user.currency
+		currency: user.currency,
+		badge: badgeRow ? readBadge(badgeRow) : { badge: null, seenGenre: null }
 	};
 }

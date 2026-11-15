@@ -107,3 +107,18 @@ export interface ReleaseDetail {
 	status: MatchStatus;
 	otherVersions: ReleaseWithStatus[];
 }
+
+/** The collection genre badge: the dominant genre, its share of the collection and its strongest styles. */
+export interface Badge {
+	genre: string;
+	count: number;
+	total: number;
+	percent: number;
+	styles: string[];
+}
+
+/** `seenGenre` is the genre whose reveal the user already saw (null = none). */
+export interface BadgeState {
+	badge: Badge | null;
+	seenGenre: string | null;
+}

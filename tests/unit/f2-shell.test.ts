@@ -36,7 +36,9 @@ describe('root layout data (every navigation)', () => {
 					collection: await n('SELECT COUNT(*) AS n FROM collection_items WHERE user_id = ?'),
 					wants: await n('SELECT COUNT(*) AS n FROM wants WHERE user_id = ?')
 				},
-				lastSyncAt: last?.last_sync_at ?? null
+				lastSyncAt: last?.last_sync_at ?? null,
+				// seed users 1 and 3 have already seen their badge reveal; the badge itself is computed lazily or by a sync
+				badge: { badge: null, seenGenre: id === 2 ? null : 'Rock' }
 			});
 		}
 		expect((await getShell(db, 3)).counts).toEqual({ collection: 130, wants: expect.any(Number) });
@@ -51,6 +53,6 @@ describe('root layout data (every navigation)', () => {
 	});
 
 	it('an unknown user gets zeros, not an error', async () => {
-		expect(await getShell(db, 424242)).toEqual({ counts: { collection: 0, wants: 0 }, lastSyncAt: null });
+		expect(await getShell(db, 424242)).toEqual({ counts: { collection: 0, wants: 0 }, lastSyncAt: null, badge: { badge: null, seenGenre: null } });
 	});
 });

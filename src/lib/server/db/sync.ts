@@ -1,6 +1,7 @@
 // D1 access for the resumable sync. Relative imports only (no $app/*, no cloudflare:workers).
 import type { CollectionValue, ReleaseSummary } from '../../types';
 import { normalizeText } from '../../text';
+import { badgeUpdateStatement } from './badge';
 import type { SyncPhase, SyncProgress } from '../sync';
 
 export type SyncState = SyncProgress;
@@ -344,6 +345,8 @@ export async function commitValue(
 				 ON CONFLICT(user_id) DO UPDATE SET enrich_done = 0, unpriced_done = 0, snap_day = '', reset_at = excluded.reset_at`
 			)
 			.bind(userId, new Date().toISOString(), userId, lock), // a fresh reading, as late as possible: not the step-lock time
+		// Only a sync that reaches 'done' (the whole collection was read) touches the badge.
+		badgeUpdateStatement(db, userId, { sql: HOLDS_LOCK, binds: [userId, lock] }),
 		advance(db, userId, { phase: 'done', page: 1, pages: null }, now, lock)
 	]);
 }

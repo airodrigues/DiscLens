@@ -1,4 +1,5 @@
 import type {
+	BadgeState,
 	CollectionFilter,
 	CollectionItem,
 	CollectionValue,
@@ -7,6 +8,7 @@ import type {
 	WantItem
 } from '../../types';
 import { normalizeText } from '../../text';
+import { BADGE_COLUMNS, readBadge, type BadgeRow } from './badge';
 
 export const PAGE_SIZE = 60;
 
@@ -186,18 +188,23 @@ export async function getRandomItem(db: D1Database, userId: number): Promise<Col
 	return row ? toCollectionItem(row) : null;
 }
 
-/** What every signed-in page needs: the two list sizes and the last sync time, in one statement and one round trip. */
+/** What every signed-in page needs: the two list sizes, the last sync time and the badge, in one statement and one round trip. */
 export async function getShell(
 	db: D1Database,
 	userId: number
-): Promise<{ counts: { collection: number; wants: number }; lastSyncAt: string | null }> {
+): Promise<{ counts: { collection: number; wants: number }; lastSyncAt: string | null; badge: BadgeState }> {
 	const row = await db
 		.prepare(
 			`SELECT (SELECT COUNT(*) FROM collection_items WHERE user_id = ?1) AS collection,
 				(SELECT COUNT(*) FROM wants WHERE user_id = ?1) AS wants,
-				(SELECT last_sync_at FROM users WHERE id = ?1) AS last_sync_at`
+				u.last_sync_at, ${BADGE_COLUMNS.split(', ').map((c) => 'u.' + c).join(', ')}
+			 FROM (SELECT 1) LEFT JOIN users u ON u.id = ?1`
 		)
 		.bind(userId)
-		.first<{ collection: number; wants: number; last_sync_at: string | null }>();
-	return { counts: { collection: row?.collection ?? 0, wants: row?.wants ?? 0 }, lastSyncAt: row?.last_sync_at ?? null };
+		.first<{ collection: number; wants: number; last_sync_at: string | null } & BadgeRow>();
+	return {
+		counts: { collection: row?.collection ?? 0, wants: row?.wants ?? 0 },
+		lastSyncAt: row?.last_sync_at ?? null,
+		badge: row ? readBadge(row) : { badge: null, seenGenre: null }
+	};
 }
