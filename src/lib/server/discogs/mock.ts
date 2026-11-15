@@ -1,15 +1,33 @@
 // Fixture-backed stand-in for api.discogs.com, used when DISCOGS_MOCK === '1' (e2e and local demos).
 // The tokens below are fake, fixed strings.
-import identity from './fixtures/identity.json';
-import userMockuser from './fixtures/user-mockuser.json';
-import mockCollection from './fixtures/mockuser-collection.json';
-import mockWants from './fixtures/mockuser-wants.json';
-import mockFolders from './fixtures/mockuser-folders.json';
-import mockValue from './fixtures/mockuser-value.json';
-import searchFixtures from './fixtures/search.json';
-import releaseFixtures from './fixtures/releases.json';
-import masterVersions from './fixtures/master-versions.json';
 import { normalizeText } from '../../text';
+
+// The fixtures weigh about 216 KB and only mock mode (local runs, tests) reads them: they are loaded with a dynamic
+// import() the first time a mock call needs them, never at module load.
+const loadFixtures = () =>
+	Promise.all([
+		import('./fixtures/identity.json'),
+		import('./fixtures/user-mockuser.json'),
+		import('./fixtures/mockuser-collection.json'),
+		import('./fixtures/mockuser-wants.json'),
+		import('./fixtures/mockuser-folders.json'),
+		import('./fixtures/mockuser-value.json'),
+		import('./fixtures/search.json'),
+		import('./fixtures/releases.json'),
+		import('./fixtures/master-versions.json')
+	]).then(([identity, userMockuser, collection, wants, folders, value, search, releases, versions]) => ({
+		identity: identity.default,
+		userMockuser: userMockuser.default,
+		mockCollection: collection.default as unknown[],
+		mockWants: wants.default as unknown[],
+		mockFolders: folders.default,
+		mockValue: value.default,
+		searchFixtures: search.default,
+		releaseFixtures: releases.default as Record<string, unknown>,
+		masterVersions: versions.default as Record<string, unknown[]>
+	}));
+type Fixtures = Awaited<ReturnType<typeof loadFixtures>>;
+let fixtures: Promise<Fixtures> | undefined;
 
 /** Hosts where the dev/test fakes (mock Discogs, dev user) may be honored: a developer's own machine only. */
 export function isLocalHost(hostname: string): boolean {
@@ -86,7 +104,8 @@ function generatedRelease(id: number) {
 }
 
 /** Search, release and master-version endpoints, backed by the search/releases/master-versions fixtures. */
-function catalog(url: URL, fail: MockFail | undefined): Response | undefined {
+function catalog(url: URL, fail: MockFail | undefined, fx: Fixtures): Response | undefined {
+	const { searchFixtures, releaseFixtures, masterVersions } = fx;
 	const failing = (kind: MockFail['kind']) => (fail?.kind === kind ? new Response('{}', { status: fail.status }) : undefined);
 	if (url.pathname === '/database/search') {
 		const failed = failing('search');
@@ -102,14 +121,14 @@ function catalog(url: URL, fail: MockFail | undefined): Response | undefined {
 	if (release) {
 		const failed = failing('release');
 		if (failed) return failed;
-		const body = (releaseFixtures as Record<string, unknown>)[release[1]] ?? generatedRelease(Number(release[1]));
+		const body = releaseFixtures[release[1]] ?? generatedRelease(Number(release[1]));
 		return body ? json(body) : new Response('{}', { status: 404 });
 	}
 	const versions = /^\/masters\/(\d+)\/versions$/.exec(url.pathname);
 	if (versions) {
 		const failed = failing('versions');
 		if (failed) return failed;
-		const list = (masterVersions as Record<string, unknown[]>)[versions[1]] ?? [];
+		const list = masterVersions[versions[1]] ?? [];
 		const perPage = Number(url.searchParams.get('per_page')) || 50;
 		return json({ pagination: { page: 1, pages: 1, per_page: perPage, items: list.length, urls: {} }, versions: list.slice(0, perPage) });
 	}
@@ -124,6 +143,8 @@ export function createMockFetch(forceStatus?: number, fail?: MockFail): typeof f
 	return (async (input: string | URL | Request) => {
 		const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
 		if (forceStatus) return new Response('{}', { status: forceStatus });
+		const fx = await (fixtures ??= loadFixtures());
+		const { identity, userMockuser, mockCollection, mockWants, mockFolders, mockValue } = fx;
 		const listing = (kind: MockFail['kind']) =>
 			fail?.kind === kind && fail.page === (Number(url.searchParams.get('page')) || 1);
 		switch (url.pathname) {
@@ -146,7 +167,7 @@ export function createMockFetch(forceStatus?: number, fail?: MockFail): typeof f
 			case `/users/${identity.username}/collection/value`:
 				return json(mockValue);
 			default:
-				return catalog(url, fail) ?? new Response('{}', { status: 404 });
+				return catalog(url, fail, fx) ?? new Response('{}', { status: 404 });
 		}
 	}) as typeof fetch;
 }
