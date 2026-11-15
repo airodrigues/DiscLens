@@ -102,8 +102,22 @@ test.describe('pressing map', () => {
 		const paths = page.locator('svg path[tabindex="0"]');
 		await expect(paths.first()).toBeAttached();
 		expect(await paths.count()).toBeGreaterThan(0);
+		const hint = 'Passe o mouse, toque ou use Tab em um país';
 		await paths.first().focus();
-		await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'discos' }).first()).toBeVisible();
+		const label = (await paths.first().getAttribute('aria-label')) ?? '';
+		const name = label.split(':')[0];
+		const readout = page.locator('section [aria-live="polite"]').filter({ has: page.locator('span') }).first();
+		await expect(readout).toContainText(name);
+		await expect(readout).toContainText(/\d+ discos?/);
+		await expect(readout).not.toContainText(hint);
+		// Focus survives the selection change: Tab lands on another path.
+		await page.keyboard.press('Tab');
+		const next = await page.evaluate(() => {
+			const el = document.activeElement;
+			return { tag: el?.tagName.toLowerCase(), label: el?.getAttribute('aria-label') };
+		});
+		expect(next.tag).toBe('path');
+		expect(next.label).not.toBe(label);
 	});
 
 	test('top list selects a country and the off-map list shows regions', async ({ page }) => {

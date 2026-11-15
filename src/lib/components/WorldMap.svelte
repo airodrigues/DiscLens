@@ -28,20 +28,22 @@
 	let shapes = $state<Shape[] | null>(null);
 	let failed = $state(false);
 
-	onMount(async () => {
-		try {
-			const res = await fetch(asset('geo/world-110m.json'));
-			if (!res.ok) throw new Error(String(res.status));
-			shapes = (await res.json()) as Shape[];
-		} catch {
-			failed = true;
-		}
+	onMount(() => {
+		const ctrl = new AbortController();
+		(async () => {
+			try {
+				const res = await fetch(asset('geo/world-110m.json'), { signal: ctrl.signal });
+				if (!res.ok) throw new Error(String(res.status));
+				shapes = (await res.json()) as Shape[];
+			} catch (e) {
+				if ((e as { name?: string }).name !== 'AbortError') failed = true;
+			}
+		})();
+		return () => ctrl.abort();
 	});
 
-	// The selected country is drawn last so its ink outline is not covered by neighbours.
-	const ordered = $derived(
-		shapes ? [...shapes].sort((a, b) => Number(a.id === selected) - Number(b.id === selected)) : []
-	);
+	// DOM order stays fixed (moving a focused node would drop focus); the selected outline is an overlay.
+	const selShape = $derived(selected && shapes ? (shapes.find((s) => s.id === selected) ?? null) : null);
 </script>
 
 {#if failed}
@@ -61,9 +63,8 @@
 				aria-label={m.dash_map_aria()}
 				class="absolute inset-0 block h-full w-full"
 			>
-				{#each ordered as s, i (s.id ?? `x${i}`)}
+				{#each shapes as s, i (s.id ?? `x${i}`)}
 					{@const n = s.id ? (counts.get(s.id) ?? 0) : 0}
-					{@const isSel = s.id !== null && s.id === selected}
 					{#if n > 0 && s.id}
 						{@const id = s.id}
 						<path
@@ -71,9 +72,8 @@
 							role="button"
 							tabindex="0"
 							aria-label={labels.get(id)}
-							aria-pressed={isSel}
-							class="{FILLS[mapStep(n)]} cursor-pointer outline-none {isSel ? 'stroke-ink' : 'stroke-bg'}"
-							stroke-width={isSel ? 1.6 : 0.6}
+							class="{FILLS[mapStep(n)]} cursor-pointer stroke-bg outline-none"
+							stroke-width="0.6"
 							stroke-linejoin="round"
 							onmouseenter={() => onpick(id)}
 							onfocus={() => onpick(id)}
@@ -90,6 +90,15 @@
 						/>
 					{/if}
 				{/each}
+				{#if selShape}
+					<path
+						d={selShape.d}
+						aria-hidden="true"
+						class="pointer-events-none fill-none stroke-ink"
+						stroke-width="1.6"
+						stroke-linejoin="round"
+					/>
+				{/if}
 			</svg>
 		{/if}
 	</div>

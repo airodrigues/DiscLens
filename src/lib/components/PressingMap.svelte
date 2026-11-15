@@ -48,15 +48,15 @@
 
 	<div class="flex flex-wrap items-start gap-x-10 gap-y-7">
 		<div class="flex min-w-0 flex-[999_1_520px] flex-col gap-3">
-			<div aria-live="polite" class="flex min-h-11 items-center gap-3.5 border-b border-line pb-2.5">
+			<div aria-live="polite" class="flex min-h-11 flex-wrap items-center gap-x-3.5 gap-y-1 border-b border-line pb-2.5">
 				{#if sel}
 					<span
 						aria-hidden="true"
 						class="h-3.5 w-3.5 rounded-[2px] outline outline-1 outline-bar {RAMP[mapStep(sel.count)]}"
 					></span>
-					<span class="text-[18px] font-semibold">{sel.name}</span>
-					<span class="font-mono text-[14px]">{countText(sel.count)}</span>
-					<span class="font-mono text-[12px] text-muted">{m.dash_map_share({ pct: pct.toLocaleString(locale) })}</span>
+					<span class="min-w-0 text-[18px] font-semibold">{sel.name}</span>
+					<span class="font-mono text-[14px] whitespace-nowrap">{countText(sel.count)}</span>
+					<span class="font-mono text-[12px] whitespace-nowrap text-muted">{m.dash_map_share({ pct: pct.toLocaleString(locale) })}</span>
 				{:else}
 					<span class="text-[14px] text-muted">{m.dash_map_hint()}</span>
 				{/if}
