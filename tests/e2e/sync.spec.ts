@@ -123,3 +123,15 @@ test('a 401 from Discogs during sync ends the session and answers 401 JSON', asy
 	await context.addCookies([{ name: 'dl_dev_user', value: '9001', domain: 'localhost', path: '/' }]);
 	expect((await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } })).status()).toBe(204);
 });
+
+test('a first sync that finishes while the dashboard is open celebrates the new badge', async ({ page }) => {
+	await slowSteps(page);
+	await mockLogin(page);
+	await expect(page.getByTestId('sync-button')).toHaveText('Sincronizando…');
+	// Client-side navigation keeps the sync running; the dashboard mounts with no badge yet.
+	await page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: /Painel/ }).first().click();
+	await expect(page).toHaveURL(/\/disclens\/dashboard/);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(page.getByRole('dialog')).toBeVisible({ timeout: 25_000 });
+	await expect(page).toHaveURL(/\/disclens\/dashboard/);
+});

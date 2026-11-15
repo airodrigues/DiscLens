@@ -203,9 +203,10 @@ describe('sync', () => {
 });
 
 describe('POST /api/badge/seen', () => {
-	const call = (user: { id: number } | null, headers: Record<string, string> = {}) => {
+	const call = (user: { id: number } | null, headers: Record<string, string> = {}, body: unknown = { genre: 'Jazz' }) => {
 		const url = new URL('http://localhost:4173/disclens/api/badge/seen');
-		return seen({ locals: { user }, request: new Request(url, { method: 'POST', headers }), url } as unknown as Parameters<typeof seen>[0]);
+		const init = { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) };
+		return seen({ locals: { user }, request: new Request(url, init), url } as unknown as Parameters<typeof seen>[0]);
 	};
 	const origin = { origin: 'http://localhost:4173' };
 
@@ -215,6 +216,21 @@ describe('POST /api/badge/seen', () => {
 		const res = await call({ id: 5 }, origin);
 		expect(res.status).toBe(204);
 		expect((await row(5)).badge_seen_genre).toBe('Jazz');
+	});
+
+	it('does not mark a genre that is no longer the badge genre', async () => {
+		await compute(5);
+		await db.prepare('UPDATE users SET badge_seen_genre = NULL WHERE id = 5').run();
+		expect((await call({ id: 5 }, origin, { genre: 'Not Jazz' })).status).toBe(204);
+		expect((await row(5)).badge_seen_genre).toBeNull();
+	});
+
+	it('400 for a missing or malformed body', async () => {
+		await compute(5);
+		expect((await call({ id: 5 }, origin, '')).status).toBe(400);
+		expect((await call({ id: 5 }, origin, 'nope')).status).toBe(400);
+		expect((await call({ id: 5 }, origin, {})).status).toBe(400);
+		expect((await call({ id: 5 }, origin, { genre: 7 })).status).toBe(400);
 	});
 
 	it('403 without a same-origin Origin header, and nothing changes', async () => {

@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { invalidate } from '$app/navigation';
+		import { invalidate } from '$app/navigation';
 	import { href } from '#lib/i18n.js';
 	import { shouldReveal } from '#lib/badge/reveal.js';
 	import BadgeReveal from '#lib/components/BadgeReveal.svelte';
@@ -27,16 +26,25 @@
 
 	let { data } = $props();
 
-	// The reveal of a new badge genre: client only, after hydration (never rendered by the server).
+	// The reveal of a new badge genre: client only (effects never run on the server). It also opens when a sync
+	// finishes while this page is mounted and changes data.badge; shownGenre stops the same genre replaying.
 	let revealing = $state(false);
-	onMount(() => {
-		const b = data.badge;
-		if (shouldReveal(b.badge, b.seenGenre)) revealing = true;
+	let shownGenre: string | null = null;
+	$effect(() => {
+		const genre = data.badge.badge?.genre ?? null;
+		if (genre !== null && genre !== shownGenre && shouldReveal(data.badge.badge, data.badge.seenGenre)) {
+			shownGenre = genre;
+			revealing = true;
+		}
 	});
 	async function revealClosed() {
 		revealing = false;
 		try {
-			const res = await fetch(href('/api/badge/seen'), { method: 'POST' });
+			const res = await fetch(href('/api/badge/seen'), {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ genre: shownGenre })
+			});
 			// Refresh the shell so coming back to the Painel without a reload does not replay the reveal.
 			if (res.ok) await invalidate('app:shell');
 		} catch {
