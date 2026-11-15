@@ -37,13 +37,34 @@ export const WANT_DUE_MS = FRESH_MS - 3_600_000;
 /**
  * Priority 2 never stays "done" for good: when its selection comes back short and worked off, job_state.snap_day
  * holds the ISO moment of the user's next look at its wants ('' or an old 'YYYY-MM-DD' value means "look now"): the
- * earliest moment a priced want turns WANT_DUE_MS old, but never sooner than WANT_LOOK_MS from now. A user without
- * wants (or whose wants are all in backoff, which retry_at covers) gets WANT_NEVER: wants only change through a
- * sync, and a finished sync resets the column to ''. The worst age of a price at refresh time is WANT_DUE_MS plus
- * WANT_LOOK_MS plus one slow-tick interval, which stays under FRESH_MS.
+ * earliest moment a priced want turns WANT_DUE_MS old (or, when every want is in backoff, the earliest end of a
+ * backoff), but never sooner than WANT_LOOK_MS from now. Only a user without wants gets WANT_NEVER: wants only change
+ * through a sync, and a finished sync resets the column to ''. The worst age of a price at refresh time is
+ * WANT_DUE_MS plus WANT_LOOK_MS plus one slow-tick interval, which stays under FRESH_MS.
  */
 export const WANT_LOOK_MS = 30 * 60_000;
 export const WANT_NEVER = '9999-12-31T00:00:00.000Z';
+/** Placeholder in UserState.snapDay: the final batch replaces it by the user's next look (LOOK_SQL). */
+const LOOK_PENDING = '~look';
+/**
+ * Next look at the wants, per user whose snap_day is LOOK_PENDING (it runs in the final batch, after the tick's own
+ * price and backoff writes). `?1` WANT_NEVER, `?2` the earliest allowed moment (now + WANT_LOOK_MS), `?3` now minus
+ * WANT_DUE_MS, `?4` now, `?5` LOOK_PENDING. Without wants: WANT_NEVER (only a sync changes wants). Otherwise the
+ * earlier of the moment the earliest not yet due price turns WANT_DUE_MS old and the earliest pending backoff of a
+ * want in the user's currency, never before `?2`; with wants but neither (nothing known), `?2`. So a user whose wants
+ * are all in backoff is looked at again when the backoff ends, not never.
+ */
+const LOOK_SQL = `UPDATE job_state SET snap_day = CASE
+		WHEN NOT EXISTS (SELECT 1 FROM wants w WHERE w.user_id = job_state.user_id) THEN ?1
+		ELSE (SELECT CASE WHEN f.t >= ?1 THEN ?2 ELSE MAX(?2, f.t) END FROM (SELECT MIN(
+			COALESCE((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MIN(rp.checked_at), '+${WANT_DUE_MS / 1000} seconds') FROM wants w
+				JOIN release_prices rp ON rp.release_id = w.release_id AND rp.currency = u.currency
+				WHERE w.user_id = job_state.user_id AND rp.checked_at >= ?3), ?1),
+			COALESCE((SELECT MIN(b.retry_after) FROM wants w
+				JOIN fetch_backoff b ON b.release_id = w.release_id AND b.currency = u.currency AND b.retry_after > ?4
+				WHERE w.user_id = job_state.user_id), ?1)) AS t) f)
+	END
+	FROM users u WHERE u.id = job_state.user_id AND job_state.snap_day = ?5`;
 /** A collection price older than this is refreshed (lowest priority). */
 export const STALE_PRICE_DAYS = 7;
 /**
@@ -282,7 +303,7 @@ class Writes {
 		this.failed.set(`${releaseId}:${currency}`, { releaseId, currency, retryAfter });
 	}
 
-	statements(db: D1Database, now: Date, day: string, prune: boolean): D1PreparedStatement[] {
+	statements(db: D1Database, now: Date, day: string, prune: boolean, minLook: string): D1PreparedStatement[] {
 		const checkedAt = now.toISOString();
 		const out: D1PreparedStatement[] = [];
 		// country and enriched_at only: no other release column (search_text included) is touched, and a
@@ -411,6 +432,11 @@ class Writes {
 					.bind(...rows.flatMap((r) => [r.releaseId, r.currency, r.retryAfter]))
 			);
 		}
+		// The next look at the wants of every user whose priority 2 just finished, computed here, after this tick's
+		// price and backoff writes, so it needs no query of its own (see LOOK_SQL).
+		if (this.states.some((r) => r.snapDay === LOOK_PENDING)) {
+			out.push(db.prepare(LOOK_SQL).bind(WANT_NEVER, minLook, new Date(now.getTime() - WANT_DUE_MS).toISOString(), checkedAt, LOOK_PENDING));
+		}
 		if (prune) out.push(...pruneStatements(db, now));
 		return out;
 	}
@@ -478,7 +504,7 @@ export async function runTick(
 		staleBefore: new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString(),
 		wantDueBefore: new Date(now.getTime() - WANT_DUE_MS).toISOString()
 	};
-	const minLook = now.getTime() + WANT_LOOK_MS;
+	const minLook = new Date(now.getTime() + WANT_LOOK_MS).toISOString();
 	const writes = new Writes();
 	const failures = new Map<string, number>();
 	const fail = (code: string) => failures.set(code, (failures.get(code) ?? 0) + 1);
@@ -543,28 +569,6 @@ export async function runTick(
 		/** First priority that a pass could not finish for lack of allowance; null = none. */
 		let cutFrom: Phase | null = null;
 		let client: DiscogsClient | undefined;
-		/** Rows the last priority 2 selection returned (due wants, fetched in this tick or reused). */
-		let wantRows = 0;
-
-		/** When this user's wants need the next look (see WANT_LOOK_MS): the earliest due moment, at least 30 minutes away. */
-		async function nextWantLook(): Promise<string> {
-			let first = wantRows > 0 ? now.getTime() + WANT_DUE_MS : Infinity; // what this tick refreshed (written at the end)
-			try {
-				const row = await db
-					.prepare(
-						`SELECT MIN(rp.checked_at) AS t FROM wants w
-						 JOIN release_prices rp ON rp.release_id = w.release_id AND rp.currency = ?2
-						 WHERE w.user_id = ?1 AND rp.checked_at >= ?3`
-					)
-					.bind(user.id, user.currency, at.wantDueBefore)
-					.first<{ t: string | null }>();
-				if (row?.t) first = Math.min(first, Date.parse(row.t) + WANT_DUE_MS);
-			} catch {
-				console.error(`${LOG} d1_error=look`);
-				return new Date(minLook).toISOString();
-			}
-			return first === Infinity ? WANT_NEVER : new Date(Math.max(first, minLook)).toISOString();
-		}
 
 		const noteRetry = (retryAfter: string) => {
 			if (newRetry === null || retryAfter < newRetry) newRetry = retryAfter;
@@ -609,7 +613,6 @@ export async function runTick(
 			let rows: Candidate[];
 			try {
 				rows = (await selectForUser(db, phase, user, at, asked).all<Candidate>()).results;
-				if (phase === 2) wantRows = rows.length;
 			} catch {
 				console.error(`${LOG} d1_error=p${phase}`); // a selection that failed decides nothing
 				return false;
@@ -715,7 +718,7 @@ export async function runTick(
 				cutFrom = null;
 				if (from <= 1 && !state.enrichDone && (await runPhase(1))) state.enrichDone = true;
 				if (slow) {
-					if (from <= 2 && state.snapDay <= checkedAt && (await runPhase(2))) state.snapDay = await nextWantLook();
+					if (from <= 2 && state.snapDay <= checkedAt && (await runPhase(2))) state.snapDay = LOOK_PENDING; // resolved inside the final batch (see Writes.statements)
 					if (from <= 3 && !state.unpricedDone && (await runPhase(3))) state.unpricedDone = true;
 					if (from <= 4 && state.staleDay !== day && (await runPhase(4))) state.staleDay = day;
 				}
@@ -782,7 +785,7 @@ export async function runTick(
 	for (const server of servers) await server.finish();
 
 	try {
-		const statements = writes.statements(db, now, day, slow);
+		const statements = writes.statements(db, now, day, slow, minLook);
 		if (statements.length) await db.batch(statements);
 	} catch {
 		console.error(`${LOG} write_failed`);

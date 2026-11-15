@@ -8,7 +8,7 @@ const memory = (init: Record<string, string> = {}) => {
 	return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m };
 };
 
-function setup(steps: Array<() => Response | Promise<Response>>, storage: ReturnType<typeof memory> = memory(), now = () => 1_000_000) {
+function setup(steps: Array<() => Response | Promise<Response>>, storage: ReturnType<typeof memory> = memory(), now = () => 1_000_000, ownerId?: string) {
 	const state = newSyncState();
 	let calls = 0;
 	let done = 0;
@@ -18,6 +18,7 @@ function setup(steps: Array<() => Response | Promise<Response>>, storage: Return
 		onDone: async () => void done++,
 		storage,
 		now,
+		ownerId,
 		sleep: async () => {}
 	});
 	return { state, runner, storage, calls: () => calls, done: () => done };
@@ -56,6 +57,25 @@ describe('sync runner', () => {
 		const stale = setup([() => json(200, DONE)], memory({ [LOCK_KEY]: String(1_000_000 - 121_000) }));
 		await stale.runner.start({ auto: true });
 		expect(stale.calls()).toBe(1);
+	});
+
+	it("tab B's release does not drop tab A's lock; only the owner removes it", async () => {
+		const storage = memory();
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const a = setup([async () => (await gate, json(200, DONE))], storage, () => 1_000_000, 'tab-a');
+		const runA = a.runner.start({ auto: false });
+		await Promise.resolve();
+		const lockA = storage.m.get(LOCK_KEY);
+		expect(lockA).toBeTruthy();
+		// B is a manual run: it waits out the lock window, then goes ahead (the server step lock still serializes it).
+		const b = setup([() => json(200, DONE)], storage, () => 1_000_000, 'tab-b');
+		await b.runner.start({ auto: false });
+		expect(b.calls()).toBe(1);
+		expect(storage.m.get(LOCK_KEY)).toBe(lockA);
+		release();
+		await runA;
+		expect(storage.m.has(LOCK_KEY)).toBe(false);
 	});
 
 	it('works with a storage that throws', async () => {

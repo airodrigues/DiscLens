@@ -30,9 +30,10 @@
 			<Settings size={22} strokeWidth={1.8} aria-hidden="true" />
 		</a>
 	</header>
-	<main class="flex min-w-0 flex-1 flex-col gap-10 px-5 pt-6 pb-10 lg:px-12 lg:pt-10 lg:pb-14">
+	<main class="relative flex min-w-0 flex-1 flex-col gap-10 px-5 pt-6 pb-10 lg:px-12 lg:pt-10 lg:pb-14">
+		<!-- Sits in the padding above the page, out of the flow: it appearing or going away never moves the content. -->
 		{#if syncState.status === 'running'}
-			<p data-testid="sync-auto" role="status" class="m-0 -mb-6 font-mono text-[12px] text-muted">{m.sync_auto()}</p>
+			<p data-testid="sync-auto" role="status" class="absolute top-1.5 left-5 m-0 font-mono text-[12px] leading-4 text-muted lg:top-3 lg:left-12">{m.sync_auto()}</p>
 		{/if}
 		{@render children()}
 	</main>

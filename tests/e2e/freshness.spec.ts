@@ -4,7 +4,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 // two days ago and one want whose price was checked 7 hours ago; seed user 1 ("demo") synced an hour ago.
 // Playwright runs spec files one at a time (workers: 1).
 const asUser = (context: BrowserContext, id: number) =>
-	context.addCookies([{ name: 'dl_dev_user', value: String(id), url: 'http://localhost:4173' }]);
+	context.addCookies([{ name: 'dl_dev_user', value: String(id), url: test.info().project.use.baseURL ?? 'http://localhost:4173' }]);
 
 /** Counts every POST to the sync step; each answer is delayed so the status line can be seen. */
 async function countSyncSteps(page: Page, delayMs = 700) {
@@ -26,7 +26,9 @@ test('a stale last sync starts exactly one sync on load and shows the status lin
 	// Moving around the app does not start another run (once per page load).
 	await page.getByRole('link', { name: 'Wantlist' }).first().click();
 	await expect(page).toHaveURL(/\/wantlist$/);
-	await page.waitForTimeout(1200);
+	await expect(page.getByTestId('release-item')).toHaveCount(1);
+	// "No second run" is a negative: give a mistaken one time to show up, then check the count did not move.
+	await page.waitForTimeout(800);
 	expect(steps.n).toBe(1);
 });
 
@@ -78,7 +80,7 @@ test('coming back to a stale tab runs the check again; a manual sync from Settin
 	await page.goto('/disclens/dashboard');
 	await expect(page.getByTestId('sync-auto')).toBeVisible();
 	await expect(page.getByTestId('sync-auto')).toHaveCount(0);
-	expect(steps.n).toBe(1);
+	await expect.poll(() => steps.n).toBe(1);
 	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 	await expect.poll(() => steps.n).toBe(2);
 	await page.goto('/disclens/settings');
@@ -86,3 +88,19 @@ test('coming back to a stale tab runs the check again; a manual sync from Settin
 	await page.getByTestId('sync-button').click();
 	await expect(page.getByTestId('sync-auto')).toBeVisible();
 });
+
+for (const width of [390, 1440]) {
+	test(`the auto-sync status line does not move the page heading (${width}px)`, async ({ page, context }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await asUser(context, 7);
+		await countSyncSteps(page, 1500);
+		await page.goto('/disclens/wantlist');
+		const h1 = page.getByRole('heading', { level: 1 });
+		await expect(page.getByTestId('sync-auto')).toBeVisible();
+		const during = await h1.boundingBox();
+		await expect(page.getByTestId('sync-auto')).toHaveCount(0);
+		const after = await h1.boundingBox();
+		expect(during!.y).toBe(after!.y);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+	});
+}

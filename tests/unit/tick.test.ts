@@ -1830,7 +1830,7 @@ describe('fix round 4', () => {
 			await run(f, 40, c.db, slowAt);
 			expect(f.calls).toHaveLength(24);
 			for (let u = 1; u <= 6; u++) expect((await jobState(u))!.retry_at).toBe('2026-11-14T18:00:00.000Z');
-			expect(c.stats.sqls.filter((q) => q.includes('MIN(b.retry_after)'))).toHaveLength(6);
+			expect(c.stats.sqls.filter((q) => q.includes('MIN(b.retry_after)') && q.includes('UNION SELECT release_id FROM wants'))).toHaveLength(6);
 			expect(c.stats.prepares).toBeLessThanOrEqual(50);
 		expect(c.stats.trips).toBeLessThanOrEqual(40);
 			expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
@@ -1992,10 +1992,11 @@ describe('fix round 5', () => {
 		const r = await run(f, 40, c.db, slowAt);
 		expect(f.calls).toHaveLength(40);
 		expect(r.stoppedBy).toBe('budget');
-		expect(c.stats.sqls.filter((q) => q.includes('MIN(b.retry_after)'))).toHaveLength(6);
+		expect(c.stats.sqls.filter((q) => q.includes('MIN(b.retry_after)') && q.includes('UNION SELECT release_id FROM wants'))).toHaveLength(6);
 		expect(c.stats.sqls.filter((q) => q.includes('rp.checked_at < ') && q.includes('collection_items ci')).length).toBe(11); // priority 4: 6 users in the first pass, the 5 cut ones again in the second
 		for (let u = 1; u <= 6; u++) expect((await jobState(u))!.retry_at).toBe('2026-11-14T18:00:00.000Z');
-		expect(c.stats.trips).toBe(43); // 37 plus one next-look query per user (6)
+		// The next look at the wants is part of the final batch now (it used to be one query per user: 43 round trips).
+		expect(c.stats.trips).toBe(37);
 		expect(c.stats.trips).toBeLessThanOrEqual(50);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
@@ -2089,6 +2090,29 @@ describe('six-hour freshness of wanted prices', () => {
 });
 
 describe('next look at the wants (steady refresh)', () => {
+	it('a user whose wants are all in backoff is next looked at when the earliest backoff ends (at least 30 min), not never', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		await price(1, 'BRL', ago(10)); // due, but the fetch below fails and backs it off
+		const t = at('2026-11-14T12:00:00.000Z');
+		await run(fakeFetch(() => ({ status: 503 })), 40, db, t);
+		const row = (await jobState(1))!;
+		expect(row.retry_at).toBe('2026-11-14T13:00:00.000Z'); // first failure: 1 h backoff
+		expect(row.snap_day).not.toBe(NEVER);
+		expect(row.snap_day).toBe('2026-11-14T13:00:00.000Z'); // the backoff end, which is past the 30 minute floor
+	});
+
+	it('a backoff ending in less than 30 minutes still waits at least 30 minutes for the next look', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		await price(1, 'BRL', ago(10));
+		await setBackoff(1, 1, '2026-11-14T12:10:00.000Z', 'BRL'); // skipped by the selections, due in 10 min
+		await run(fakeFetch(), 40, db, at('2026-11-14T12:00:00.000Z'));
+		expect((await jobState(1))!.snap_day).toBe('2026-11-14T12:30:00.000Z');
+	});
+
 	it('a user with no wants is not picked again until a sync resets the flag', async () => {
 		await addUser(1, 'BRL');
 		await addRelease(1, ago(2));

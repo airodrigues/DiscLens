@@ -25,17 +25,24 @@ interface InputsRow {
  * `?2` currency, `?3` today, `?4` first day of the history, `?5` first day of the 30-day average. The previous
  * snapshot is one primary-key seek per release. Newest wants first, like the wantlist, so equal titles rank the
  * same way they always did.
+ *
+ * History is every snapshot before the DAY OF THE CURRENT PRICE (`cutoff`: the earlier of ?3 and the day of
+ * p.checked_at). Just after UTC midnight ?3 is already the next day while the price still being shown was checked, and
+ * snapshotted, the evening before: that snapshot is the current price itself and must not count as history, or a
+ * "back in stock", "lowest" or "drop" would vanish at midnight. `ps` is the inner alias of the previous-copies
+ * subquery (it must not shadow the release_prices alias `p`).
  */
+const CUTOFF = 'COALESCE(MIN(?3, substr(p.checked_at, 1, 10)), ?3)';
 const INPUTS_SQL = `SELECT s.release_id AS release_id, MIN(r.title) AS title, COUNT(*) AS points,
 		MAX(p.lowest_price) AS today_price,
 		MAX(p.num_for_sale) AS today_copies,
-		(SELECT p.num_for_sale FROM price_snapshots p
-		 WHERE p.release_id = s.release_id AND p.currency = ?2 AND p.day < ?3 AND p.day >= ?4
-		 ORDER BY p.day DESC LIMIT 1) AS prev_copies,
-		SUM(CASE WHEN s.day < ?3 AND s.day >= ?5 AND s.lowest_price IS NOT NULL THEN 1 ELSE 0 END) AS recent_n,
-		SUM(CASE WHEN s.day < ?3 AND s.day >= ?5 THEN s.lowest_price END) AS recent_sum,
-		SUM(CASE WHEN s.day < ?3 AND s.lowest_price IS NOT NULL THEN 1 ELSE 0 END) AS earlier_n,
-		MIN(CASE WHEN s.day < ?3 THEN s.lowest_price END) AS earlier_min,
+		(SELECT ps.num_for_sale FROM price_snapshots ps
+		 WHERE ps.release_id = s.release_id AND ps.currency = ?2 AND ps.day < ${CUTOFF} AND ps.day >= ?4
+		 ORDER BY ps.day DESC LIMIT 1) AS prev_copies,
+		SUM(CASE WHEN s.day < ${CUTOFF} AND s.day >= ?5 AND s.lowest_price IS NOT NULL THEN 1 ELSE 0 END) AS recent_n,
+		SUM(CASE WHEN s.day < ${CUTOFF} AND s.day >= ?5 THEN s.lowest_price END) AS recent_sum,
+		SUM(CASE WHEN s.day < ${CUTOFF} AND s.lowest_price IS NOT NULL THEN 1 ELSE 0 END) AS earlier_n,
+		MIN(CASE WHEN s.day < ${CUTOFF} THEN s.lowest_price END) AS earlier_min,
 		MAX(p.checked_at) AS checked_at
 	FROM wants w
 	JOIN price_snapshots s ON s.release_id = w.release_id AND s.currency = ?2 AND s.day >= ?4

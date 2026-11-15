@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
 import seed from '../../seed/dev.sql?raw';
+import { shiftDay } from '../../src/lib/deals';
 import { loadDeals } from '../../src/lib/server/deals';
 import { countingDb } from './counting-db';
 import { migrate } from './helpers';
@@ -206,6 +207,17 @@ describe('loadDeals: only fresh prices (six hours)', () => {
 		await db.prepare("DELETE FROM price_snapshots WHERE release_id = 9001 AND day = date('now')").run();
 		const r = await loadDeals(db, user, today);
 		expect(shape(r).find(([id]) => id === 9001)).toEqual([9001, 'drop', 15]);
+	});
+
+	it('after UTC midnight the price checked before it is still the current one: back, lowest and drop survive the day change', async () => {
+		// The rule runs for "tomorrow" while the want's price (and snapshot) were written today: the snapshot of the
+		// price's own day must not turn into history that the same price is compared against.
+		const tomorrow = shiftDay(today, 1);
+		const r = await loadDeals(db, user, tomorrow);
+		const byId = Object.fromEntries(shape(r).map(([id, reason, pct]) => [id, [reason, pct]]));
+		expect(byId[9002]).toEqual(['back', null]);
+		expect(byId[9003]).toEqual(['lowest', null]);
+		expect(byId[9001]).toEqual(['drop', 15]);
 	});
 
 	it('a want without any price row is not a deal', async () => {

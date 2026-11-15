@@ -4,7 +4,8 @@ import {
 	evaluateDeal as evaluateInputs,
 	hasEnoughHistory as enoughFromInputs,
 	rankDeals,
-	shiftDay
+	shiftDay,
+	sortWantsByPrice
 } from '../../src/lib/deals';
 import type { DealInputs, PricePoint, WantItem } from '../../src/lib/types';
 
@@ -260,5 +261,20 @@ describe('shiftDay', () => {
 	it('shifts a UTC day string in both directions', () => {
 		expect(shiftDay('2026-03-01', -1)).toBe('2026-02-28');
 		expect(shiftDay('2026-12-31', 1)).toBe('2027-01-01');
+	});
+});
+
+describe('sortWantsByPrice', () => {
+	const NOW = Date.parse('2026-06-30T12:00:00Z');
+	const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+	const want = (id: number, title: string, lowestPrice: number | null, priceCheckedAt: string | null) =>
+		({ id, title, lowestPrice, priceCheckedAt }) as unknown as WantItem;
+
+	it('sorts a stale price as missing, not by its old number', () => {
+		const sorted = sortWantsByPrice(
+			[want(1, 'B stale cheap', 1, hoursAgo(7)), want(2, 'A fresh dear', 50, hoursAgo(1)), want(3, 'C fresh cheap', 10, hoursAgo(5)), want(4, 'D never', null, null)],
+			NOW
+		);
+		expect(sorted.map((w) => w.id)).toEqual([3, 2, 1, 4]);
 	});
 });

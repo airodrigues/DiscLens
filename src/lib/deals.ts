@@ -1,4 +1,5 @@
-import type { Deal, DealInputs } from './types';
+import { isFresh } from './freshness';
+import type { Deal, DealInputs, WantItem } from './types';
 
 export type { Deal, DealInputs };
 export type DealReason = Deal['reason'];
@@ -82,4 +83,13 @@ export function dealsView(dealCount: number, enoughHistory: boolean, wantCount: 
 	if (wantCount === 0) return 'empty';
 	if (dealCount > 0) return 'deals';
 	return enoughHistory ? 'none' : 'collecting';
+}
+
+/**
+ * The wantlist cheapest first. A price that is not fresh (six hours, see freshness.ts) is never shown, so it sorts
+ * as missing, not by its old number; wants without a usable price go last, then by title.
+ */
+export function sortWantsByPrice(wants: WantItem[], now: number = Date.now()): WantItem[] {
+	const usable = (w: WantItem) => (w.lowestPrice !== null && isFresh(w.priceCheckedAt, now) ? w.lowestPrice : Infinity);
+	return [...wants].sort((a, b) => usable(a) - usable(b) || a.title.localeCompare(b.title));
 }

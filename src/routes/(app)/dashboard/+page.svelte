@@ -40,6 +40,7 @@
 		actionLabel={m.dash_empty_action()}
 	/>
 {:else}
+	<div class="flex flex-col gap-4">
 	<header class="flex flex-col gap-6 lg:flex-row lg:flex-wrap lg:items-end lg:justify-between">
 		<div>
 			<MonoLabel>{m.dash_eyebrow({ user: data.user?.username ?? '' })}</MonoLabel>
@@ -49,7 +50,8 @@
 		</div>
 		<RandomPick initial={data.pick} />
 	</header>
-	<DiscogsAttribution href={collectionUrl(data.user?.username ?? '')} class="-mt-6 self-start" />
+	<DiscogsAttribution href={collectionUrl(data.user?.username ?? '')} class="self-start" />
+	</div>
 
 	<section
 		aria-label={m.dash_summary()}

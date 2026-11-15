@@ -30,6 +30,8 @@ export interface SyncDeps {
 	onUnauthorized(): void;
 	/** Called after a completed sync: refresh page data and the offline copy. */
 	onDone(): Promise<void>;
+	/** Identifies this tab in the cross-tab lock; defaults to a random id. */
+	ownerId?: string;
 	storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 	now?: () => number;
 	sleep?: (ms: number) => Promise<void>;
@@ -49,25 +51,36 @@ export function createSyncRunner(state: SyncState, deps: SyncDeps) {
 	let collectionPages: number | null = null;
 	let wantsPages: number | null = null;
 
-	// Another tab holds the cross-tab lock when its timestamp is younger than two minutes.
-	function lockedElsewhere(): boolean {
+	const owner = deps.ownerId ?? Math.random().toString(36).slice(2);
+	// The lock is "<owner>|<timestamp>". A bare number (older format) counts as another tab's lock.
+	function readLock(): { owner: string | null; at: number } | null {
 		try {
 			const raw = deps.storage?.getItem(LOCK_KEY) ?? null;
-			return raw !== null && now() - Number(raw) < LOCK_STALE_MS;
+			if (raw === null) return null;
+			const i = raw.lastIndexOf('|');
+			return i < 0 ? { owner: null, at: Number(raw) } : { owner: raw.slice(0, i), at: Number(raw.slice(i + 1)) };
 		} catch {
-			return false;
+			return null;
 		}
 	}
+	// Another tab holds the cross-tab lock when its timestamp is younger than two minutes.
+	function lockedElsewhere(): boolean {
+		const lock = readLock();
+		return lock !== null && lock.owner !== owner && now() - lock.at < LOCK_STALE_MS;
+	}
 	function touchLock() {
+		// A fresh lock of another tab stays theirs (a manual run may go ahead anyway; the server step lock serializes).
+		if (lockedElsewhere()) return;
 		try {
-			deps.storage?.setItem(LOCK_KEY, String(now()));
+			deps.storage?.setItem(LOCK_KEY, `${owner}|${now()}`);
 		} catch {
 			/* storage unavailable: the server-side step lock still serializes */
 		}
 	}
+	// Only the tab that owns the lock removes it.
 	function releaseLock() {
 		try {
-			deps.storage?.removeItem(LOCK_KEY);
+			if (readLock()?.owner === owner) deps.storage?.removeItem(LOCK_KEY);
 		} catch {
 			/* ignore */
 		}

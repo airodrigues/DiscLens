@@ -47,10 +47,12 @@
 
 	// Discogs data may not be shown once it is more than six hours old: a signed-in user whose last sync is older
 	// (or missing) gets an automatic sync on load and whenever the tab becomes visible again, only while online.
-	// startSync joins a run already in progress (same tab) and respects the cross-tab lock. Reads are untracked so the
-	// data reload that follows a finished sync cannot start another run by itself.
+	// startSync joins a run already in progress (same tab) and respects the cross-tab lock. The effect depends only on
+	// being signed in (`signedIn`); user and lastSyncAt are read untracked, so the data reload that follows a finished
+	// sync does not re-run the effect.
+	const signedIn = $derived(!!data.user);
 	$effect(() => {
-		if (!data.user) return;
+		if (!signedIn) return;
 		const maybeSync = () => {
 			if (untrack(() => data.user) && navigator.onLine && !isFresh(untrack(() => data.lastSyncAt))) void startSync({ auto: true });
 		};

@@ -290,3 +290,36 @@ test('a five-digit price stays inside its column at 390px', async ({ page }) => 
 	expect(fit).toEqual({ size: '22px', inside: true });
 	expect(await noHorizontalScroll(page)).toBe(true);
 });
+
+test('a release left open for six hours swaps its price for "atualizando…" and is fetched again', async ({ page }) => {
+	await page.clock.install({ time: new Date() });
+	let blockRefresh = true;
+	let releaseCalls = 0;
+	await page.route('**/api/release/*', async (route) => {
+		releaseCalls++;
+		if (releaseCalls > 1 && blockRefresh) return route.abort();
+		await route.continue();
+	});
+	await open(page);
+	await search(page, 'kilo kane');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 82,00');
+	await expect(page.getByTestId('price-updating')).toHaveCount(0);
+	await page.clock.fastForward('05:50:00');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 82,00');
+	// Past six hours: never the number, and the refresh (blocked here) leaves "updating…" on screen.
+	await page.clock.fastForward('00:20:00');
+	await expect(page.getByTestId('price-updating')).toHaveText('atualizando…');
+	await expect(page.getByTestId('main-price')).toHaveCount(0);
+	await expect(page.getByTestId('main-for-sale')).toHaveCount(0);
+	await expect.poll(() => releaseCalls).toBe(2);
+});
+
+test('the stale detail is fetched again and shows the new price when the network answers', async ({ page }) => {
+	await page.clock.install({ time: new Date() });
+	await open(page);
+	await search(page, 'kilo kane');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 82,00');
+	await page.clock.fastForward('06:05:00');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 82,00');
+	await expect(page.getByTestId('price-updating')).toHaveCount(0);
+});

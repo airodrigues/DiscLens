@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
+	import { FRESH_MS, isFresh } from '#lib/freshness.js';
 	import { formatPrice, mainPriceFontSize } from '#lib/format.js';
 	import { href } from '#lib/i18n.js';
 	import { loadLibrary, searchLocal } from '#lib/offline/library.js';
@@ -35,6 +36,9 @@
 	let results = $state<ReleaseWithStatus[]>([]);
 	let selectedId = $state<number | null>(null);
 	let detail = $state<ReleaseDetail | null>(null);
+	// When the price on screen was fetched (ms) and the clock the staleness is judged by; see the $effect below.
+	let detailAt = $state<number | null>(null);
+	let clock = $state(Date.now());
 	let detailLoading = $state(false);
 	let detailFailed = $state(false);
 	let scanning = $state(false);
@@ -50,6 +54,9 @@
 	let lastSearch = '';
 
 	const offline = $derived(phase === 'offline');
+	// Discogs data may not stay on screen once it is more than six hours old: a detail left open that long swaps its
+	// price and copies for "updating…" and is fetched again in the background.
+	const detailStale = $derived(detail !== null && detailAt !== null && !isFresh(new Date(detailAt).toISOString(), clock));
 	const others = $derived(results.filter((r) => r.id !== selectedId));
 	const localMain = $derived(offline ? (results.find((r) => r.id === selectedId) ?? null) : null);
 	const errorText = $derived(
@@ -74,6 +81,26 @@
 		detailAbort?.abort();
 	});
 
+	$effect(() => {
+		if (detailAt === null) return;
+		const tickClock = () => (clock = Date.now());
+		// A timer can sleep with the tab, so the clock is also read again when the tab is shown.
+		const timeout = setTimeout(tickClock, Math.max(0, detailAt + FRESH_MS - Date.now()));
+		const onVisible = () => document.visibilityState === 'visible' && tickClock();
+		document.addEventListener('visibilitychange', onVisible);
+		return () => {
+			clearTimeout(timeout);
+			document.removeEventListener('visibilitychange', onVisible);
+		};
+	});
+	// Runs once when the detail turns stale (everything else is read untracked, so a failed refresh does not loop).
+	$effect(() => {
+		if (!detailStale) return;
+		untrack(() => {
+			if (selectedId !== null && !detailLoading && navigator.onLine) void loadDetail(selectedId, true);
+		});
+	});
+
 	/** Reads the JSON body of a failed answer; an expired Discogs token sends the user back to the landing page. */
 	async function failure(res: Response): Promise<string> {
 		const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -84,12 +111,16 @@
 		return body.error ?? 'unknown';
 	}
 
-	async function loadDetail(id: number) {
+	/** `quiet` re-fetches the detail on screen without clearing it (it already shows "updating…"). */
+	async function loadDetail(id: number, quiet = false) {
 		detailAbort?.abort();
 		const abort = (detailAbort = new AbortController());
 		const seq = ++detailSeq;
 		selectedId = id;
-		detail = null;
+		if (!quiet) {
+			detail = null;
+			detailAt = null;
+		}
 		detailFailed = false;
 		detailLoading = true;
 		try {
@@ -98,6 +129,7 @@
 			if (!res.ok) {
 				const code = await failure(res);
 				if (seq !== detailSeq) return;
+				if (quiet) return;
 				if (code === 'no_token') {
 					errorCode = code;
 					phase = 'error';
@@ -105,9 +137,12 @@
 				return;
 			}
 			const body = (await res.json()) as ReleaseDetail;
-			if (seq === detailSeq) detail = body;
+			if (seq === detailSeq) {
+				detail = body;
+				detailAt = clock = Date.now();
+			}
 		} catch {
-			if (seq === detailSeq && !abort.signal.aborted) detailFailed = true;
+			if (seq === detailSeq && !abort.signal.aborted && !quiet) detailFailed = true;
 		} finally {
 			if (seq === detailSeq) detailLoading = false;
 		}
@@ -401,18 +436,26 @@
 				<div class="grid grid-cols-2 gap-4 border-t border-ink border-b-line py-3.5 border-b">
 					<div class="min-w-0">
 						<div class={MONO_LABEL}>{m.dig_lowest_price()}</div>
-						<div
-							data-testid="main-price"
-							class="mt-1 font-extrabold tracking-[-0.02em] whitespace-nowrap tabular-nums {PRICE_SIZE[mainPriceFontSize(mainPrice)]}"
-						>
-							{mainPrice}
-						</div>
+						{#if detailStale}
+							<div data-testid="price-updating" class="mt-2 text-[14px] text-muted">{m.fresh_updating()}</div>
+						{:else}
+							<div
+								data-testid="main-price"
+								class="mt-1 font-extrabold tracking-[-0.02em] whitespace-nowrap tabular-nums {PRICE_SIZE[mainPriceFontSize(mainPrice)]}"
+							>
+								{mainPrice}
+							</div>
+						{/if}
 					</div>
 					<div class="min-w-0">
 						<div class={MONO_LABEL}>{m.dig_for_sale()}</div>
-						<div data-testid="main-for-sale" class="mt-1 text-[32px] font-extrabold tracking-[-0.02em]">
-							{detail.numForSale}
-						</div>
+						{#if detailStale}
+							<div class="mt-2 text-[14px] text-muted" aria-hidden="true">—</div>
+						{:else}
+							<div data-testid="main-for-sale" class="mt-1 text-[32px] font-extrabold tracking-[-0.02em]">
+								{detail.numForSale}
+							</div>
+						{/if}
 					</div>
 				</div>
 				<DiscogsAttribution href={releaseUrl(detail.release.id)} class="-mt-2 self-start" />
