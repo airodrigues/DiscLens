@@ -64,7 +64,7 @@ Result keys: `country`, `year`, `format`, `label`, `type`, `genre`, `style`, `id
 `workers/cron` (Worker `disclens-cron`, cron `* * * * *`) runs `runTick` from `src/lib/server/jobs/tick.ts`.
 Every `/releases/{id}?curr_abbr=X` call uses the stored OAuth token of a user who has the release and that
 user's currency (app-key auth ignores `curr_abbr`, see above). Budget per tick: 40 calls (the free plan allows
-about 50 outbound requests per invocation); at most about 13 D1 statements per tick at that budget.
+about 50 outbound requests per invocation); at most 45 D1 statements per tick at that budget (asserted in the tests).
 
 - `wrangler deploy --dry-run --outdir <tmp>` from `workers/cron`: succeeded, total upload 238 KiB (gzip 17.6 KiB),
   binding `env.DB`. Nothing was uploaded.
@@ -76,40 +76,49 @@ about 50 outbound requests per invocation); at most about 13 D1 statements per t
 - CPU time: `wrangler dev` does not print CPU time and the mock fetch answers instantly, so only the wall-clock
   figure above exists. It cannot show whether a real 40-call tick stays inside the free plan's 10 ms CPU limit
   (real calls are mostly I/O wait, which is not CPU). Check the CPU time in the Workers metrics after the first deploy.
-- Local D1 reads per day: an idle tick reads only the pending releases (indexed), today's wants and the
-  collection items whose price is stale. The stale-collection check scans `collection_items` every minute, which
-  grows with the collection size; watch D1 "rows read" on the free plan (5M per day) once libraries are large.
+- D1 reads per day: see "Read cost" below (per-user selection; the idle cost follows the number of users, not the collections).
 
 ### Read cost
 
-Design: priority 1 (enrichment) runs behind a one-row guard: an unenriched release that is held (collection or
-wantlist) by a user with a token and whose (release, that user's currency) pair is not in backoff. Releases that
-only token-less users hold, that nobody holds, or that are in backoff do not trigger it. Priorities 2 to 4 (daily
-want snapshots, collection releases never priced, stale collection prices) only run on ticks whose UTC minute is
-divisible by 10. All selections join `users` and bind a constant number of parameters (the dead users as one JSON
-array, `now`, the limit, a day or a cutoff), so the number of users does not matter. Priority 4 numbers only the
-400 oldest stale candidates (read through `idx_release_prices_checked_at`); priorities 1 to 3 number the rows that
-need work, so the cost follows the backlog, not the collection size. Pairs in `fetch_backoff` are skipped by every
-phase, and on 10-minute ticks backoff rows more than 30 days past their `retry_after` are deleted.
+Design (per-user selection, see the header comment of `src/lib/server/jobs/tick.ts`): the job never selects work for
+all users at once. One statement reads the token-holding users joined to `job_state` (`LEFT JOIN`, defaults for a
+user without a row) and picks at most 6, least recently served first, whose flags say work may be pending. Each
+picked user then gets up to four bounded queries (enrichment; on 10-minute ticks also want snapshots, never-priced
+collection releases, stale collection prices), each scoped to that user's own rows and driven by the primary keys
+of `collection_items (user_id, instance_id)` and `wants (user_id, release_id)`, with `release_prices`,
+`price_snapshots`, `fetch_backoff` and `releases` reached by their primary keys. A user's holdings are scanned at
+most once per priority per reset, not every tick: a selection that comes back short sets its done flag
+(`enrich_done`, `unpriced_done`; `snap_day` and `stale_day` hold the UTC day) and the user drops out of the pick
+query. The flags are reset by a finished sync, by a login (the row is deleted) and, for `enrich_done` and
+`unpriced_done` only, by one `UPDATE` over all rows on the tick at 00:00 UTC (it lets backed-off pairs be retried
+once a day). A 401 or an undecryptable token sets `auth_failed_at`; that user is not picked for 24 hours.
 
-Priorities 2 to 4 yield to priority 1: on a tick where priority 1 spends the whole budget they are not even
-selected, so a large enrichment backlog (a first sync) delays snapshots and price refreshes until it is drained.
-
-Statements per tick (D1 statements, not Discogs calls):
+Statements per tick (D1 statements, not Discogs calls; measured with a statement counter in the unit tests):
 
 | Tick | Statements |
 | --- | --- |
-| Nothing serviceable for priority 1, minute not divisible by 10 | 1 (the guard) |
-| Same, minute divisible by 10 and nothing to fetch (idle) | 6: guard, users, wants, never-priced, stale, backoff prune |
-| Priority 1 uses the whole budget of 40 | about 9 to 12 (+1 prune on a 10-minute tick): guard, users, 1 selection, 2 enrich updates, 3 price upserts, up to 3 snapshot upserts, 1 backoff delete |
-| 40 failing items | about 5: guard, users, 1 selection, 2 backoff upserts |
+| No pending user, minute not divisible by 10 (any number of users) | 1 (the pick) |
+| No pending user, minute divisible by 10 | 2 (pick + backoff prune) |
+| 6 users, 10-minute tick, work in all four priorities (24 calls) | 32 (pick, 24 selections, 7 writes) |
+| Worst case, 6 users, all priorities each, budget 40 | at most 45 (asserted); about 38 by count (1 + 24 + about 13 writes) |
 
-Every write chunk stays within 100 bound parameters (checked by a unit test that fails on any statement over 100).
+Every statement binds at most 100 parameters, independent of the number of users (a unit test with 30 token users
+fails any statement over 100). The pick statement binds 4 values.
 
-Rough rows read per day for one user with 5,000 collection items and 1,000 wants, everything already enriched and
-priced (the steady state): 1,296 non-10 ticks x about 1 row (guard) = 1.3k; 144 idle 10-minute ticks x about
-18k rows (wants 1,000 + snapshot lookups 1,000 + backoff lookups, collection scan 5,000 + `release_prices` lookups
-5,000 + backoff lookups, stale index scan 0) = about 2.6M. Total about 2.6M of the free plan's 5M rows read per day,
-almost all from the never-priced scan of `collection_items`. These are estimates, not measured on D1. More users add
-their own collection and wants to those scans; the next lever is running the never-priced phase hourly. A guard that
-stays true for a serviceable release in a long backoff costs nothing extra: backed-off pairs do not satisfy it.
+Rough rows read per day, an estimate and not a measurement on D1:
+
+- Steady state, 1,000 users with 5,000 items each, all flags done: every tick runs the pick, which reads the user
+  rows and looks up each `job_state` row: about 1,440 ticks x 1,000 user rows = 1.4M, plus about as many
+  `job_state` primary-key lookups, so about 2.9M rows per day, independent of the size of the collections.
+- The daily reset is not free: after 00:00 UTC every user is picked again and its holdings are scanned once per
+  priority. For a user with 5,000 collection items and 1,000 wants that is roughly 12k rows for enrichment
+  (holdings plus `releases` lookups), 2k for want snapshots, 10k for never-priced and 10k for stale prices, about
+  34k rows per user per day, so about 34M rows per day for 1,000 users on top of the steady state. That exceeds the
+  free plan's 5M rows per day (roughly 100 such users fit); the free plan is for a handful of users. If it matters,
+  the targeted reset the design allows (only users that have a `fetch_backoff` pair whose `retry_after` has passed)
+  cuts it to the users that actually need a retry.
+- A sync that reaches `done` resets that user's flags, so its next tick rescans that one user.
+
+Known limit: the tick writes the flags it decided at the end, from the state it read when picking. A sync that
+finishes for the same user in those few seconds has its reset overwritten, and the new holdings wait for the next
+daily reset. This is not guarded.
