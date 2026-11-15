@@ -6,7 +6,8 @@
 //
 // Caches:
 //   disclens-shell-<version>  immutable build assets + static files, filled on install, cache-first.
-//   disclens-pages-<version>  HTML of the Garimpo page ONLY (/dig, /en/dig), network-first. Wiped on logout and
+//   disclens-pages-<version>  HTML of the Garimpo page ONLY (/dig, /en/dig); the network always goes first and
+//                             the stored copy is served only when the request fails (no timeout race). Wiped on logout and
 //                             whenever an app screen answers with a redirect (the session is gone).
 // Only navigations to the six app screens are intercepted; landing, login and every other path go straight to the
 // network. Never cached or intercepted: /api/*, /auth/*, non-GET requests, cross-origin requests, redirects and
@@ -21,7 +22,6 @@ const BASE = SCOPE.replace(/\/$/, ''); // '/disclens'
 const PREFIX = 'disclens-';
 const SHELL = `${PREFIX}shell-${version}`;
 const PAGES = `${PREFIX}pages-${version}`;
-const NAV_TIMEOUT_MS = 3000;
 
 const PRECACHE = [...immutable, ...assets].map((a) => `${BASE}/${a.path.replace(/^\//, '')}`);
 const PRECACHED = new Set(PRECACHE);
@@ -88,33 +88,21 @@ sw.addEventListener('activate', (event) => {
 });
 
 async function navigate(event: FetchEvent, url: URL): Promise<Response> {
-	const request = event.request;
-	const cached = isDig(url) ? await (await caches.open(PAGES)).match(digKeyFor(url)) : undefined;
-
 	// Kept alive for the whole event so a late answer can still be settled (stored, or the caches wiped).
-	const network = fetch(request).then(async (res) => {
+	const network = fetch(event.request).then(async (res) => {
 		await settle(url, res.clone()).catch(() => {});
 		return res;
 	});
 	event.waitUntil(network.catch(() => {}));
 	try {
-		if (!cached) return await network;
-		// Garimpo only: a slow server must not keep the user waiting when a copy exists.
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const slow = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => reject(new Error('timeout')), NAV_TIMEOUT_MS);
-		});
-		try {
-			return await Promise.race([network, slow]);
-		} finally {
-			clearTimeout(timer);
-		}
+		// The network answer is always what the user gets, however slow. A stored copy is for a failed request only.
+		return await network;
 	} catch {
-		if (cached) return cached;
 		// No network: an app screen ends on the cached Garimpo page of the same locale (address bar and content
 		// agree); without a copy the browser shows its own offline error.
 		const dig = await (await caches.open(PAGES)).match(digKeyFor(url));
-		return dig ? Response.redirect(digKeyFor(url), 302) : Response.error();
+		if (!dig) return Response.error();
+		return isDig(url) ? dig : Response.redirect(digKeyFor(url), 302);
 	}
 }
 
