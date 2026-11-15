@@ -76,7 +76,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Revisão do branch inteiro e leva de correções
 - [ ] Tarefa 15 — Publicação (só com autorização do dono)
 - [x] Painel v2 — mapa de prensagem, paleta nova, gráficos coloridos (2026-11-15)
-- [x] Conformidade com os termos da API do Discogs e SEO da página de entrada (2026-11-15; leva final de ajustes pendente)
+- [x] Conformidade com os termos da API do Discogs e SEO da página de entrada (2026-11-15; revisão final aprovada após correções)
 - [ ] Selo de gênero — Tarefa 1 feita (dados e API); Tarefas 2–5 pendentes. A página de entrada já anuncia o selo: terminar antes de publicar.
 
 ## Decisões já tomadas fora do plano
@@ -148,3 +148,5 @@ Decisões:
 - Frescor de 6 h: ver a regra da tarefa agendada em "Decisões já tomadas". O histórico de preços (snapshots de 90 dias) continua guardado e serve só para comparar; o preço exibido vem sempre de `release_prices` fresco.
 - SEO da página de entrada: `src/lib/components/Seo.svelte` monta título, descrição, canonical, hreflang (pt-BR, en, x-default), Open Graph, Twitter e JSON-LD (`WebApplication` + `FAQPage`, o mesmo texto do FAQ visível). URLs absolutas sempre com `SITE_ORIGIN` (`src/lib/seo.ts`). Canonical pt `https://toolcraftweb.com/disclens/`, en `https://toolcraftweb.com/disclens/en`. Imagem `static/og/disclens-og.png`, gerada por `npm run og:gen`. As páginas logadas (`(app)`) têm `noindex`.
 - `robots.txt` e `sitemap.xml` ficam na raiz de `toolcraftweb.com`, fora deste Worker: conteúdo em `docs/seo-root-files.md` (item 9 da lista de publicação).
+- Frescor em aba aberta: `src/lib/now.svelte.ts` é o relógio único do cliente (tique a cada 60 s e ao voltar à aba); toda decisão de frescor no cliente lê `clock.now`, e o mesmo tique refaz a checagem da sincronização automática.
+- Idioma na primeira visita: `/disclens/` só redireciona para `/en` (por `Accept-Language`) em navegação real de navegador (`Sec-Fetch-Mode: navigate` + `Sec-Fetch-Dest: document`); robôs e prévias de link recebem a página pt canônica. Imagem de compartilhamento por idioma: `disclens-og.png` (pt) e `disclens-og-en.png` (en).
