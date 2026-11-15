@@ -88,6 +88,33 @@ describe('full sync against the fixtures', () => {
 		expect(await getSyncState(db, user.id)).toMatchObject({ phase: 'done', error: null });
 	});
 
+	it("reaching done resets the user's scheduled-job flags (new holdings may exist) and nobody else's", async () => {
+		await upsertUser(db, { id: 9002, username: 'other', currency: 'USD', tokenEnc: 'x' });
+		await db
+			.prepare("INSERT OR REPLACE INTO job_state (user_id, served_at, enrich_done, snap_day, unpriced_done, stale_day, auth_failed_at) VALUES (?, 's', 1, '2026-11-14', 1, '2026-11-14', 'f'), (9002, 's', 1, '2026-11-14', 1, '2026-11-14', NULL)")
+			.bind(user.id)
+			.run();
+		const steps = await syncToDone(mockClient());
+		expect(steps.at(-1)!.phase).toBe('done');
+		const rows = await db.prepare('SELECT * FROM job_state ORDER BY user_id').all();
+		expect(rows.results).toEqual([
+			{ user_id: 9001, served_at: 's', enrich_done: 0, snap_day: '', unpriced_done: 0, stale_day: '2026-11-14', auth_failed_at: 'f' },
+			{ user_id: 9002, served_at: 's', enrich_done: 1, snap_day: '2026-11-14', unpriced_done: 1, stale_day: '2026-11-14', auth_failed_at: null }
+		]);
+	});
+
+	it('reaching done creates the job_state row when there is none, and a step that is not the last leaves it alone', async () => {
+		const first = await runSyncStep(db, mockClient(), user);
+		expect(first.phase).not.toBe('done');
+		expect(await n('SELECT COUNT(*) AS n FROM job_state')).toBe(0);
+		await syncToDone(mockClient());
+		expect(await db.prepare('SELECT enrich_done, unpriced_done, snap_day FROM job_state WHERE user_id = 9001').first()).toEqual({
+			enrich_done: 0,
+			unpriced_done: 0,
+			snap_day: ''
+		});
+	});
+
 	it('keeps one row per collection instance of the same release', async () => {
 		await syncToDone(mockClient());
 		const { results } = await db

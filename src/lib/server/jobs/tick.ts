@@ -2,7 +2,12 @@
 // one daily price snapshot per wanted release (the input of the "deals" rule). Runs from a separate cron
 // Worker, so imports are relative only (no $app/*, no $lib/*, no cloudflare:workers).
 //
-// Every /releases/{id} call is made with the stored OAuth token of a user who has the release, priced in that
+// Work is selected per user, never for all users at once: one query picks at most USERS_PER_TICK users (the
+// least recently served first), and each picked user then gets a few bounded queries over its own rows. The
+// small `job_state` table remembers who was served last and which kinds of work are known to be finished, so a
+// user without pending work costs nothing but its row in the pick query.
+//
+// Every /releases/{id} call is made with the stored OAuth token of the user whose item it is, priced in that
 // user's currency: under app-key auth Discogs ignores `curr_abbr`.
 import { clientFor, DiscogsError, type DiscogsClient, type DiscogsEnv } from '../discogs/client';
 
@@ -27,8 +32,10 @@ export const DEFAULT_BUDGET = 40;
 export const STALE_PRICE_DAYS = 7;
 /** Priorities 2 to 4 only run on ticks whose UTC minute is divisible by this: it keeps an idle tick cheap. */
 export const SLOW_PHASE_EVERY_MINUTES = 10;
-/** How many of the oldest stale-price candidates priority 4 numbers for the round-robin in one selection. */
-const STALE_WINDOW = 400;
+/** Users served in one tick; the call budget is shared equally among them. */
+export const USERS_PER_TICK = 6;
+/** A user whose token got a 401 (or could not be decrypted) is left alone this long. */
+const AUTH_RETRY_HOURS = 24;
 /** Backoff rows this long past their retry_after are deleted. */
 const PRUNE_BACKOFF_DAYS = 30;
 /** Stop the tick when Discogs says fewer calls than this are left in the current minute. */
@@ -44,19 +51,32 @@ const MARK_PER_STATEMENT = 90;
 const PRICES_PER_STATEMENT = 18; // 5 params per row
 const BACKOFF_PER_STATEMENT = 30; // 3 params per row + 1
 const CLEAR_PER_STATEMENT = 45; // 2 params per row
+const STATE_PER_STATEMENT = 12; // 7 params per row
 
 /** 1 enrichment, 2 daily want snapshots, 3 collection releases never priced, 4 stale collection prices. */
 type Phase = 1 | 2 | 3 | 4;
 interface Candidate {
 	release_id: number;
-	user_id: number;
-	currency: string;
 	wanted?: number;
 }
-interface UserRow {
+/** A picked user with its stored job state (defaults when it has no row yet). */
+interface PickedUser {
 	id: number;
 	currency: string;
 	token_enc: string;
+	enrich_done: number;
+	snap_day: string;
+	unpriced_done: number;
+	stale_day: string;
+}
+/** What the tick decided for one served user: the row written back to job_state. */
+interface UserState {
+	id: number;
+	enrichDone: boolean;
+	snapDay: string;
+	unpricedDone: boolean;
+	staleDay: string;
+	authFailed: boolean;
 }
 interface PriceRow {
 	releaseId: number;
@@ -72,93 +92,87 @@ function chunks<T>(rows: T[], size: number): T[][] {
 	return out;
 }
 
-/**
- * Round-robin across users: the n-th item of every user comes before the (n+1)-th of any user, so one
- * user's huge backlog cannot starve the others. `inner` yields (release_id, user_id, currency[, ...]) rows.
- * `?3` is the limit.
- */
-const roundRobin = (inner: string, order: string) =>
-	`SELECT t.release_id, t.user_id, t.currency, t.rn FROM (
-		SELECT c.*, ROW_NUMBER() OVER (PARTITION BY c.user_id ORDER BY ${order}) AS rn FROM (${inner}) c
-	) t ORDER BY t.rn, t.user_id LIMIT ?3`;
-
-/** True for a pair whose fetch failed recently and is not due again yet (`now` is a numbered parameter). */
-const backedOff = (release: string, currency: string, now = '?2') =>
-	`EXISTS (SELECT 1 FROM fetch_backoff b WHERE b.release_id = ${release} AND b.currency = ${currency} AND b.retry_after > ${now})`;
-
-/** A user that has a token and is not dead in this tick (`?1` is a JSON array of dead user ids). */
-const usable = (alias: string) => `${alias}.token_enc IS NOT NULL AND ${alias}.id NOT IN (SELECT value FROM json_each(?1))`;
+/** True for a pair whose fetch failed recently and is not due again yet (`?2` is the currency, `?3` now). */
+const backedOff = (release: string) =>
+	`EXISTS (SELECT 1 FROM fetch_backoff b WHERE b.release_id = ${release} AND b.currency = ?2 AND b.retry_after > ?3)`;
 
 /**
- * "Priority 1 has something it can serve now": an unenriched release held (collection or wantlist) by a user
- * with a token whose (release, currency) pair is not in backoff. One row at most; binds the current instant.
+ * Step 1: the users to serve in this tick, with their stored state. One statement with four bound parameters
+ * (the 24-hour cutoff for auth failures, the slow flag, today, the limit), however many users exist. A user is
+ * a candidate when it has a token, did not fail authorization lately, and may have work: enrichment not known
+ * to be finished, or, on slow ticks, the snapshot / never-priced / stale passes not finished.
  */
-function guardPriority1(db: D1Database, now: string) {
+function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day: string }) {
 	return db
 		.prepare(
-			`SELECT 1 AS x FROM releases r WHERE r.enriched_at IS NULL AND EXISTS (
-				SELECT 1 FROM users u WHERE u.token_enc IS NOT NULL AND NOT ${backedOff('r.id', 'u.currency', '?1')} AND (
-					EXISTS (SELECT 1 FROM collection_items ci WHERE ci.release_id = r.id AND ci.user_id = u.id)
-					OR EXISTS (SELECT 1 FROM wants w WHERE w.release_id = r.id AND w.user_id = u.id))) LIMIT 1`
+			`SELECT u.id, u.currency, u.token_enc, COALESCE(j.enrich_done, 0) AS enrich_done, COALESCE(j.snap_day, '') AS snap_day,
+				COALESCE(j.unpriced_done, 0) AS unpriced_done, COALESCE(j.stale_day, '') AS stale_day
+			 FROM users u LEFT JOIN job_state j ON j.user_id = u.id
+			 WHERE u.token_enc IS NOT NULL AND (j.auth_failed_at IS NULL OR j.auth_failed_at < ?1)
+			   AND (COALESCE(j.enrich_done, 0) = 0 OR (?2 = 1 AND (COALESCE(j.snap_day, '') <> ?3
+			        OR COALESCE(j.unpriced_done, 0) = 0 OR COALESCE(j.stale_day, '') <> ?3)))
+			 ORDER BY COALESCE(j.served_at, ''), u.id LIMIT ?4`
 		)
-		.bind(now)
-		.first();
+		.bind(at.authCutoff, at.slow ? 1 : 0, at.day, USERS_PER_TICK)
+		.all<PickedUser>();
 }
 
 /**
- * Selects the next candidates of a phase with joins against `users` (the currency comes from the joined row),
- * so a statement binds a constant number of parameters however many users exist: the dead users as one JSON
- * array, `now`, the limit and, for some phases, a day or a cutoff. Pairs in backoff are left out. Only rows that
- * need work are numbered for the round-robin (priorities 1 to 3) or the oldest STALE_WINDOW of them (priority 4,
- * read through the release_prices(checked_at) index), so a large collection is never sorted as a whole.
+ * Step 3: the next candidates of one priority for one user. Every query is scoped to the user (bound: user id,
+ * currency, now, limit, plus a day or a cutoff) and starts from that user's own rows (the primary keys of
+ * collection_items and wants), so its cost follows that user's holdings and never the other users'. Pairs in
+ * backoff are left out. `?1` user, `?2` currency, `?3` now, `?4` limit, `?5` day (priority 2) or stale cutoff (4).
  */
-function selectCandidates(
+function selectForUser(
 	db: D1Database,
 	phase: Phase,
-	dead: number[],
+	user: PickedUser,
 	at: { now: string; day: string; staleBefore: string },
 	limit: number
 ) {
-	const deadJson = JSON.stringify(dead);
+	const who = [user.id, user.currency, at.now, limit] as const;
 	if (phase === 1) {
-		// Starts from the (indexed) pending releases, so a tick with nothing pending reads next to nothing.
-		const inner = `SELECT r.id AS release_id, MIN(u.id) AS user_id, u.currency AS currency
-			FROM releases r JOIN users u ON ${usable('u')}
-			WHERE r.enriched_at IS NULL AND NOT ${backedOff('r.id', 'u.currency')} AND (
-				EXISTS (SELECT 1 FROM collection_items ci WHERE ci.release_id = r.id AND ci.user_id = u.id)
-				OR EXISTS (SELECT 1 FROM wants w WHERE w.release_id = r.id AND w.user_id = u.id))
-			GROUP BY r.id`;
-		// "wanted": some usable user with this currency wants the release, so today's snapshot is written too.
-		const sql = `SELECT x.release_id, x.user_id, x.currency,
-			EXISTS (SELECT 1 FROM wants w2 JOIN users u2 ON u2.id = w2.user_id AND ${usable('u2')}
-				WHERE w2.release_id = x.release_id AND u2.currency = x.currency) AS wanted
-			FROM (${roundRobin(inner, 'c.release_id')}) x ORDER BY x.rn, x.user_id`;
-		return db.prepare(sql).bind(deadJson, at.now, limit);
+		// "wanted": the user wants the release, so today's snapshot is written together with the enrichment.
+		return db
+			.prepare(
+				`SELECT h.release_id AS release_id, EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = h.release_id) AS wanted
+				 FROM (SELECT release_id FROM collection_items WHERE user_id = ?1 UNION SELECT release_id FROM wants WHERE user_id = ?1) h
+				 JOIN releases r ON r.id = h.release_id
+				 WHERE r.enriched_at IS NULL AND NOT ${backedOff('h.release_id')}
+				 ORDER BY h.release_id LIMIT ?4`
+			)
+			.bind(...who);
 	}
 	if (phase === 2) {
-		const inner = `SELECT w.release_id AS release_id, MIN(u.id) AS user_id, u.currency AS currency
-			FROM wants w JOIN users u ON u.id = w.user_id AND ${usable('u')}
-			WHERE NOT EXISTS (SELECT 1 FROM price_snapshots s WHERE s.release_id = w.release_id AND s.currency = u.currency AND s.day = ?4)
-			AND NOT ${backedOff('w.release_id', 'u.currency')}
-			GROUP BY w.release_id, u.currency`;
-		return db.prepare(roundRobin(inner, 'c.release_id')).bind(deadJson, at.now, limit, at.day);
+		return db
+			.prepare(
+				`SELECT w.release_id AS release_id FROM wants w
+				 WHERE w.user_id = ?1
+				   AND NOT EXISTS (SELECT 1 FROM price_snapshots s WHERE s.release_id = w.release_id AND s.currency = ?2 AND s.day = ?5)
+				   AND NOT ${backedOff('w.release_id')}
+				 ORDER BY w.release_id LIMIT ?4`
+			)
+			.bind(...who, at.day);
 	}
 	if (phase === 3) {
-		const inner = `SELECT ci.release_id AS release_id, u.id AS user_id, u.currency AS currency, '' AS checked_at
-			FROM users u JOIN collection_items ci ON ci.user_id = u.id
-			WHERE ${usable('u')}
-			AND NOT EXISTS (SELECT 1 FROM release_prices rp WHERE rp.release_id = ci.release_id AND rp.currency = u.currency)
-			AND NOT ${backedOff('ci.release_id', 'u.currency')}
-			GROUP BY u.id, ci.release_id`;
-		return db.prepare(roundRobin(inner, 'c.checked_at, c.release_id')).bind(deadJson, at.now, limit);
+		return db
+			.prepare(
+				`SELECT DISTINCT ci.release_id AS release_id FROM collection_items ci
+				 WHERE ci.user_id = ?1
+				   AND NOT EXISTS (SELECT 1 FROM release_prices rp WHERE rp.release_id = ci.release_id AND rp.currency = ?2)
+				   AND NOT ${backedOff('ci.release_id')}
+				 ORDER BY ci.release_id LIMIT ?4`
+			)
+			.bind(...who);
 	}
-	const inner = `SELECT rp.release_id AS release_id, u.id AS user_id, rp.currency AS currency, rp.checked_at AS checked_at
-		FROM release_prices rp JOIN users u ON u.currency = rp.currency AND ${usable('u')}
-		WHERE rp.checked_at < ?4
-		AND EXISTS (SELECT 1 FROM collection_items ci WHERE ci.user_id = u.id AND ci.release_id = rp.release_id)
-		AND NOT ${backedOff('rp.release_id', 'rp.currency')}
-		ORDER BY rp.checked_at LIMIT ${STALE_WINDOW}`;
-	return db.prepare(roundRobin(inner, 'c.checked_at, c.release_id')).bind(deadJson, at.now, limit, at.staleBefore);
+	return db
+		.prepare(
+			`SELECT DISTINCT ci.release_id AS release_id, rp.checked_at AS checked_at FROM collection_items ci
+			 JOIN release_prices rp ON rp.release_id = ci.release_id AND rp.currency = ?2
+			 WHERE ci.user_id = ?1 AND rp.checked_at < ?5 AND NOT ${backedOff('ci.release_id')}
+			 ORDER BY rp.checked_at, ci.release_id LIMIT ?4`
+		)
+		.bind(...who, at.staleBefore);
 }
 
 /** Everything a tick learned, written in a few multi-row statements at the end. */
@@ -171,6 +185,8 @@ class Writes {
 	failed = new Map<string, { releaseId: number; currency: string }>();
 	/** Pairs that are settled (priced, or answered with a 4xx): their backoff row, if any, goes away. */
 	cleared = new Map<string, { releaseId: number; currency: string }>();
+	/** The served users' job_state rows. */
+	states: UserState[] = [];
 
 	addPrice(p: PriceRow, snapshot: boolean) {
 		const key = `${p.releaseId}:${p.currency}`;
@@ -252,19 +268,59 @@ class Writes {
 					.bind(...rows.flatMap((r) => [r.releaseId, r.currency]))
 			);
 		}
-		if (prune) {
-			const before = new Date(now.getTime() - PRUNE_BACKOFF_DAYS * DAY_MS).toISOString();
-			out.push(db.prepare('DELETE FROM fetch_backoff WHERE retry_after < ?').bind(before));
+		// One multi-row upsert of the served users' state. auth_failed_at is null for a user that was served
+		// without a failure (it was null or older than 24 hours), which clears an old failure.
+		for (const rows of chunks(this.states, STATE_PER_STATEMENT)) {
+			out.push(
+				db
+					.prepare(
+						`INSERT INTO job_state (user_id, served_at, enrich_done, snap_day, unpriced_done, stale_day, auth_failed_at)
+						 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, ?, ?)')}
+						 ON CONFLICT(user_id) DO UPDATE SET served_at = excluded.served_at, enrich_done = excluded.enrich_done,
+						   snap_day = excluded.snap_day, unpriced_done = excluded.unpriced_done, stale_day = excluded.stale_day,
+						   auth_failed_at = excluded.auth_failed_at`
+					)
+					.bind(
+						...rows.flatMap((r) => [
+							r.id,
+							checkedAt,
+							r.enrichDone ? 1 : 0,
+							r.snapDay,
+							r.unpricedDone ? 1 : 0,
+							r.staleDay,
+							r.authFailed ? checkedAt : null
+						])
+					)
+			);
 		}
+		if (prune) out.push(pruneBackoff(db, now));
 		return out;
 	}
 }
 
+function pruneBackoff(db: D1Database, now: Date) {
+	const before = new Date(now.getTime() - PRUNE_BACKOFF_DAYS * DAY_MS).toISOString();
+	return db.prepare('DELETE FROM fetch_backoff WHERE retry_after < ?').bind(before);
+}
+
 /**
- * One scheduled run: at most `budget` Discogs calls, in priority order (1 enrichment, 2 daily want
- * snapshots, 3 collection releases never priced, 4 stale collection prices). Priority 1 runs behind a
- * one-row guard; priorities 2 to 4 only on ticks whose UTC minute is divisible by 10, so an idle tick costs
- * one statement. Never throws; failures are counted and logged as codes only.
+ * One scheduled run: at most `budget` Discogs calls.
+ *
+ * 1. One query picks up to USERS_PER_TICK users with possibly pending work, least recently served first.
+ * 2. The budget is shared equally among them (the remainder to the first ones); a share a user does not use
+ *    goes back to a pool that the users after it may spend.
+ * 3. Each user is served in priority order (1 enrichment; on slow ticks, 2 daily want snapshots, 3 collection
+ *    releases never priced, 4 stale collection prices) with one bounded query per priority over its own rows.
+ *    A selection that comes back short (fewer rows than the limit it was asked for) and was fully worked off
+ *    marks that kind of work as done in job_state, so the user's holdings are not scanned again until the
+ *    flag is reset: by a finished sync, a login, or the daily reset below.
+ * 4. Everything is written in batched multi-row statements at the end, job_state included.
+ *
+ * Daily reset: on the tick whose UTC hour and minute are both 0, `enrich_done` and `unpriced_done` go back to 0
+ * for all rows, once per UTC day. It is what lets pairs that were in backoff when a selection ran be retried;
+ * `snap_day` and `stale_day` need no reset, they are compared with today.
+ *
+ * Never throws; failures are counted and logged as codes only.
  */
 export async function runTick(
 	env: TickEnv,
@@ -275,60 +331,100 @@ export async function runTick(
 	const db = env.DB;
 	const checkedAt = now.toISOString();
 	const day = checkedAt.slice(0, 10);
+	const slow = now.getUTCMinutes() % SLOW_PHASE_EVERY_MINUTES === 0;
 	const at = { now: checkedAt, day, staleBefore: new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString() };
 	const writes = new Writes();
 	const failures = new Map<string, number>();
 	const fail = (code: string) => failures.set(code, (failures.get(code) ?? 0) + 1);
-	const dead = new Set<number>();
+	/** Users whose token failed (401 or decrypt) in this tick. */
+	const authFailed = new Set<number>();
+	/** (release, currency) pairs already fetched in this tick: never fetched twice. */
 	const attempted = new Set<string>();
-	const clients = new Map<number, DiscogsClient>();
 	let remaining = Math.max(0, Math.floor(budget));
 	let priced = 0;
 	let enriched = 0;
 	let stop: 'rate' | undefined;
 
-	async function clientOf(user: UserRow): Promise<DiscogsClient | undefined> {
-		let client = clients.get(user.id);
-		if (client) return client;
-		try {
-			client = await clientFor(env, { tokenEnc: user.token_enc }, { fetch: transport.fetch, sleep: transport.sleep });
-			clients.set(user.id, client);
-			return client;
-		} catch {
-			fail('decrypt'); // treated like a 401 for this user
-			dead.add(user.id);
-			return undefined;
+	// Step 0 (once per UTC day) and step 1.
+	let picked: PickedUser[] = [];
+	try {
+		if (now.getUTCHours() === 0 && now.getUTCMinutes() === 0) {
+			await db.prepare('UPDATE job_state SET enrich_done = 0, unpriced_done = 0').run();
 		}
+		const authCutoff = new Date(now.getTime() - AUTH_RETRY_HOURS * HOUR_MS).toISOString();
+		picked = (await pickUsers(db, { authCutoff, slow, day })).results;
+	} catch {
+		console.error(`${LOG} d1_error=users`); // fixed text: a D1 error message may carry SQL or values
+		return { enriched: 0, priced: 0, stoppedBy: 'empty' };
+	}
+	if (picked.length === 0) {
+		if (slow) {
+			try {
+				await pruneBackoff(db, now).run();
+			} catch {
+				console.error(`${LOG} write_failed`);
+			}
+		}
+		return { enriched: 0, priced: 0, stoppedBy: 'empty' };
 	}
 
-	async function runPhase(phase: Phase): Promise<void> {
-		let again = true;
-		while (again && remaining > 0 && !stop && users.size > dead.size) {
-			again = false;
-			const { results } = await selectCandidates(db, phase, [...dead], at, remaining + attempted.size).all<Candidate>();
-			for (const c of results) {
-				if (remaining <= 0 || stop) break;
-				const key = `${c.release_id}:${c.currency}`;
+	/** Serves one user with up to `allowance` calls; returns how many it used. */
+	async function serve(user: PickedUser, allowance: number): Promise<number> {
+		const state: UserState = {
+			id: user.id,
+			enrichDone: !!user.enrich_done,
+			snapDay: user.snap_day,
+			unpricedDone: !!user.unpriced_done,
+			staleDay: user.stale_day,
+			authFailed: false
+		};
+		writes.states.push(state);
+		let left = allowance;
+		let client: DiscogsClient | undefined;
+
+		/** Runs one priority; true when its selection came back short and every row of it was worked off. */
+		async function runPhase(phase: Phase): Promise<boolean> {
+			if (left <= 0 || stop || state.authFailed) return false;
+			// Pairs already fetched in this tick are skipped, so they are asked for on top of the limit; a
+			// selection is short only against the limit it was really asked for.
+			let skippable = 0;
+			for (const key of attempted) if (key.endsWith(`:${user.currency}`)) skippable++;
+			const asked = left + skippable;
+			let rows: Candidate[];
+			try {
+				rows = (await selectForUser(db, phase, user, at, asked).all<Candidate>()).results;
+			} catch {
+				console.error(`${LOG} d1_error=p${phase}`); // a selection that failed decides nothing
+				return false;
+			}
+			let complete = true;
+			for (const c of rows) {
+				const key = `${c.release_id}:${user.currency}`;
 				if (attempted.has(key)) continue;
-				const user = users.get(c.user_id)!;
-				if (dead.has(c.user_id)) {
-					again = true;
+				if (left <= 0 || stop || state.authFailed) {
+					complete = false;
 					break;
 				}
-				const client = await clientOf(user);
 				if (!client) {
-					again = true; // the user just died: select again without them
-					break;
+					try {
+						client = await clientFor(env, { tokenEnc: user.token_enc }, { fetch: transport.fetch, sleep: transport.sleep });
+					} catch {
+						fail('decrypt'); // treated like a 401 for this user
+						state.authFailed = true;
+						complete = false;
+						break;
+					}
 				}
 				attempted.add(key);
+				left--;
 				remaining--;
-				const empty: PriceRow = { releaseId: c.release_id, currency: c.currency, lowestPrice: null, numForSale: 0 };
+				const empty: PriceRow = { releaseId: c.release_id, currency: user.currency, lowestPrice: null, numForSale: 0 };
 				try {
-					const { data, rate } = await client.get<Record<string, unknown>>(`/releases/${c.release_id}`, { curr_abbr: c.currency });
+					const { data, rate } = await client.get<Record<string, unknown>>(`/releases/${c.release_id}`, { curr_abbr: user.currency });
 					if (typeof data !== 'object' || data === null || data.id !== c.release_id) {
 						// Not the release we asked for: write nothing and retry later.
 						fail('invalid');
-						writes.addFailure(c.release_id, c.currency);
+						writes.addFailure(c.release_id, user.currency);
 					} else {
 						// A valid body without price fields means "none for sale".
 						const country = typeof data.country === 'string' && data.country ? data.country : null;
@@ -356,9 +452,9 @@ export async function runTick(
 						stop = 'rate';
 					} else if (status === 401) {
 						fail('401');
-						dead.add(c.user_id);
-						attempted.delete(key); // another user may still price it
-						again = true;
+						state.authFailed = true;
+						attempted.delete(key); // another user of this currency may still price it
+						complete = false;
 						break;
 					} else if (status === 404 || status === 410) {
 						// Gone from Discogs. Mark the release and record "no market data" for the pair (and today's
@@ -370,40 +466,31 @@ export async function runTick(
 					} else {
 						// 5xx, network error or any other 4xx (403, 400...): back this pair off, write nothing.
 						fail(status ? String(status) : 'net');
-						writes.addFailure(c.release_id, c.currency);
+						writes.addFailure(c.release_id, user.currency);
 					}
 				}
 			}
+			return complete && rows.length < asked;
 		}
+
+		if (!state.enrichDone && (await runPhase(1))) state.enrichDone = true;
+		if (slow) {
+			if (state.snapDay !== day && (await runPhase(2))) state.snapDay = day;
+			if (!state.unpricedDone && (await runPhase(3))) state.unpricedDone = true;
+			if (state.staleDay !== day && (await runPhase(4))) state.staleDay = day;
+		}
+		if (state.authFailed) authFailed.add(user.id);
+		return allowance - left;
 	}
 
-	const slow = now.getUTCMinutes() % SLOW_PHASE_EVERY_MINUTES === 0;
-	let phases: Phase[] = [];
-	const users = new Map<number, UserRow>();
-	try {
-		let pending = false;
-		try {
-			pending = Boolean(await guardPriority1(db, checkedAt));
-		} catch {
-			console.error(`${LOG} d1_error=guard`);
-		}
-		phases = [...(pending ? [1 as const] : []), ...(slow ? ([2, 3, 4] as const) : [])];
-		if (phases.length) {
-			const { results } = await db.prepare('SELECT id, currency, token_enc FROM users WHERE token_enc IS NOT NULL').all<UserRow>();
-			for (const u of results) users.set(u.id, u);
-		}
-	} catch {
-		console.error(`${LOG} d1_error=users`);
-		phases = [];
-	}
-
-	for (const phase of phases) {
-		// A D1 error in one phase is logged with its number; the later phases are still attempted.
-		try {
-			await runPhase(phase);
-		} catch {
-			console.error(`${LOG} d1_error=p${phase}`); // fixed text: a D1 error message may carry SQL or values
-		}
+	// Step 2: equal shares, the remainder to the first users, unused shares carried forward.
+	const shares = picked.map((_, i) => Math.floor(remaining / picked.length) + (i < remaining % picked.length ? 1 : 0));
+	let pool = 0;
+	for (let i = 0; i < picked.length; i++) {
+		if (stop) break;
+		const allowance = Math.min(shares[i] + pool, remaining);
+		if (allowance <= 0) continue; // not reached by the budget: not marked as served, it goes first next time
+		pool = allowance - (await serve(picked[i], allowance));
 	}
 
 	try {
@@ -414,9 +501,9 @@ export async function runTick(
 		enriched = 0;
 		priced = 0;
 	}
-	if (failures.size || dead.size) {
+	if (failures.size || authFailed.size) {
 		const codes = [...failures].map(([code, n]) => `${code}:${n}`).join(',');
-		console.warn(`${LOG} failed=${[...failures.values()].reduce((a, b) => a + b, 0)} codes=${codes || 'none'} dead_users=${dead.size}`);
+		console.warn(`${LOG} failed=${[...failures.values()].reduce((a, b) => a + b, 0)} codes=${codes || 'none'} dead_users=${authFailed.size}`);
 	}
 	return { enriched, priced, stoppedBy: stop ?? (remaining <= 0 ? 'budget' : 'empty') };
 }

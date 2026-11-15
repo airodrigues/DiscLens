@@ -22,18 +22,23 @@ export async function getLastSyncAt(db: D1Database, id: number): Promise<string 
 	return row?.last_sync_at ?? null;
 }
 
-/** Insert or refresh a user after OAuth login. The encrypted token never leaves the server. */
+/**
+ * Insert or refresh a user after OAuth login. The encrypted token never leaves the server. A fresh token also
+ * clears the user's scheduled-job state (auth_failed_at and the done flags).
+ */
 export async function upsertUser(
 	db: D1Database,
 	u: { id: number; username: string; currency: string; tokenEnc: string }
 ): Promise<void> {
-	await db
-		.prepare(
-			`INSERT INTO users (id, username, currency, token_enc, created_at) VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(id) DO UPDATE SET username = excluded.username, currency = excluded.currency, token_enc = excluded.token_enc`
-		)
-		.bind(u.id, u.username, u.currency, u.tokenEnc, new Date().toISOString())
-		.run();
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO users (id, username, currency, token_enc, created_at) VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET username = excluded.username, currency = excluded.currency, token_enc = excluded.token_enc`
+			)
+			.bind(u.id, u.username, u.currency, u.tokenEnc, new Date().toISOString()),
+		db.prepare('DELETE FROM job_state WHERE user_id = ?').bind(u.id)
+	]);
 }
 
 /** For server code that must call Discogs on the user's behalf. Never pass the result to a client. */

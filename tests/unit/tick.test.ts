@@ -107,13 +107,56 @@ const snapshot = (releaseId: number, currency: string, day: string) =>
 		.bind(releaseId, currency, day)
 		.run();
 
+interface JobState {
+	user_id: number;
+	served_at: string;
+	enrich_done: number;
+	snap_day: string;
+	unpriced_done: number;
+	stale_day: string;
+	auth_failed_at: string | null;
+}
+const jobState = (userId: number) => db.prepare('SELECT * FROM job_state WHERE user_id = ?').bind(userId).first<JobState>();
+/** Emulates what the daily reset (or a sync) does, so a test can look at one selection in isolation. */
+const resetFlags = () => db.prepare("UPDATE job_state SET enrich_done = 0, unpriced_done = 0, snap_day = '', stale_day = ''").run();
+const markAllDone = (day = TODAY) =>
+	db
+		.prepare(
+			`INSERT INTO job_state (user_id, served_at, enrich_done, snap_day, unpriced_done, stale_day) SELECT id, '', 1, ?1, 1, ?1 FROM users WHERE true
+			 ON CONFLICT(user_id) DO UPDATE SET enrich_done = 1, snap_day = ?1, unpriced_done = 1, stale_day = ?1`
+		)
+		.bind(day)
+		.run();
+/** Bulk fixtures through recursive CTEs: `n` releases from `from`, owned (collection) or wanted by `userId`. */
+async function bulk(userId: number, from: number, n: number, opts: { enrichedAt?: string | null; kind?: 'owns' | 'wants'; price?: string } = {}) {
+	const ids = `WITH RECURSIVE s(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM s WHERE i < ${from + n - 1})`;
+	await db
+		.prepare(`${ids} INSERT OR IGNORE INTO releases (id, title, artist, format, format_text, genres, styles, enriched_at) SELECT i, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]', ?1 FROM s`)
+		.bind(opts.enrichedAt ?? null)
+		.run();
+	if ((opts.kind ?? 'owns') === 'owns') {
+		await db
+			.prepare(`${ids} INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) SELECT ?1, i * 100 + ?1, i, 1, 'x' FROM s`)
+			.bind(userId)
+			.run();
+	} else {
+		await db.prepare(`${ids} INSERT INTO wants (user_id, release_id, date_added) SELECT ?1, i, 'x' FROM s`).bind(userId).run();
+	}
+	if (opts.price) {
+		await db
+			.prepare(`${ids} INSERT OR IGNORE INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) SELECT i, (SELECT currency FROM users WHERE id = ?1), 1, 1, ?2 FROM s`)
+			.bind(userId, opts.price)
+			.run();
+	}
+}
+
 const count = async (sql: string, ...binds: unknown[]) => (await db.prepare(sql).bind(...binds).first<{ n: number }>())!.n;
 const enrichedCount = () => count('SELECT COUNT(*) AS n FROM releases WHERE enriched_at IS NOT NULL');
 
 beforeAll(() => migrate(db));
 beforeEach(async () => {
 	await db.batch(
-		['users', 'releases', 'release_prices', 'price_snapshots', 'collection_items', 'wants', 'fetch_backoff'].map((t) => db.prepare(`DELETE FROM ${t}`))
+		['job_state', 'users', 'releases', 'release_prices', 'price_snapshots', 'collection_items', 'wants', 'fetch_backoff'].map((t) => db.prepare(`DELETE FROM ${t}`))
 	);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -348,7 +391,7 @@ describe('users and currencies', () => {
 		expect(await count('SELECT COUNT(*) AS n FROM releases WHERE id = 1 AND enriched_at IS NULL')).toBe(1);
 	});
 
-	it('picks the lowest user id that has the release, with that user\'s currency', async () => {
+	it("each user's items are fetched with that user's own token and currency", async () => {
 		await addUser(3, 'EUR');
 		await addUser(2, 'BRL');
 		await addRelease(1);
@@ -356,7 +399,10 @@ describe('users and currencies', () => {
 		await wants(2, 1);
 		const f = fakeFetch();
 		await run(f);
-		expect(f.calls[0]).toMatchObject({ id: 1, token: 'tok-2', currency: 'BRL' });
+		expect(f.calls).toMatchObject([
+			{ id: 1, token: 'tok-2', currency: 'BRL' },
+			{ id: 1, token: 'tok-3', currency: 'EUR' }
+		]);
 	});
 
 	it("two currencies wanting the same release get one snapshot each, fetched with that user's token", async () => {
@@ -451,7 +497,6 @@ describe('fairness', () => {
 		expect(r.stoppedBy).toBe('budget');
 		expect(f.calls.filter((c) => c.token === 'tok-2')).toHaveLength(10);
 		expect(f.calls.filter((c) => c.token === 'tok-1')).toHaveLength(10);
-		expect(f.calls.slice(0, 4).map((c) => c.token)).toEqual(['tok-1', 'tok-2', 'tok-1', 'tok-2']);
 	});
 
 	it('the same holds for the daily want snapshots', async () => {
@@ -573,6 +618,7 @@ describe('mock mode', () => {
 		// the same ids answer the same numbers on a second run
 		await db.prepare('DELETE FROM release_prices').run();
 		await db.prepare('UPDATE releases SET enriched_at = NULL WHERE id = 500001').run();
+		await db.prepare('DELETE FROM job_state').run(); // the first tick found nothing left; a sync would reset the flags
 		await runTick(mockEnv, NOW);
 		const again = await db.prepare('SELECT lowest_price, num_for_sale FROM release_prices WHERE release_id = 500001').first();
 		const first = rows.results.find((x: any) => x.release_id === 500001);
@@ -604,19 +650,25 @@ describe('backoff for failing fetches', () => {
 		await run(f, 40, db, at('2026-11-14T12:00:00.000Z'));
 		expect(f.calls).toHaveLength(1);
 		expect(await backoff(1)).toEqual({ fail_count: 1, retry_after: '2026-11-14T13:00:00.000Z' });
+		await resetFlags(); // stands in for the daily reset: done flags are not rescanned
 		await run(f, 40, db, at('2026-11-14T12:30:00.000Z'));
 		expect(f.calls).toHaveLength(1); // still backed off
+		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T13:00:00.000Z'));
 		expect(f.calls).toHaveLength(2);
 		expect(await backoff(1)).toEqual({ fail_count: 2, retry_after: '2026-11-14T15:00:00.000Z' });
+		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T14:30:00.000Z'));
 		expect(f.calls).toHaveLength(2);
+		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T15:00:00.000Z'));
 		expect(await backoff(1)).toEqual({ fail_count: 3, retry_after: '2026-11-14T19:00:00.000Z' }); // +4 h
 		await db.prepare('UPDATE fetch_backoff SET fail_count = 9, retry_after = ? WHERE release_id = 1').bind('2026-11-15T00:00:00.000Z').run();
+		await resetFlags();
 		await run(f, 40, db, at('2026-11-15T00:00:00.000Z'));
 		expect(await backoff(1)).toEqual({ fail_count: 10, retry_after: '2026-11-16T00:00:00.000Z' }); // capped at 24 h
 		await db.prepare('UPDATE fetch_backoff SET fail_count = 1000 WHERE release_id = 1').run();
+		await resetFlags();
 		await run(f, 40, db, at('2026-11-16T00:00:00.000Z'));
 		expect((await backoff(1))!.retry_after).toBe('2026-11-17T00:00:00.000Z');
 		expect(await enrichedCount()).toBe(0); // never marked: it may still succeed later
@@ -685,6 +737,7 @@ describe('backoff for failing fetches', () => {
 			lowest_price: null,
 			num_for_sale: 0
 		});
+		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T12:10:00.000Z'));
 		expect(f.calls).toHaveLength(1);
 	});
@@ -700,6 +753,7 @@ describe('backoff for failing fetches', () => {
 			lowest_price: null,
 			num_for_sale: 0
 		});
+		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T12:10:00.000Z'));
 		expect(f.calls).toHaveLength(1);
 	});
@@ -716,6 +770,7 @@ describe('backoff for failing fetches', () => {
 			num_for_sale: 0,
 			checked_at: NOW.toISOString()
 		});
+		await resetFlags();
 		await run(f, 40, db, at('2026-11-14T12:10:00.000Z'));
 		expect(f.calls).toHaveLength(1);
 	});
@@ -751,19 +806,41 @@ describe('backoff for failing fetches', () => {
 });
 
 describe('read cost', () => {
-	it('a tick with nothing pending and off the 10-minute mark issues at most 2 statements and no call', async () => {
-		await addUser(1, 'BRL');
-		await addRelease(1, ago(2));
-		await owns(1, 1);
-		await wants(1, 1);
+	it('a non-slow tick with no pending user issues exactly one statement and no call, whatever the number of users', async () => {
+		for (let u = 1; u <= 30; u++) await addUser(u, 'BRL');
+		await markAllDone();
 		const c = counting();
 		const f = fakeFetch();
 		expect(await run(f, 40, c.db, at('2026-11-14T12:07:00.000Z'))).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
-		expect(c.stats.prepares).toBeLessThanOrEqual(2);
+		expect(c.stats.prepares).toBe(1);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 		expect(f.calls).toHaveLength(0);
 	});
 
-	it('priorities 2 and 3 are skipped off the 10-minute mark and run on it', async () => {
+	it('a slow tick with no pending user issues at most two statements (pick and prune)', async () => {
+		for (let u = 1; u <= 30; u++) await addUser(u, 'BRL');
+		await markAllDone();
+		const c = counting();
+		expect(await run(fakeFetch(), 40, c.db, at('2026-11-14T12:10:00.000Z'))).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
+		expect(c.stats.prepares).toBeLessThanOrEqual(2);
+	});
+
+	it('a user whose holdings are all enriched is scanned once: the next non-slow tick issues no per-user query for them', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await owns(1, 1);
+		const first = counting();
+		await run(fakeFetch(), 40, first.db, at('2026-11-14T12:01:00.000Z'));
+		expect(first.stats.prepares).toBeGreaterThan(1);
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: '' });
+		const second = counting();
+		const f = fakeFetch();
+		await run(f, 40, second.db, at('2026-11-14T12:02:00.000Z'));
+		expect(second.stats.prepares).toBe(1);
+		expect(f.calls).toHaveLength(0);
+	});
+
+	it('priorities 2 to 4 are skipped off the 10-minute mark and run on it', async () => {
 		await addUser(1, 'BRL');
 		await addRelease(1, ago(2));
 		await wants(1, 1);
@@ -784,34 +861,6 @@ describe('read cost', () => {
 		const f = fakeFetch();
 		await run(f, 40, db, at('2026-11-14T12:03:00.000Z'));
 		expect(f.calls).toHaveLength(1);
-	});
-
-	it('an idle 10-minute tick stays within a handful of statements', async () => {
-		await addUser(1, 'BRL');
-		await addRelease(1, ago(2));
-		await owns(1, 1);
-		await price(1, 'BRL', ago(1));
-		await wants(1, 1);
-		await snapshot(1, 'BRL', TODAY);
-		const c = counting();
-		await run(fakeFetch(), 40, c.db, NOW);
-		expect(c.stats.prepares).toBeLessThanOrEqual(7);
-	});
-
-	it('the collection price phases keep round-robin across users over their bounded windows', async () => {
-		await addUser(1, 'BRL');
-		await addUser(2, 'EUR');
-		const insertRelease = (id: number) =>
-			db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, enriched_at) VALUES (?, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]', 'x')").bind(id);
-		const insertItem = (user: number, id: number) =>
-			db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (?, ?, ?, 1, 'x')").bind(user, id, id);
-		const rows: D1PreparedStatement[] = [];
-		for (let i = 1; i <= 150; i++) rows.push(insertRelease(i), insertItem(1, i));
-		for (let i = 1001; i <= 1005; i++) rows.push(insertRelease(i), insertItem(2, i));
-		await db.batch(rows);
-		const f = fakeFetch();
-		await run(f, 12);
-		expect(f.calls.filter((c) => c.token === 'tok-2')).toHaveLength(5);
 	});
 });
 
@@ -875,8 +924,10 @@ describe('failures that are not 404 or 410 back off', () => {
 		const f = fakeFetch(() => ({ status: 403 }));
 		await run(f);
 		expect(await enrichedCount()).toBe(0);
+		await resetFlags();
 		await run(f, 40, strictDb, at('2026-11-14T12:30:00.000Z'));
 		expect(f.calls).toHaveLength(1);
+		await resetFlags();
 		await run(f, 40, strictDb, at('2026-11-14T13:00:00.000Z'));
 		expect(f.calls).toHaveLength(2);
 	});
@@ -921,67 +972,310 @@ describe('response validity', () => {
 	});
 });
 
-describe('constant-parameter selection', () => {
-	async function seedThirtyUsers() {
-		const rows: D1PreparedStatement[] = [];
-		const rel = (id: number, enriched: string | null) =>
-			db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, enriched_at) VALUES (?, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]', ?)").bind(id, enriched);
-		const item = (user: number, id: number) =>
-			db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (?, ?, ?, 1, 'x')").bind(user, id, id);
-		for (let u = 1; u <= 30; u++) await addUser(u, u % 2 ? 'BRL' : 'EUR');
-		for (let u = 1; u <= 30; u++) {
-			const base = u * 10;
-			rows.push(rel(base + 1, null), item(u, base + 1)); // priority 1
-			rows.push(rel(base + 2, ago(2)), db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (?, ?, 'x')").bind(u, base + 2)); // priority 2
-			rows.push(rel(base + 3, ago(2)), item(u, base + 3)); // priority 3: never priced
-			rows.push(rel(base + 4, ago(2)), item(u, base + 4)); // priority 4: stale
-			rows.push(db.prepare("INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (?, ?, 1, 1, ?)").bind(base + 4, u % 2 ? 'BRL' : 'EUR', ago(10)));
-		}
-		await db.batch(rows);
-	}
+/** Users `from` .. `from + n - 1`, alternating BRL and EUR. */
+async function manyUsers(from: number, n: number) {
+	for (let u = from; u < from + n; u++) await addUser(u, u % 2 ? 'BRL' : 'EUR');
+}
+const calledBy = (f: ReturnType<typeof fakeFetch>, user: number) => f.calls.filter((c) => c.token === `tok-${user}`).length;
 
-	it('30 token-holding users with work in every priority: no D1 error, every priority runs', async () => {
-		await seedThirtyUsers();
-		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+describe('bounds of a tick', () => {
+	it('worst case (6 users, slow tick, all four priorities each) stays within 45 statements and 100 parameters', async () => {
+		await manyUsers(1, 6);
+		for (let u = 1; u <= 6; u++) {
+			const base = u * 10;
+			await addRelease(base + 1); // P1
+			await owns(u, base + 1);
+			await addRelease(base + 2, ago(2)); // P2
+			await wants(u, base + 2);
+			await addRelease(base + 3, ago(2)); // P3
+			await owns(u, base + 3);
+			await addRelease(base + 4, ago(2)); // P4
+			await owns(u, base + 4);
+			await price(base + 4, u % 2 ? 'BRL' : 'EUR', ago(10));
+		}
+		const c = counting();
 		const f = fakeFetch();
-		const r = await run(f, 200);
-		expect(errors).not.toHaveBeenCalled();
-		expect(r).toEqual({ enriched: 30, priced: 120, stoppedBy: 'empty' });
-		expect(f.calls).toHaveLength(120);
-		expect(await count('SELECT COUNT(*) AS n FROM releases WHERE enriched_at IS NULL')).toBe(0);
-		expect(await count('SELECT COUNT(*) AS n FROM price_snapshots WHERE day = ?', TODAY)).toBe(30); // the priority 2 wants
-		expect(await count('SELECT COUNT(*) AS n FROM release_prices WHERE checked_at = ?', NOW.toISOString())).toBe(120);
+		const r = await run(f, 40, c.db);
+		expect(f.calls).toHaveLength(24);
+		expect(r).toEqual({ enriched: 6, priced: 24, stoppedBy: 'empty' });
+		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
 	});
 
-	it('30 users within the statement budget at budget 40, and fair across users', async () => {
-		await seedThirtyUsers();
+	it('30 token users with work in every priority: no statement binds more than 100 parameters, all are served over a few ticks', async () => {
+		await manyUsers(1, 30);
+		for (let u = 1; u <= 30; u++) {
+			const base = u * 10;
+			await addRelease(base + 1);
+			await owns(u, base + 1);
+			await addRelease(base + 2, ago(2));
+			await wants(u, base + 2);
+			await addRelease(base + 3, ago(2));
+			await owns(u, base + 3);
+			await addRelease(base + 4, ago(2));
+			await owns(u, base + 4);
+			await price(base + 4, u % 2 ? 'BRL' : 'EUR', ago(10));
+		}
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const c = counting();
+		const f = fakeFetch();
+		let enriched = 0;
+		for (let t = 0; t < 5; t++) {
+			const r = await run(f, 200, c.db, at(`2026-11-14T12:${String(t * 10).padStart(2, '0')}:00.000Z`));
+			enriched += r.enriched;
+			expect(r.stoppedBy).toBe('empty');
+		}
+		expect(errors).not.toHaveBeenCalled();
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
+		expect(enriched).toBe(30);
+		expect(f.calls).toHaveLength(120);
+		expect(await count('SELECT COUNT(*) AS n FROM releases WHERE enriched_at IS NULL')).toBe(0);
+		expect(await count('SELECT COUNT(*) AS n FROM price_snapshots WHERE day = ?', TODAY)).toBe(30);
+		expect(await count("SELECT COUNT(*) AS n FROM job_state WHERE served_at <> ''")).toBe(30);
+	});
+
+	it('the budget is shared equally: floor(budget / users) each, the remainder to the first users', async () => {
+		await manyUsers(1, 6);
+		for (let u = 1; u <= 6; u++) await bulk(u, u * 1000, 50);
+		const f = fakeFetch();
+		await run(f, 40);
+		expect([1, 2, 3, 4, 5, 6].map((u) => calledBy(f, u))).toEqual([7, 7, 7, 7, 6, 6]);
+	});
+
+	it('a share a user does not use goes back to a pool the users after it may spend', async () => {
+		await manyUsers(1, 2);
+		await bulk(1, 1000, 3);
+		await bulk(2, 2000, 100);
+		const f = fakeFetch();
+		const r = await run(f, 40);
+		expect([calledBy(f, 1), calledBy(f, 2)]).toEqual([3, 37]);
+		expect(r.stoppedBy).toBe('budget');
+	});
+});
+
+describe('fairness between users with very different backlogs', () => {
+	it('priority 1: 5000 pending releases for one user and 10 for each of five others, all six progress in the first tick', async () => {
+		await manyUsers(1, 6);
+		await bulk(1, 100000, 5000);
+		for (let u = 2; u <= 6; u++) await bulk(u, u * 1000, 10);
+		const c = counting();
+		const f = fakeFetch();
+		const r = await run(f, 40, c.db);
+		expect(r.stoppedBy).toBe('budget');
+		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
+		expect(c.stats.prepares).toBeLessThanOrEqual(45);
+	});
+
+	it('priority 2: 5000 wants for one user and 10 for each of five others, on a slow tick', async () => {
+		await manyUsers(1, 6);
+		await bulk(1, 100000, 5000, { enrichedAt: ago(2), kind: 'wants' });
+		for (let u = 2; u <= 6; u++) await bulk(u, u * 1000, 10, { enrichedAt: ago(2), kind: 'wants' });
+		const f = fakeFetch();
+		await run(f, 40);
+		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
+	});
+
+	it('priority 3: 5000 never-priced collection releases for one user and 10 for each of five others (priority 1 empty)', async () => {
+		await manyUsers(1, 6);
+		await bulk(1, 100000, 5000, { enrichedAt: ago(2) });
+		for (let u = 2; u <= 6; u++) await bulk(u, u * 1000, 10, { enrichedAt: ago(2) });
 		const c = counting();
 		const f = fakeFetch();
 		await run(f, 40, c.db);
+		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
 		expect(c.stats.prepares).toBeLessThanOrEqual(45);
-		expect(c.stats.maxBinds).toBeLessThanOrEqual(100);
-		// priority 1 alone has 30 pending items, one per user: all served, none twice
-		expect(new Set(f.calls.slice(0, 30).map((x) => x.token)).size).toBe(30);
 	});
 
-	it('a user with a huge backlog does not starve 29 others in any priority', async () => {
-		await seedThirtyUsers();
-		const rows: D1PreparedStatement[] = [];
-		for (let i = 0; i < 300; i++) {
-			const id = 100000 + i;
-			rows.push(
-				db.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles) VALUES (?, 't', 'a', 'Vinyl', 'Vinyl', '[]', '[]')").bind(id),
-				db.prepare("INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (1, ?, ?, 1, 'x')").bind(id, id)
-			);
-		}
-		await db.batch(rows);
+	it('priority 4: 5000 stale prices for one user and 10 for each of five others (priorities 1 to 3 empty)', async () => {
+		await manyUsers(1, 6);
+		await bulk(1, 100000, 5000, { enrichedAt: ago(30), price: ago(10) });
+		for (let u = 2; u <= 6; u++) await bulk(u, u * 1000, 10, { enrichedAt: ago(30), price: ago(10) });
+		const c = counting();
 		const f = fakeFetch();
-		await run(f, 40);
-		const served = new Set(f.calls.map((x) => x.token));
-		expect(served.size).toBe(30);
+		await run(f, 40, c.db);
+		for (let u = 1; u <= 6; u++) expect(calledBy(f, u)).toBeGreaterThanOrEqual(6);
+		expect(c.stats.prepares).toBeLessThanOrEqual(45);
 	});
 
-	it('a D1 error in one selection is logged with its phase and later priorities still run', async () => {
+	it('round-robin: with 20 users having pending work, every user is served within 4 ticks (6 per tick)', async () => {
+		await manyUsers(1, 20);
+		for (let u = 1; u <= 20; u++) await bulk(u, u * 1000, 100);
+		const f = fakeFetch();
+		const seen = new Set<string>();
+		for (let t = 1; t <= 4; t++) {
+			const before = f.calls.length;
+			await run(f, 40, db, at(`2026-11-14T12:0${t}:00.000Z`));
+			const tickTokens = new Set(f.calls.slice(before).map((x) => x.token));
+			expect(tickTokens.size).toBe(6);
+			for (const tok of tickTokens) seen.add(tok);
+		}
+		expect(seen.size).toBe(20);
+	});
+
+	it('a user the budget cannot reach is not marked served and goes first next time', async () => {
+		await manyUsers(1, 3);
+		for (let u = 1; u <= 3; u++) await bulk(u, u * 1000, 10);
+		const f = fakeFetch();
+		await run(f, 2, db, at('2026-11-14T12:01:00.000Z'));
+		expect(f.calls.map((x) => x.token)).toEqual(['tok-1', 'tok-2']);
+		expect(await jobState(3)).toBeNull();
+		await run(f, 2, db, at('2026-11-14T12:02:00.000Z'));
+		expect(f.calls.slice(2).map((x) => x.token)).toEqual(['tok-3', 'tok-1']);
+	});
+});
+
+describe('the job_state flags', () => {
+	const slow = at('2026-11-14T12:10:00.000Z');
+
+	it('records served_at and sets every flag whose selection came back short on a slow tick', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await run(fakeFetch(), 40, db, slow);
+		expect(await jobState(1)).toEqual({
+			user_id: 1,
+			served_at: slow.toISOString(),
+			enrich_done: 1,
+			snap_day: TODAY,
+			unpriced_done: 1,
+			stale_day: TODAY,
+			auth_failed_at: null
+		});
+	});
+
+	it('on a non-slow tick only the enrichment flag can be set', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await run(fakeFetch(), 40, db, at('2026-11-14T12:03:00.000Z'));
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: '', unpriced_done: 0, stale_day: '' });
+	});
+
+	it('a selection that used the whole limit is not short: its flag stays 0 and the priorities that never ran stay 0', async () => {
+		await addUser(1, 'BRL');
+		await bulk(1, 1000, 6);
+		await run(fakeFetch(), 6, db, slow); // limit 6 returned 6 rows
+		expect(await jobState(1)).toMatchObject({ served_at: slow.toISOString(), enrich_done: 0, snap_day: '', unpriced_done: 0, stale_day: '' });
+	});
+
+	it('a short selection sets its flag even when the rest of the share is then used up by a later priority', async () => {
+		await addUser(1, 'BRL');
+		await bulk(1, 1000, 2); // P1: 2 of the 5 allowed
+		await bulk(1, 2000, 3, { enrichedAt: ago(2) }); // P3: 3, exactly what is left
+		await run(fakeFetch(), 5, db, slow);
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: TODAY, unpriced_done: 0, stale_day: '' });
+	});
+
+	it('a tick cut off by the rate limit does not mark the unprocessed rows as done', async () => {
+		await addUser(1, 'BRL');
+		await bulk(1, 1000, 3);
+		const f = fakeFetch((_c, n) => (n === 1 ? { remaining: 2 } : undefined));
+		expect(await run(f, 40, db, slow)).toMatchObject({ stoppedBy: 'rate' });
+		expect(f.calls).toHaveLength(1);
+		expect(await jobState(1)).toMatchObject({ served_at: slow.toISOString(), enrich_done: 0, snap_day: '', unpriced_done: 0, stale_day: '' });
+	});
+
+	it('snap_day follows the wants selection and a new day brings the user back', async () => {
+		await addUser(1, 'BRL');
+		await bulk(1, 1000, 3, { enrichedAt: ago(2), kind: 'wants' });
+		await run(fakeFetch(), 40, db, slow);
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, snap_day: TODAY, unpriced_done: 1, stale_day: TODAY });
+		const f = fakeFetch();
+		await run(f, 40, db, at('2026-11-15T12:10:00.000Z'));
+		expect(f.calls).toHaveLength(3);
+	});
+
+	it('a failed final write leaves no flags behind', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const broken = new Proxy(db, {
+			get(target, prop) {
+				if (prop === 'batch') return () => Promise.reject(new Error('down'));
+				const v = Reflect.get(target, prop, target);
+				return typeof v === 'function' ? v.bind(target) : v;
+			}
+		});
+		await run(fakeFetch(), 40, broken, slow);
+		expect(await jobState(1)).toBeNull();
+	});
+
+	it('daily reset: at 00:00 UTC enrich_done and unpriced_done go back to 0, at no other minute', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await markAllDone('2026-11-14');
+		const f = fakeFetch();
+		await run(f, 40, db, at('2026-11-14T23:59:00.000Z'));
+		await run(f, 40, db, at('2026-11-15T00:01:00.000Z'));
+		await run(f, 40, db, at('2026-11-15T01:00:00.000Z'));
+		expect(f.calls).toHaveLength(0);
+		await run(f, 40, db, at('2026-11-16T00:00:00.000Z'));
+		expect(f.calls).toHaveLength(1);
+		expect(await jobState(1)).toMatchObject({ enrich_done: 1, unpriced_done: 1 });
+	});
+
+	it('a backed-off item is retried by the daily reset once its backoff is over, not before', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const f = fakeFetch(() => ({ status: 503 }));
+		await run(f, 40, db, at('2026-11-14T12:00:00.000Z'));
+		await run(f, 40, db, at('2026-11-14T18:00:00.000Z'));
+		expect(f.calls).toHaveLength(1); // finished for the day although the backoff is over
+		await run(f, 40, db, at('2026-11-15T00:00:00.000Z'));
+		expect(f.calls).toHaveLength(2);
+	});
+});
+
+describe('authorization failures', () => {
+	it('a 401 sets auth_failed_at; the user is not picked again for 24 hours, then is', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		const t0 = at('2026-11-14T12:01:00.000Z');
+		const f = fakeFetch(() => ({ status: 401 }));
+		await run(f, 40, db, t0);
+		expect(f.calls).toHaveLength(1);
+		expect(await jobState(1)).toMatchObject({ auth_failed_at: t0.toISOString() });
+		expect(await count('SELECT COUNT(*) AS n FROM users WHERE id = 1 AND token_enc IS NOT NULL')).toBe(1);
+		const idle = counting();
+		await run(f, 40, idle.db, at('2026-11-14T12:02:00.000Z'));
+		await run(f, 40, idle.db, at('2026-11-15T06:03:00.000Z'));
+		await run(f, 40, idle.db, at('2026-11-15T12:01:00.000Z')); // exactly 24 hours: not older than 24 hours
+		expect(f.calls).toHaveLength(1);
+		expect(idle.stats.prepares).toBe(3); // one pick each
+		await run(f, 40, db, at('2026-11-15T12:02:00.000Z'));
+		expect(f.calls).toHaveLength(2);
+		expect(await jobState(1)).toMatchObject({ auth_failed_at: '2026-11-15T12:02:00.000Z' });
+	});
+
+	it('a token that cannot be decrypted sets auth_failed_at too, and the other users go on', async () => {
+		await addUser(1, 'BRL');
+		await addUser(2, 'EUR');
+		await db.prepare("UPDATE users SET token_enc = 'garbage' WHERE id = 1").run();
+		await bulk(1, 1000, 2);
+		await bulk(2, 2000, 2);
+		const f = fakeFetch();
+		await run(f);
+		expect(f.calls.map((c) => c.token)).toEqual(['tok-2', 'tok-2']);
+		expect((await jobState(1))!.auth_failed_at).toBe(NOW.toISOString());
+		expect((await jobState(2))!.auth_failed_at).toBeNull();
+	});
+
+	it('a success after the 24 hours clears auth_failed_at', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1);
+		await owns(1, 1);
+		await db.prepare("INSERT INTO job_state (user_id, auth_failed_at) VALUES (1, '2026-11-12T00:00:00.000Z')").run();
+		await run(fakeFetch());
+		expect((await jobState(1))!.auth_failed_at).toBeNull();
+	});
+});
+
+describe('selection details', () => {
+	it('a D1 error in one selection is logged with its priority and the later priorities still run', async () => {
 		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
 		await addUser(1, 'BRL');
 		await addRelease(1, ago(2));
@@ -1004,11 +1298,23 @@ describe('constant-parameter selection', () => {
 		await run(f, 40, flaky);
 		expect(f.calls.map((x) => x.id)).toEqual([2]);
 		expect(errors.mock.calls.map((a) => a.join(' '))).toContain('[disclens:tick] d1_error=p2');
+		expect((await jobState(1))!.snap_day).toBe(''); // a selection that failed decides nothing
 	});
-});
 
-describe('priority 1 guard', () => {
-	const offMark = at('2026-11-14T12:07:00.000Z');
+	it('a D1 error while picking users is logged, nothing else runs and nothing throws', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		await addUser(1, 'BRL');
+		const f = fakeFetch();
+		const flaky = new Proxy(strictDb, {
+			get(target, prop) {
+				const v = Reflect.get(target, prop, target);
+				if (prop === 'prepare') return (sql: string) => (sql.includes('job_state') ? (() => { throw new Error('boom'); })() : target.prepare(sql));
+				return typeof v === 'function' ? v.bind(target) : v;
+			}
+		});
+		expect(await run(f, 40, flaky)).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
+		expect(errors.mock.calls.map((a) => a.join(' '))).toContain('[disclens:tick] d1_error=users');
+	});
 
 	it.each([
 		[
@@ -1035,36 +1341,33 @@ describe('priority 1 guard', () => {
 				await setBackoff(1, 1, '2026-11-14T13:00:00.000Z');
 			}
 		]
-	])('an unenriched release %s does not trigger the priority 1 selection', async (_n, setup) => {
+	])('an unenriched release %s is not fetched', async (_n, setup) => {
 		await setup();
-		const c = counting();
 		const f = fakeFetch();
-		expect(await run(f, 40, c.db, offMark)).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
-		expect(c.stats.prepares).toBeLessThanOrEqual(2);
+		expect(await run(f)).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
 		expect(f.calls).toHaveLength(0);
 	});
 
-	it('a release serviceable by a second user is picked up while the first user has no token', async () => {
+	it('a release serviceable by a second user is fetched with that user while the first has no token', async () => {
 		await addUser(1, 'BRL', false);
 		await addUser(2, 'EUR');
 		await addRelease(1);
 		await owns(1, 1);
 		await owns(2, 1);
 		const f = fakeFetch();
-		await run(f, 40, strictDb, offMark);
+		await run(f);
 		expect(f.calls.map((x) => [x.token, x.currency])).toEqual([['tok-2', 'EUR']]);
 	});
 
-	it('a pair in backoff for one currency does not hide the release from a user with another currency', async () => {
+	it('two users of the same currency holding the same pending release cost one call', async () => {
 		await addUser(1, 'BRL');
-		await addUser(2, 'EUR');
+		await addUser(2, 'BRL');
 		await addRelease(1);
 		await owns(1, 1);
 		await owns(2, 1);
-		await setBackoff(1, 1, '2026-11-14T13:00:00.000Z', 'BRL');
 		const f = fakeFetch();
-		await run(f, 40, strictDb, offMark);
-		expect(f.calls.map((x) => [x.token, x.currency])).toEqual([['tok-2', 'EUR']]);
+		expect(await run(f)).toEqual({ enriched: 1, priced: 1, stoppedBy: 'empty' });
+		expect(f.calls.map((x) => x.token)).toEqual(['tok-1']);
 	});
 });
 

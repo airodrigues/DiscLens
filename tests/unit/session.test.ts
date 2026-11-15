@@ -69,6 +69,17 @@ describe('users with tokens', () => {
 		expect(await getUserWithToken(db, 501)).toBeNull();
 	});
 
+	it("upsertUser (a successful login) deletes the user's job_state row and leaves other users' rows alone", async () => {
+		await upsertUser(db, { id: 501, username: 'other', currency: 'USD', tokenEnc: 'E3' });
+		await db
+			.prepare("INSERT OR REPLACE INTO job_state (user_id, served_at, enrich_done, snap_day, unpriced_done, stale_day, auth_failed_at) VALUES (500, 'x', 1, 'd', 1, 'd', 'f'), (501, 'x', 1, 'd', 1, 'd', 'f')")
+			.run();
+		await upsertUser(db, { id: 500, username: 'sess-user', currency: 'EUR', tokenEnc: 'FRESH' });
+		expect(await db.prepare('SELECT user_id FROM job_state ORDER BY user_id').all()).toMatchObject({ results: [{ user_id: 501 }] });
+		await db.prepare('DELETE FROM job_state').run();
+		await deleteUser(db, 501);
+	});
+
 	it('upsertUser updates an existing user and deleteUser cascades sessions', async () => {
 		await upsertUser(db, { id: 500, username: 'renamed', currency: 'USD', tokenEnc: 'E2' });
 		expect(await getUserById(db, 500)).toMatchObject({ username: 'renamed', currency: 'USD' });

@@ -335,6 +335,13 @@ export async function commitValue(
 			)
 			.bind(userId, v.minimum, v.median, v.maximum, now, userId, lock),
 		db.prepare(`UPDATE users SET last_sync_at = ? WHERE id = ? AND ${HOLDS_LOCK}`).bind(now, userId, userId, lock),
+		// New holdings may exist: the scheduled job must look for work for this user again.
+		db
+			.prepare(
+				`INSERT INTO job_state (user_id) SELECT ? WHERE ${HOLDS_LOCK}
+				 ON CONFLICT(user_id) DO UPDATE SET enrich_done = 0, unpriced_done = 0, snap_day = ''`
+			)
+			.bind(userId, userId, lock),
 		advance(db, userId, { phase: 'done', page: 1, pages: null }, now, lock)
 	]);
 }
