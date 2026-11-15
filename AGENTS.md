@@ -73,6 +73,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Tarefa 13 — PWA e Garimpo offline
 - [x] Tarefa 14 — Textos, estados, acessibilidade
 - [x] Checkpoint 3 — revisão final (visual e textos aprovados)
+- [x] Revisão do branch inteiro e leva de correções
 - [ ] Tarefa 15 — Publicação (só com autorização do dono)
 
 ## Decisões já tomadas fora do plano
@@ -94,3 +95,18 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - Nunca rodar dois processos de `npm run e2e`/build ao mesmo tempo (porta e D1 local compartilhados).
 - Só planos gratuitos da Cloudflare (decisão do dono): nada pode exigir plano pago. Limites que mandam: 10 ms de CPU por execução (cron incluso), 50 chamadas externas, 50 consultas D1 por execução (um `db.batch()` conta como uma). A tarefa agendada usa as variáveis `TICK_BUDGET` (padrão 6) e `TICK_USERS` (padrão 3) em `workers/cron`; dá para subir sem mudar código. Medir CPU no painel da Cloudflare depois da publicação.
 - Onda de correções da revisão final: cookie de idioma é `dl_locale` (`Path=/disclens`, `SameSite=Lax`, `Secure` em https), escrito por `switchLocale()` em `src/lib/i18n.ts`; o Paraglide usa só `url` e `baseLocale`. `DEV_USER_ID` e `DISCOGS_MOCK` só valem para requisições a `localhost`/`127.0.0.1` (`discogsEnv(url)`, `devUserId`); no Worker de cron o mock exige também `ALLOW_MOCK=1`. Páginas e APIs usam `requireUser(locals)` / `apiUser(locals)`. Painel, Ofertas, Coleção, busca do Garimpo e layout agregam em SQL (`src/lib/server/db/facets.ts`, `deals.ts`, `dig.ts`); as agregações antigas em JS ficam em `tests/unit/reference-*.ts` como oráculo dos testes de equivalência. A moeda do usuário é atualizada do perfil Discogs no início de cada sincronização. Ticks lentos também apagam sessões vencidas e snapshots com mais de 90 dias (migração 0009 cria os índices).
+
+## Estado atual e lista de publicação (Tarefa 15)
+
+Todas as tarefas de implementação, os três checkpoints e a revisão do branch inteiro estão concluídos na branch `fase-1`. Falta, nesta ordem: teste do dono com login real, publicação (com autorização dele) e envio ao GitHub (quando ele pedir).
+
+1. Teste com login real antes de publicar: `npm run db:migrate:real` e `npm run dev:real`, abrir http://localhost:5180/disclens/, entrar com o Discogs, sincronizar e abrir um disco no Garimpo. Confirma o OAuth, a sincronização real e se o preço vem na moeda do perfil.
+2. Criar o banco D1 e trocar os dois `database_id` de exemplo (app e `workers/cron`). Aplicar as migrations 0001–0009 com `wrangler d1 migrations apply DB --remote`.
+3. Segredos nos DOIS Workers: `DISCOGS_CONSUMER_KEY`, `DISCOGS_CONSUMER_SECRET`, `TOKEN_ENC_KEY` (gerar um novo; nunca o dos testes). Nenhum dos dois pode ter `DEV_USER_ID`, `DISCOGS_MOCK` ou `ALLOW_MOCK`. O dono digita os segredos.
+4. Rotas `toolcraftweb.com/disclens*` e `toolcraftweb.com/DiscLens*` no Worker do app (`workers_dev` e `preview_urls` já estão desligados, então sem rota o app não tem endereço). Conferir que `https://toolcraftweb.com/` continua igual.
+5. Instalar com `npm ci` completo antes do build (por causa do `prepare`).
+6. Regra de limite de requisições na Cloudflare para `/disclens/auth/login`.
+7. Depois de publicar, ler no painel: tempo de CPU do painel, oportunidades, coleção, `/api/search`, `/api/sync/step` e da tarefa agendada (limite gratuito: 10 ms) e linhas lidas do D1 por dia (limite: 5 milhões). Se passar, baixar `TICK_BUDGET`/`TICK_USERS` ou subir `TICK_SLOW_EVERY` em `workers/cron/wrangler.jsonc`. Observar nos logs do cron `write_failed` ou `d1_error` repetidos.
+8. Testar a leitura de código de barras pela câmera no celular (precisa de HTTPS, só funciona publicado).
+
+E-mail de contato do produto, quando for exibido em algum lugar: `contact@toolcraftweb.com`. Os commits usam o e-mail pessoal do dono (decisão dele).
