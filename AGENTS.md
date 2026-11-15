@@ -70,7 +70,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Tarefa 11 — Garimpo
 - [x] Checkpoint 2 — Garimpo e login (revisão visual feita; teste com conta real do dono fica para antes da publicação: `npm run db:migrate:real` + `npm run dev:real`, http://localhost:5180/disclens/)
 - [ ] Tarefa 12 — Tarefa agendada (enriquecimento e preços)
-- [ ] Tarefa 13 — PWA e Garimpo offline
+- [x] Tarefa 13 — PWA e Garimpo offline
 - [ ] Tarefa 14 — Textos, estados, acessibilidade
 - [ ] Checkpoint 3 — revisão final
 - [ ] Tarefa 15 — Publicação (só com autorização do dono)
