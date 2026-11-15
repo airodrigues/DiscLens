@@ -2,6 +2,7 @@
 	import { ExternalLink } from 'lucide-svelte';
 	import { releaseUrl } from '#lib/discogs-links.js';
 	import { formatPrice } from '#lib/format.js';
+	import { isFresh } from '#lib/freshness.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { MatchStatus } from '#lib/match.js';
 	import type { ReleaseSummary } from '#lib/types.js';
@@ -12,6 +13,7 @@
 		release,
 		price,
 		numForSale,
+		priceCheckedAt,
 		currency = 'USD',
 		badge,
 		tag,
@@ -21,6 +23,8 @@
 		/** undefined hides the price column; null shows a dash (not looked up yet). */
 		price?: number | null;
 		numForSale?: number | null;
+		/** When the price was last checked; a price that is not fresh (6 h) shows "updating…" instead of a number. undefined = always shown (a live price). */
+		priceCheckedAt?: string | null;
 		currency?: string;
 		badge?: MatchStatus;
 		/** Short outlined accent tag under the title, e.g. why a record is a deal. */
@@ -35,6 +39,7 @@
 			.join(' · ')
 	);
 	const showPrice = $derived(price !== undefined);
+	const stale = $derived(priceCheckedAt !== undefined && !isFresh(priceCheckedAt));
 </script>
 
 <div
@@ -59,12 +64,14 @@
 	</div>
 	{#if showPrice}
 		<div class="min-w-[64px] text-right font-mono">
-			{#if price === null || price === undefined}
+			{#if stale}
+				<span data-testid="price-updating" class="text-[13px] text-muted">{m.fresh_updating()}</span>
+			{:else if price === null || price === undefined}
 				<span class="text-[15px]" aria-hidden="true">—</span><span class="sr-only">{m.want_no_price()}</span>
 			{:else}
 				<span class="text-[15px]">{formatPrice(price, currency)}</span>
 			{/if}
-			{#if numForSale !== null && numForSale !== undefined}
+			{#if !stale && numForSale !== null && numForSale !== undefined}
 				<div class="mt-0.5 text-[12px] text-muted">{m.want_for_sale({ count: numForSale })}</div>
 			{/if}
 		</div>

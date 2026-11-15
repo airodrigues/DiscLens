@@ -33,7 +33,11 @@ async function craft() {
 			db
 				.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, search_text) VALUES (?, ?, 'A', 'LP', 'LP', '[]', '[]', ?)")
 				.bind(id, title, title.toLowerCase()),
-			db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (9, ?, ?)").bind(id, `2026-01-${String(1 + (id % 20)).padStart(2, '0')}T00:00:00Z`)
+			db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (9, ?, ?)").bind(id, `2026-01-${String(1 + (id % 20)).padStart(2, '0')}T00:00:00Z`),
+			// A current price checked just now: only a price checked within six hours may be shown (see the freshness describe).
+			db
+				.prepare("INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (?, 'BRL', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+				.bind(id)
 		);
 	};
 	/** `days` is the number of days ago, price/copies per day; null price allowed. */
@@ -163,5 +167,38 @@ describe('loadDeals: D1 round trips and rows', () => {
 		const r = await loadDeals(c.db, { id: 10, currency: 'EUR' }, today);
 		expect(r.collectingWants).toHaveLength(2);
 		expect(c.stats.trips).toBe(2);
+	});
+});
+
+describe('loadDeals: only fresh prices (six hours)', () => {
+	const user = { id: 9, currency: 'BRL' };
+	const setChecked = (id: number, modifier: string) =>
+		db.prepare("UPDATE release_prices SET checked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now', ?) WHERE release_id = ? AND currency = 'BRL'").bind(modifier, id).run();
+
+	it('a deal whose price was checked 7 h ago is left out of the list and the count; 5 h 50 m still counts', async () => {
+		const before = await loadDeals(db, user, today);
+		expect(before.deals.map((d) => d.want.id)).toContain(9001);
+		await setChecked(9001, '-7 hours');
+		await setChecked(9004, '-5 hours');
+		try {
+			const after = await loadDeals(db, user, today);
+			expect(after.deals.map((d) => d.want.id)).not.toContain(9001);
+			expect(after.deals.map((d) => d.want.id)).toContain(9004);
+			expect(after.dealCount).toBe(before.dealCount - 1);
+			expect((await loadDeals(db, user, today, 4)).deals.map((d) => d.want.id)).not.toContain(9001);
+			expect(after.deals.every((d) => d.want.priceCheckedAt !== null)).toBe(true);
+		} finally {
+			await setChecked(9001, '-0 hours');
+			await setChecked(9004, '-0 hours');
+		}
+	});
+
+	it('a want without any price row is not a deal', async () => {
+		await db.prepare('DELETE FROM release_prices WHERE release_id = 9001').run();
+		try {
+			expect((await loadDeals(db, user, today)).deals.map((d) => d.want.id)).not.toContain(9001);
+		} finally {
+			await db.prepare("INSERT INTO release_prices (release_id, currency, lowest_price, num_for_sale, checked_at) VALUES (9001, 'BRL', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))").run();
+		}
 	});
 });

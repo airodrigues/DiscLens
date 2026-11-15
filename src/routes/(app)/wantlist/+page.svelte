@@ -30,7 +30,7 @@
 	>
 		{#each data.wants as w (w.id)}
 			<li data-testid="release-item">
-				<ReleaseRow release={w} price={w.lowestPrice} numForSale={w.numForSale} currency={data.currency} />
+				<ReleaseRow release={w} price={w.lowestPrice} numForSale={w.numForSale} priceCheckedAt={w.priceCheckedAt} currency={data.currency} />
 			</li>
 		{/each}
 	</ul>

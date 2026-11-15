@@ -9,6 +9,7 @@
 //
 // Every /releases/{id} call is made with the stored OAuth token of the user whose item it is, priced in that
 // user's currency: under app-key auth Discogs ignores `curr_abbr`.
+import { FRESH_MS } from '../../freshness';
 import { clientFor, DiscogsError, type DiscogsClient, type DiscogsEnv } from '../discogs/client';
 
 export interface TickEnv extends DiscogsEnv {
@@ -28,6 +29,18 @@ export interface TickTransport {
 
 /** Cloudflare's free plan allows 50 subrequests per invocation; 40 leaves room for the client's 429 retries. */
 export const DEFAULT_BUDGET = 40;
+/**
+ * A wanted release is due when its price is older than this (or missing): one hour under the six-hour display limit
+ * (FRESH_MS), so a refresh that waits for the next slow tick, or for another user's turn, still lands in time.
+ */
+export const WANT_DUE_MS = FRESH_MS - 3_600_000;
+/**
+ * Priority 2 never stays "done": when its selection comes back short and worked off, the user is not looked at for
+ * wants again for this many minutes (job_state.snap_day holds that moment as an ISO timestamp; '' or an old
+ * 'YYYY-MM-DD' value means "look now"). The worst age of a price at refresh time is WANT_DUE_MS plus this plus one
+ * slow-tick interval, which stays under FRESH_MS.
+ */
+export const WANT_LOOK_MS = 30 * 60_000;
 /** A collection price older than this is refreshed (lowest priority). */
 export const STALE_PRICE_DAYS = 7;
 /**
@@ -83,7 +96,7 @@ const CLEAR_PER_STATEMENT = 45; // 2 params per row
 const STATE_PER_STATEMENT = 10; // 9 params per row + 1
 const RETRY_PAIRS_PER_STATEMENT = 33; // 3 params per row
 
-/** 1 enrichment, 2 daily want snapshots, 3 collection releases never priced, 4 stale collection prices. */
+/** 1 enrichment, 2 wanted prices older than 5 h (and the day's snapshot), 3 collection releases never priced, 4 stale collection prices. */
 type Phase = 1 | 2 | 3 | 4;
 interface Candidate {
 	release_id: number;
@@ -97,6 +110,7 @@ interface PickedUser {
 	currency: string;
 	token_enc: string;
 	enrich_done: number;
+	/** ISO moment before which priority 2 needs no new look ('' or an old day string = look now). */
 	snap_day: string;
 	unpriced_done: number;
 	stale_day: string;
@@ -142,7 +156,8 @@ const failCount = (release: string) =>
  * Step 1: the users to serve in this tick, with their stored state. One statement with five bound parameters
  * (the 24-hour cutoff for auth failures, the slow flag, today, the limit, now), however many users exist. A user
  * is a candidate when it has a token, did not fail authorization lately, and may have work: enrichment not known
- * to be finished; on slow ticks, the snapshot / never-priced / stale passes not finished; or a backoff retry that
+ * to be finished; on slow ticks, the want pass due again (its look-again moment is over), or the never-priced /
+ * stale passes not finished; or a backoff retry that
  * is due (`retry_at <= now`; off the slow ticks only once, while `served_at` is still before `retry_at`, so a due
  * retry waiting for the next slow tick is not picked every minute).
  */
@@ -154,7 +169,7 @@ function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day:
 				j.retry_at AS retry_at, COALESCE(j.served_at, '') AS served_at
 			 FROM users u LEFT JOIN job_state j ON j.user_id = u.id
 			 WHERE u.token_enc IS NOT NULL AND (j.auth_failed_at IS NULL OR j.auth_failed_at < ?1)
-			   AND (COALESCE(j.enrich_done, 0) = 0 OR (?2 = 1 AND (COALESCE(j.snap_day, '') <> ?3
+			   AND (COALESCE(j.enrich_done, 0) = 0 OR (?2 = 1 AND (COALESCE(j.snap_day, '') <= ?5
 			        OR COALESCE(j.unpriced_done, 0) = 0 OR COALESCE(j.stale_day, '') <> ?3))
 			        OR (j.retry_at IS NOT NULL AND j.retry_at <= ?5 AND (?2 = 1 OR COALESCE(j.served_at, '') < j.retry_at)))
 			 ORDER BY COALESCE(j.served_at, ''), u.id LIMIT ?4`
@@ -167,14 +182,15 @@ function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day:
  * Step 3: the next candidates of one priority for one user. Every query is scoped to the user (bound: user id,
  * currency, now, limit, plus a day or a cutoff) and starts from that user's own rows (the primary keys of
  * collection_items and wants), so its cost follows that user's holdings and never the other users'. Pairs in
- * backoff are left out. Priority 2 rotates: never-priced wants first, then the oldest `release_prices.checked_at`, so a
- * wantlist bigger than one day's budget is covered over several days instead of the same prefix every day. `?1` user, `?2` currency, `?3` now, `?4` limit, `?5` day (priority 2) or stale cutoff (4).
+ * backoff are left out. Priority 2 takes the wants whose price is missing or older than WANT_DUE_MS, never-priced first
+ * and then the oldest `release_prices.checked_at`, so a wantlist bigger than the budget is covered in rotation.
+ * `?1` user, `?2` currency, `?3` now, `?4` limit, `?5` due cutoff (priority 2) or stale cutoff (4).
  */
 function selectForUser(
 	db: D1Database,
 	phase: Phase,
 	user: PickedUser,
-	at: { now: string; day: string; staleBefore: string },
+	at: { now: string; day: string; staleBefore: string; wantDueBefore: string },
 	limit: number
 ) {
 	const who = [user.id, user.currency, at.now, limit] as const;
@@ -196,11 +212,11 @@ function selectForUser(
 				`SELECT w.release_id AS release_id, ${failCount('w.release_id')} FROM wants w
 				 LEFT JOIN release_prices rp ON rp.release_id = w.release_id AND rp.currency = ?2
 				 WHERE w.user_id = ?1
-				   AND NOT EXISTS (SELECT 1 FROM price_snapshots s WHERE s.release_id = w.release_id AND s.currency = ?2 AND s.day = ?5)
+				   AND (rp.checked_at IS NULL OR rp.checked_at < ?5)
 				   AND NOT ${backedOff('w.release_id')}
 				 ORDER BY rp.checked_at IS NOT NULL, rp.checked_at, w.release_id LIMIT ?4`
 			)
-			.bind(...who, at.day);
+			.bind(...who, at.wantDueBefore);
 	}
 	if (phase === 3) {
 		return db
@@ -414,7 +430,7 @@ function pruneStatements(db: D1Database, now: Date): D1PreparedStatement[] {
  * 1. One query picks up to USERS_PER_TICK users with possibly pending work, least recently served first.
  * 2. The budget is shared equally among them (the remainder to the first ones); a share a user does not use
  *    goes back to a pool that the users after it may spend.
- * 3. Each user is served in priority order (1 enrichment; on slow ticks, 2 daily want snapshots, 3 collection
+ * 3. Each user is served in priority order (1 enrichment; on slow ticks, 2 wanted prices older than 5 h, 3 collection
  *    releases never priced, 4 stale collection prices) with one bounded query per priority over its own rows.
  *    A selection that comes back short (fewer rows than the limit it was asked for) and was fully worked off
  *    marks that kind of work as done in job_state, so the user's holdings are not scanned again until the
@@ -453,7 +469,14 @@ export async function runTick(
 	const day = checkedAt.slice(0, 10);
 	const every = Math.min(60, Math.max(1, Math.floor(slowEvery) || SLOW_PHASE_EVERY_MINUTES));
 	const slow = (now.getUTCHours() * 60 + now.getUTCMinutes()) % every === 0;
-	const at = { now: checkedAt, day, staleBefore: new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString() };
+	const at = {
+		now: checkedAt,
+		day,
+		staleBefore: new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString(),
+		wantDueBefore: new Date(now.getTime() - WANT_DUE_MS).toISOString()
+	};
+	/** Where a want pass that found nothing (more) to do waits until its next look. */
+	const nextWantLook = new Date(now.getTime() + WANT_LOOK_MS).toISOString();
 	const writes = new Writes();
 	const failures = new Map<string, number>();
 	const fail = (code: string) => failures.set(code, (failures.get(code) ?? 0) + 1);
@@ -511,7 +534,7 @@ export async function runTick(
 			retryAt: user.retry_at,
 			authFailed: false
 		};
-		const was = { enrich: state.enrichDone, snap: state.snapDay, unpriced: state.unpricedDone, stale: state.staleDay };
+		const was = { enrich: state.enrichDone, unpriced: state.unpricedDone, stale: state.staleDay };
 		let newRetry: string | null = null;
 		writes.states.push(state);
 		let left = 0;
@@ -667,7 +690,7 @@ export async function runTick(
 				cutFrom = null;
 				if (from <= 1 && !state.enrichDone && (await runPhase(1))) state.enrichDone = true;
 				if (slow) {
-					if (from <= 2 && state.snapDay !== day && (await runPhase(2))) state.snapDay = day;
+					if (from <= 2 && state.snapDay <= checkedAt && (await runPhase(2))) state.snapDay = nextWantLook;
 					if (from <= 3 && !state.unpricedDone && (await runPhase(3))) state.unpricedDone = true;
 					if (from <= 4 && state.staleDay !== day && (await runPhase(4))) state.staleDay = day;
 				}
@@ -682,7 +705,6 @@ export async function runTick(
 			async finish() {
 				const becameDone =
 					(!was.enrich && state.enrichDone) ||
-					(was.snap !== day && state.snapDay === day) ||
 					(!was.unpriced && state.unpricedDone) ||
 					(was.stale !== day && state.staleDay === day);
 				const waiting = user.retry_at !== null && user.retry_at <= checkedAt; // due, or waiting for a slow tick

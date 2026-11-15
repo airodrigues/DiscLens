@@ -9,6 +9,8 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import { basePath } from '#lib/i18n.js';
+	import { isFresh } from '#lib/freshness.js';
+	import { startSync } from '#lib/sync-driver.svelte.js';
 	import { startInstallCapture } from '#lib/install-prompt.svelte.js';
 	import AppShell from '#lib/components/AppShell.svelte';
 	import { deLocalizeHref } from '#lib/paraglide/runtime.js';
@@ -40,6 +42,16 @@
 		}
 		void refreshLibraryIfStale(id);
 		void cacheDigPage();
+	});
+
+	// Discogs data may not be shown once it is more than six hours old: a signed-in user whose last sync is older
+	// (or missing) gets one automatic sync per page load, only while online. The tried flag is not reactive on purpose:
+	// the data reload that follows a finished sync must not start another run.
+	let autoTried = false;
+	$effect(() => {
+		if (!data.user || autoTried) return;
+		autoTried = true;
+		if (navigator.onLine && !isFresh(data.lastSyncAt)) void startSync({ auto: true });
 	});
 
 	// '/disclens/en/dashboard' -> 'dashboard'

@@ -362,7 +362,7 @@
 					</div>
 				</div>
 				<p data-testid="offline-price" class="m-0 border-y border-line py-3.5 text-[15px] text-muted">
-					{m.dig_offline_price()}
+					{m.fresh_offline_price()}
 				</p>
 				<DiscogsAttribution href={releaseUrl(localMain.id)} class="-mt-2 self-start" />
 			</section>

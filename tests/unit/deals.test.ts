@@ -78,7 +78,8 @@ function want(id: number, title: string): WantItem {
 		thumb: null,
 		dateAdded: '2026-01-01',
 		lowestPrice: 10,
-		numForSale: 1
+		numForSale: 1,
+		priceCheckedAt: '2026-01-01T00:00:00.000Z'
 	};
 }
 

@@ -124,7 +124,7 @@ export async function getDashboardFacets(
 		s.months,
 		s.artists,
 		s.labels,
-		db.prepare('SELECT minimum, median, maximum FROM collection_value WHERE user_id = ?').bind(userId),
+		db.prepare('SELECT minimum, median, maximum, fetched_at AS fetchedAt FROM collection_value WHERE user_id = ?').bind(userId),
 		db.prepare('SELECT badge_genre, badge_count, badge_total, badge_styles, badge_seen_genre, badge_at, last_sync_at FROM users WHERE id = ?').bind(userId)
 	]);
 	const t = totals.results[0] as { total: number; unknown_year: number; unknown_country: number; unknown_genre: number };

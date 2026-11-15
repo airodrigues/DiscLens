@@ -32,7 +32,7 @@
 		<ul class="m-0 flex list-none flex-col border-t border-line p-0" data-testid="wants-by-price">
 			{#each data.wants as w (w.id)}
 				<li data-testid="release-item">
-					<ReleaseRow release={w} price={w.lowestPrice} numForSale={w.numForSale} currency={data.currency} />
+					<ReleaseRow release={w} price={w.lowestPrice} numForSale={w.numForSale} priceCheckedAt={w.priceCheckedAt} currency={data.currency} />
 				</li>
 			{/each}
 		</ul>
@@ -49,6 +49,7 @@
 					<ReleaseRow
 						release={d.want}
 						price={d.want.lowestPrice}
+						priceCheckedAt={d.want.priceCheckedAt}
 						currency={data.currency}
 						tag={reasonLabel(d)}
 					/>

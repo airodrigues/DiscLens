@@ -1,3 +1,4 @@
+import { isFresh } from '../freshness';
 import { HISTORY_DAYS, hasEnoughHistory, rankDeals, shiftDay, WINDOW_DAYS, type DealCandidate } from '../deals';
 import type { Deal, User, WantItem } from '../types';
 import { getWants, getWantsByIds } from './db/library';
@@ -13,6 +14,8 @@ interface InputsRow {
 	recent_sum: number | null;
 	earlier_n: number;
 	earlier_min: number | null;
+	/** When the want's current price was last checked (null = never). */
+	checked_at: string | null;
 }
 
 /**
@@ -31,10 +34,12 @@ const INPUTS_SQL = `SELECT s.release_id AS release_id, MIN(r.title) AS title, CO
 		SUM(CASE WHEN s.day < ?3 AND s.day >= ?5 AND s.lowest_price IS NOT NULL THEN 1 ELSE 0 END) AS recent_n,
 		SUM(CASE WHEN s.day < ?3 AND s.day >= ?5 THEN s.lowest_price END) AS recent_sum,
 		SUM(CASE WHEN s.day < ?3 AND s.lowest_price IS NOT NULL THEN 1 ELSE 0 END) AS earlier_n,
-		MIN(CASE WHEN s.day < ?3 THEN s.lowest_price END) AS earlier_min
+		MIN(CASE WHEN s.day < ?3 THEN s.lowest_price END) AS earlier_min,
+		MAX(p.checked_at) AS checked_at
 	FROM wants w
 	JOIN price_snapshots s ON s.release_id = w.release_id AND s.currency = ?2 AND s.day >= ?4
 	JOIN releases r ON r.id = w.release_id
+	LEFT JOIN release_prices p ON p.release_id = w.release_id AND p.currency = ?2
 	WHERE w.user_id = ?1
 	GROUP BY s.release_id
 	ORDER BY MAX(w.date_added) DESC, s.release_id`;
@@ -66,7 +71,8 @@ export interface LoadedDeals {
 }
 
 /**
- * The deals of `today` ('YYYY-MM-DD', UTC) for the user's wantlist. One D1 round trip for the count and the
+ * The deals of `today` ('YYYY-MM-DD', UTC) for the user's wantlist, limited to wants whose price was checked within
+ * six hours of `nowMs`. One D1 round trip for the count and the
  * aggregate, and one more only when there are wants to show (the deals themselves, or the whole wantlist while
  * history is still being collected).
  */
@@ -74,15 +80,19 @@ export async function loadDeals(
 	db: D1Database,
 	user: Pick<User, 'id' | 'currency'>,
 	today: string,
-	limit = Infinity
+	limit = Infinity,
+	nowMs: number = Date.now()
 ): Promise<LoadedDeals> {
 	const [counted, aggregated] = await db.batch([
 		db.prepare('SELECT COUNT(*) AS n FROM wants WHERE user_id = ?').bind(user.id),
 		db.prepare(INPUTS_SQL).bind(user.id, user.currency, today, shiftDay(today, -HISTORY_DAYS), shiftDay(today, -WINDOW_DAYS))
 	]);
 	const wantCount = (counted.results[0] as { n: number } | undefined)?.n ?? 0;
-	const candidates = (aggregated.results as unknown as InputsRow[]).map(toCandidate);
-	const ranked = rankDeals(candidates);
+	const rows = aggregated.results as unknown as InputsRow[];
+	const candidates = rows.map(toCandidate);
+	// Only a deal whose current price was checked within six hours may be shown or counted.
+	const freshIds = new Set(rows.filter((r) => isFresh(r.checked_at, nowMs)).map((r) => r.release_id));
+	const ranked = rankDeals(candidates).filter((d) => freshIds.has(d.id));
 	const enoughHistory = hasEnoughHistory(candidates);
 	if (ranked.length === 0 && wantCount > 0 && !enoughHistory) {
 		return { wantCount, deals: [], dealCount: 0, enoughHistory, collectingWants: await getWants(db, user.id, user.currency) };

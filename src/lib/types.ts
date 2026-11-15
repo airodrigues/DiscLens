@@ -27,6 +27,8 @@ export interface WantItem extends ReleaseSummary {
 	dateAdded: string;
 	lowestPrice: number | null;
 	numForSale: number | null;
+	/** When the price above was last checked (ISO); null = never. Shown only while fresh (src/lib/freshness.ts). */
+	priceCheckedAt: string | null;
 }
 
 /** day = 'YYYY-MM-DD' (UTC) */
@@ -67,6 +69,8 @@ export interface CollectionValue {
 	minimum: string;
 	median: string;
 	maximum: string;
+	/** When Discogs was last asked for the value (ISO). Shown only while fresh. */
+	fetchedAt: string;
 }
 
 export interface User {

@@ -322,7 +322,7 @@ export async function commitWantsPage(
 export async function commitValue(
 	db: D1Database,
 	userId: number,
-	v: CollectionValue,
+	v: Omit<CollectionValue, 'fetchedAt'>,
 	now: string,
 	lock: string
 ): Promise<boolean> {

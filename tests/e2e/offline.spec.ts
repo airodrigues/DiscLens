@@ -170,7 +170,7 @@ test.describe('installable app and offline Garimpo (seed user 1)', () => {
 			'Sem conexão. Mostrando só o que está na sua coleção e wantlist.'
 		);
 		await expect(page.getByTestId('main-result')).toContainText('Golden Orchestra');
-		await expect(page.getByTestId('offline-price')).toHaveText('Sem conexão — preço indisponível.');
+		await expect(page.getByTestId('offline-price')).toHaveText('Preço disponível só com internet.');
 		await expect(page.getByTestId('main-price')).toHaveCount(0);
 		// Offline attribution: the main result and every other row link to the release on Discogs.
 		await expect(page.getByTestId('main-result').locator('a[href*="/release/"]')).toHaveCount(1);
@@ -238,7 +238,7 @@ test.describe('installable app and offline Garimpo (seed user 1)', () => {
 		await expect(page.getByTestId('offline-notice')).toContainText(
 			"Offline. Showing only what's in your collection and wantlist."
 		);
-		await expect(page.getByTestId('offline-price')).toHaveText('Offline — price unavailable.');
+		await expect(page.getByTestId('offline-price')).toHaveText('Price available online only.');
 		await context.setOffline(false);
 	});
 });

@@ -79,6 +79,7 @@ describe('full sync against the fixtures', () => {
 		expect((await getShell(db, user.id)).counts).toEqual({ collection: 150, wants: 12 });
 		expect(await getFolders(db, user.id)).toHaveLength(2);
 		expect(await getCollectionValue(db, user.id)).toEqual({
+			fetchedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
 			minimum: 'R$ 1.200,00',
 			median: 'R$ 3.400,00',
 			maximum: 'R$ 9.800,00'

@@ -6,129 +6,35 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale, localizeHref, locales } from '#lib/paraglide/runtime.js';
 	import { onMount } from 'svelte';
-	import { invalidateAll, replaceState } from '$app/navigation';
+	import { replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Button from '#lib/components/Button.svelte';
 	import InstallHint from '#lib/components/InstallHint.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
 	import { intlLocale } from '#lib/format.js';
-	import { clearOfflineData, refreshLibrary } from '#lib/offline/client.js';
+	import { clearOfflineData } from '#lib/offline/client.js';
+	import { startSync, stopSync, syncState } from '#lib/sync-driver.svelte.js';
 	import { relativeTime } from '#lib/time.js';
 
 	let { data } = $props();
 
-	interface Progress {
-		phase: 'folders' | 'collection' | 'wants' | 'value' | 'done';
-		page: number;
-		pages: number | null;
-		error: string | null;
-	}
-
-	let running = $state(false);
-	let started = $state(false);
-	let noToken = $state(false);
-	let progress = $state<Progress | null>(null);
-	let errorCode = $state<string | null>(null);
-	// Page counts learnt during the run, for the overall bar (calls done / calls expected).
-	let collectionPages = $state<number | null>(null);
-	let wantsPages = $state<number | null>(null);
-	let barMax = $state(0);
+	// Set when this page starts (or retries) a run; an automatic run from the layout also shows here while it runs
+	// or when it ended in an error.
+	let startedHere = $state(false);
 	// The server-rendered button has no handler until hydration; keep it disabled until mounted.
 	let mounted = $state(false);
 
-	const BUSY_WAIT_MS = 1000;
-	const BUSY_TRIES = 30;
-	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	const running = $derived(syncState.status === 'running');
+	const noToken = $derived(syncState.noToken);
+	const progress = $derived(syncState.progress);
+	const errorCode = $derived(syncState.errorCode);
+	const barMax = $derived(syncState.barMax);
+	const started = $derived((startedHere && !noToken) || running || syncState.status === 'error');
 
-	// Aborted when the user logs out, deletes the account or leaves the page: the loop then stops and ignores any
-	// answer (a 401 caused by our own logout must never navigate to ?auth=expired).
-	let syncAbort: AbortController | undefined;
-	function stopSync() {
-		syncAbort?.abort();
-	}
-
-	function record(p: Progress) {
-		progress = p;
-		if (p.phase === 'collection' && p.pages !== null) collectionPages = p.pages;
-		if (p.phase === 'wants' && p.pages !== null) wantsPages = p.pages;
-		if (p.phase === 'wants' && collectionPages === null) collectionPages = 1;
-		// Completed calls: folders 1, collection pages, wants pages, value 1. Unknown counts count as 1 page.
-		const c = collectionPages ?? 1;
-		const w = wantsPages ?? 1;
-		const total = 1 + c + w + 1;
-		const done =
-			p.phase === 'folders'
-				? 0
-				: p.phase === 'collection'
-					? 1 + (p.page - 1)
-					: p.phase === 'wants'
-						? 1 + c + (p.page - 1)
-						: p.phase === 'value'
-							? 1 + c + w
-							: total;
-		barMax = Math.max(barMax, Math.round((done / total) * 100));
-	}
-
-	async function runSync() {
-		syncAbort?.abort();
-		const abort = (syncAbort = new AbortController());
-		const stopped = () => abort.signal.aborted;
-		running = true;
-		started = true;
-		if (!errorCode) {
-			// A fresh run starts the bar over; a retry after an error keeps going from where it was.
-			progress = null;
-			collectionPages = null;
-			wantsPages = null;
-			barMax = 0;
-		}
-		errorCode = null;
-		noToken = false;
-		let busyTries = 0;
-		try {
-			for (;;) {
-				const res = await fetch(resolve('/api/sync/step'), { method: 'POST', signal: abort.signal });
-				if (stopped()) return;
-				if (res.status === 401) {
-					window.location.assign(`${href('/')}?auth=expired`);
-					return;
-				}
-				if (res.status === 409) {
-					const body = (await res.json().catch(() => ({}))) as { error?: string };
-					if (stopped()) return;
-					if (body.error === 'no_token') {
-						noToken = true;
-						started = false;
-						return;
-					}
-					// busy: another step (another tab) is running; wait and ask again.
-					if (++busyTries > BUSY_TRIES) throw new Error('busy');
-					await sleep(BUSY_WAIT_MS);
-					if (stopped()) return;
-					continue;
-				}
-				if (!res.ok) throw new Error(String(res.status));
-				const p = (await res.json()) as Progress;
-				if (stopped()) return;
-				record(p);
-				if (p.error) {
-					errorCode = p.error;
-					return;
-				}
-				if (p.phase === 'done') {
-					// The sync is complete; failing to refresh the page data must not look like a sync error.
-					await invalidateAll().catch(() => {});
-					// Garimpo's offline copy follows every completed sync.
-					await refreshLibrary();
-					return;
-				}
-			}
-		} catch {
-			if (!stopped()) errorCode = 'unknown';
-		} finally {
-			if (syncAbort === abort) running = false;
-		}
+	function runSync() {
+		startedHere = true;
+		return startSync({ auto: false });
 	}
 
 	onMount(() => {
@@ -139,7 +45,6 @@
 			replaceState(url, {});
 			void runSync();
 		}
-		return stopSync;
 	});
 
 	const statusText = $derived.by(() => {

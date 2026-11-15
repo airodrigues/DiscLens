@@ -35,6 +35,7 @@ interface WantRow extends ReleaseRow {
 	date_added: string;
 	lowest_price: number | null;
 	num_for_sale: number | null;
+	checked_at: string | null;
 }
 
 const RELEASE_COLS =
@@ -130,13 +131,13 @@ export async function getCollection(
 	return toCollectionPage(await db.batch(collectionStatements(db, userId, f)));
 }
 
-const WANT_SELECT = `SELECT ${RELEASE_COLS}, w.date_added, p.lowest_price, p.num_for_sale
+const WANT_SELECT = `SELECT ${RELEASE_COLS}, w.date_added, p.lowest_price, p.num_for_sale, p.checked_at
 	FROM wants w
 	JOIN releases r ON r.id = w.release_id
 	LEFT JOIN release_prices p ON p.release_id = r.id AND p.currency = ?1`;
 
 function toWantItem(r: WantRow): WantItem {
-	return { ...toRelease(r), dateAdded: r.date_added, lowestPrice: r.lowest_price, numForSale: r.num_for_sale };
+	return { ...toRelease(r), dateAdded: r.date_added, lowestPrice: r.lowest_price, numForSale: r.num_for_sale, priceCheckedAt: r.checked_at };
 }
 
 /** Wantlist, newest first, with current price/copies for `currency` (null when unknown). */
@@ -171,7 +172,7 @@ export async function getFolders(db: D1Database, userId: number): Promise<Folder
 
 export async function getCollectionValue(db: D1Database, userId: number): Promise<CollectionValue | null> {
 	return db
-		.prepare('SELECT minimum, median, maximum FROM collection_value WHERE user_id = ?')
+		.prepare('SELECT minimum, median, maximum, fetched_at AS fetchedAt FROM collection_value WHERE user_id = ?')
 		.bind(userId)
 		.first<CollectionValue>();
 }

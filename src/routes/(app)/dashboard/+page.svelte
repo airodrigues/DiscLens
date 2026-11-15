@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { href } from '#lib/i18n.js';
+	import { isFresh } from '#lib/freshness.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
 	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
@@ -56,7 +57,9 @@
 	>
 		<div class="min-w-0 py-5 sm:col-span-2">
 			<div><MonoLabel>{m.dash_value_label()}</MonoLabel></div>
-			{#if data.value}
+			{#if data.value && !isFresh(data.value.fetchedAt)}
+				<div data-testid="value-updating" class="mt-2 text-[14px] text-muted">{m.fresh_updating()}</div>
+			{:else if data.value}
 				<div class="mt-2 text-[40px] font-extrabold tracking-[-0.02em]">{data.value.median}</div>
 				<div aria-hidden="true" class="relative mt-[18px] h-0.5 bg-bar">
 					<span class="absolute -top-[5px] left-[38%] h-3 w-3 rounded-full bg-accent"></span>
@@ -153,6 +156,7 @@
 							<ReleaseRow
 								release={d.want}
 								price={d.want.lowestPrice}
+								priceCheckedAt={d.want.priceCheckedAt}
 								currency={data.currency}
 								tag={reasonLabel(d)}
 							/>
