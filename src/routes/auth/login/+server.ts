@@ -13,5 +13,6 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
 		console.error(authFailureLine('login', err));
 		redirect(303, `${href('/')}?auth=error`);
 	}
-	redirect(303, target);
+	// The real flow leaves the app for Discogs' authorize page; no other outside address is allowed.
+	redirect(303, target, { external: ['https://www.discogs.com', 'https://discogs.com'] });
 };
