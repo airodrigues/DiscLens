@@ -3,6 +3,7 @@ import { redirect } from '@sveltejs/kit';
 import { sequence, type Handle } from '@sveltejs/kit/hooks';
 import { basePath } from '#lib/i18n.js';
 import { paraglideMiddleware } from '#lib/paraglide/server.js';
+import { LOCALE_COOKIE } from '#lib/locale-cookie.js';
 import { getUserById } from './lib/server/db/users';
 import { readSession } from './lib/server/session';
 
@@ -23,7 +24,7 @@ const firstVisitHandle: Handle = ({ event, resolve }) => {
 	if (
 		event.request.method === 'GET' &&
 		event.url.pathname.replace(/\/$/, '') === basePath() &&
-		!event.cookies.get('PARAGLIDE_LOCALE')
+		!event.cookies.get(LOCALE_COOKIE)
 	) {
 		const first = event.request.headers.get('accept-language')?.split(',')[0]?.trim().toLowerCase() ?? '';
 		if (first.startsWith('en')) redirect(307, `${basePath()}/en`);

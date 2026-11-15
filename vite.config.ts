@@ -12,7 +12,9 @@ export default defineConfig({
 			project: './project.inlang',
 			outdir: './src/lib/paraglide',
 			emitTsDeclarations: true,
-			strategy: ['url', 'cookie', 'baseLocale'],
+			// The URL decides the language. No Paraglide cookie: its path is fixed to `/`; the preference cookie
+			// (dl_locale, Path=/disclens) is written by switchLocale() in src/lib/i18n.ts.
+			strategy: ['url', 'baseLocale'],
 			// pt has no prefix, en lives under /en; everything sits below the /disclens base path.
 			urlPatterns: [
 				{

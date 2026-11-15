@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { href } from '#lib/i18n.js';
+	import { href, switchLocale } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { getLocale, localizeHref, setLocale, locales } from '#lib/paraglide/runtime.js';
+	import { getLocale, localizeHref, locales } from '#lib/paraglide/runtime.js';
 	import { onMount } from 'svelte';
 	import { invalidateAll, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -194,7 +194,7 @@
 
 	function switchTo(event: MouseEvent, locale: (typeof locales)[number]) {
 		event.preventDefault();
-		setLocale(locale);
+		switchLocale(locale);
 	}
 
 	const section = 'flex flex-col gap-3 border-t border-line py-6';

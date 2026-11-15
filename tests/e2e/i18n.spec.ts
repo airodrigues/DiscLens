@@ -82,3 +82,17 @@ for (const [width, height] of [
 		});
 	});
 }
+
+test('switching language sets only dl_locale scoped to /disclens', async ({ page, context }) => {
+	await page.goto('/disclens/settings');
+	await expect(page.locator('html')).toHaveAttribute('data-hydrated', '');
+	await page.getByTestId('settings-language').getByRole('link', { name: 'en', exact: true }).click();
+	await expect(page).toHaveURL(/\/disclens\/en\/settings/);
+	const cookies = await context.cookies();
+	const locale = cookies.find((c) => c.name === 'dl_locale');
+	expect(locale?.value).toBe('en');
+	expect(locale?.path).toBe('/disclens');
+	expect(locale?.sameSite).toBe('Lax');
+	expect(cookies.some((c) => c.name === 'PARAGLIDE_LOCALE')).toBe(false);
+	expect(cookies.filter((c) => c.path === '/')).toEqual([]);
+});

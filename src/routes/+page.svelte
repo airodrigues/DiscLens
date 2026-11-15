@@ -3,12 +3,12 @@
 	import Button from '#lib/components/Button.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 	import { m } from '#lib/paraglide/messages.js';
-	import { href } from '#lib/i18n.js';
-	import { getLocale, localizeHref, setLocale, locales } from '#lib/paraglide/runtime.js';
+	import { href, switchLocale } from '#lib/i18n.js';
+	import { getLocale, localizeHref, locales } from '#lib/paraglide/runtime.js';
 
 	function switchTo(event: MouseEvent, locale: (typeof locales)[number]) {
 		event.preventDefault();
-		setLocale(locale);
+		switchLocale(locale);
 	}
 
 	const authNotice = $derived(
