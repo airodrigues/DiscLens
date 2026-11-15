@@ -110,3 +110,21 @@ Todas as tarefas de implementação, os três checkpoints e a revisão do branch
 8. Testar a leitura de código de barras pela câmera no celular (precisa de HTTPS, só funciona publicado).
 
 E-mail de contato do produto, quando for exibido em algum lugar: `contact@toolcraftweb.com`. Os commits usam o e-mail pessoal do dono (decisão dele).
+
+## Próximo trabalho: redesenho do painel (pedido do dono em 2026-11-15)
+
+O dono testou com a conta real e achou que o painel "não pegou 100%". A direção A continua, mas ele quer o painel mais rico. Ainda NÃO foi desenhado nem implementado. Fluxo: primeiro mockup (artifact) para ele aprovar, depois plano curto, depois implementação por subagentes baratos.
+
+Pedidos dele, nas palavras dele:
+- Uma seção com mapa-múndi na tela inicial, pintando os países "de onde são as bandas da minha coleção": quanto mais, mais forte a cor; ao passar o mouse ou tocar no país, aparece o número.
+- Fundo cinza bem escuro em vez de preto.
+- Barras mais coloridas ("estão todas brancas").
+
+Pontos já levantados para o desenho:
+- A API do Discogs NÃO tem o país de origem do artista. O que existe é o país de prensagem do disco (`releases.country`, preenchido pela tarefa agendada). Pergunta feita ao dono, aguardando resposta: (recomendado) mapa por país de prensagem, com título honesto, agora; origem do artista exigiria outra fonte (MusicBrainz, gratuita, 1 consulta/segundo, casamento por nome nem sempre certo) e ficaria para depois.
+- O Discogs usa nomes como "UK", "US", "Europe", "USSR", "Yugoslavia": é preciso uma tabela nome → código ISO e uma lista ao lado do mapa para o que não é um país atual (Europe, Worldwide, países extintos) e para leitura sem depender de cor ou de toque.
+- Mapa em SVG próprio, sem biblioteca: contornos simplificados do Natural Earth (domínio público) gerados uma vez em arquivo estático; escala de uma cor só (do destaque), com o número no toque/hover e foco por teclado.
+- Mudar o fundo e colorir as barras altera os tokens visuais da seção "Regras que valem para toda tarefa" e o arquivo de constraints: definir a paleta nova no mockup (fundo cinza escuro, linhas, 6–8 cores de série com contraste conferido) e só depois atualizar tokens, telas e capturas. Vale para o app inteiro, não só o painel.
+- No teste local (`npm run dev:real`) a tarefa agendada não roda sozinha; sem ela os países ficam vazios. Para preencher: `npm run cron:dev` em outro terminal.
+
+Pendente do teste real do dono: ele ainda não disse se a sincronização terminou bem e se o preço no Garimpo veio na moeda do perfil. Perguntar. Falta também um teste automático para o redirecionamento externo do login (commit 73cd48e).
