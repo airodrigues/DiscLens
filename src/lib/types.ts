@@ -36,6 +36,27 @@ export interface PricePoint {
 	numForSale: number;
 }
 
+/**
+ * What the deal rule needs to know about one wanted release, summed up from its daily price snapshots (the last 60
+ * days, one currency) by a single SQL aggregate. "Earlier" means a day before today.
+ */
+export interface DealInputs {
+	/** Number of snapshots in the window (any day, any price). */
+	points: number;
+	/** Today's lowest price; null when there is no snapshot for today or it has no price. */
+	todayPrice: number | null;
+	/** Today's copies for sale; null when there is no snapshot for today. */
+	todayCopies: number | null;
+	/** Copies for sale in the most recent earlier snapshot; null when there is none. */
+	previousCopies: number | null;
+	/** Earlier priced snapshots of the last 30 days: how many and their sum. */
+	recentCount: number;
+	recentSum: number;
+	/** All earlier priced snapshots: how many and the lowest price. */
+	earlierCount: number;
+	earlierMin: number | null;
+}
+
 export interface Folder {
 	id: number;
 	name: string;

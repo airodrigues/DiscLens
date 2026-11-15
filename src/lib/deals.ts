@@ -1,11 +1,13 @@
-import type { Deal, PricePoint, WantItem } from './types';
+import type { Deal, DealInputs } from './types';
 
-export type { Deal };
+export type { Deal, DealInputs };
 export type DealReason = Deal['reason'];
 
 const MIN_DAYS = 7;
-const WINDOW_DAYS = 30;
 const DROP_THRESHOLD = 0.9;
+/** The "recent" window of the drop rule and the snapshot history loaded for it (the SQL aggregate uses both). */
+export const WINDOW_DAYS = 30;
+export const HISTORY_DAYS = 60;
 
 /** 'YYYY-MM-DD' shifted by `days` (UTC). */
 export function shiftDay(day: string, days: number): string {
@@ -15,41 +17,23 @@ export function shiftDay(day: string, days: number): string {
 }
 
 /**
- * Decides whether today's snapshot makes a wanted record a price opportunity.
- * Precedence: drop > back > lowest. `today` is 'YYYY-MM-DD' (UTC); points are
- * compared by their `day` string, in any order.
+ * Decides whether today's snapshot makes a wanted record a price opportunity, from the summarised history.
+ * Precedence: drop > back > lowest.
  */
-export function evaluateDeal(
-	history: PricePoint[],
-	today: string
-): { reason: DealReason; dropPct: number | null } | null {
-	const current = history.find((p) => p.day === today);
-	if (!current || current.lowestPrice === null) return null;
-	const price = current.lowestPrice;
+export function evaluateDeal(h: DealInputs): { reason: DealReason; dropPct: number | null } | null {
+	if (h.todayCopies === null || h.todayPrice === null) return null;
+	const price = h.todayPrice;
 
-	const earlier = history.filter((p) => p.day < today);
-	const windowStart = shiftDay(today, -WINDOW_DAYS);
-	const recentPrices = earlier
-		.filter((p) => p.day >= windowStart && p.lowestPrice !== null)
-		.map((p) => p.lowestPrice as number);
-
-	if (recentPrices.length >= MIN_DAYS) {
-		const average = recentPrices.reduce((sum, v) => sum + v, 0) / recentPrices.length;
+	if (h.recentCount >= MIN_DAYS) {
+		const average = h.recentSum / h.recentCount;
 		if (price <= average * DROP_THRESHOLD) {
 			return { reason: 'drop', dropPct: Math.round((1 - price / average) * 100) };
 		}
 	}
 
-	const previous = earlier.reduce<PricePoint | null>(
-		(latest, p) => (latest === null || p.day > latest.day ? p : latest),
-		null
-	);
-	if (previous && previous.numForSale === 0 && current.numForSale > 0) {
-		return { reason: 'back', dropPct: null };
-	}
+	if (h.previousCopies === 0 && h.todayCopies > 0) return { reason: 'back', dropPct: null };
 
-	const earlierPrices = earlier.filter((p) => p.lowestPrice !== null).map((p) => p.lowestPrice as number);
-	if (earlierPrices.length >= MIN_DAYS && earlierPrices.every((v) => price < v)) {
+	if (h.earlierCount >= MIN_DAYS && h.earlierMin !== null && price < h.earlierMin) {
 		return { reason: 'lowest', dropPct: null };
 	}
 	return null;
@@ -57,31 +41,38 @@ export function evaluateDeal(
 
 const REASON_ORDER: Record<DealReason, number> = { drop: 0, back: 1, lowest: 2 };
 
-/** Wants that are deals today: drops (largest first), then back, then lowest; ties by title. */
-export function findDeals(
-	wants: WantItem[],
-	histories: Map<number, PricePoint[]>,
-	today: string
-): Deal[] {
-	const deals: Deal[] = [];
-	for (const want of wants) {
-		const history = histories.get(want.id);
-		if (!history) continue;
-		const result = evaluateDeal(history, today);
-		if (result) deals.push({ want, reason: result.reason, dropPct: result.dropPct });
+/** A want with the summary of its snapshots; `title` is only the tie-break of the ranking. */
+export interface DealCandidate {
+	id: number;
+	title: string;
+	inputs: DealInputs;
+}
+export interface RankedDeal {
+	id: number;
+	reason: DealReason;
+	dropPct: number | null;
+}
+
+/** Candidates that are deals today: drops (largest first), then back, then lowest; ties by title. */
+export function rankDeals(candidates: DealCandidate[]): RankedDeal[] {
+	const ranked: Array<RankedDeal & { title: string }> = [];
+	for (const c of candidates) {
+		const result = evaluateDeal(c.inputs);
+		if (result) ranked.push({ id: c.id, title: c.title, reason: result.reason, dropPct: result.dropPct });
 	}
-	return deals.sort(
-		(a, b) =>
-			REASON_ORDER[a.reason] - REASON_ORDER[b.reason] ||
-			(b.dropPct ?? 0) - (a.dropPct ?? 0) ||
-			a.want.title.localeCompare(b.want.title)
-	);
+	return ranked
+		.sort(
+			(a, b) =>
+				REASON_ORDER[a.reason] - REASON_ORDER[b.reason] ||
+				(b.dropPct ?? 0) - (a.dropPct ?? 0) ||
+				a.title.localeCompare(b.title)
+		)
+		.map(({ id, reason, dropPct }) => ({ id, reason, dropPct }));
 }
 
 /** True when any release has at least 7 daily snapshots. */
-export function hasEnoughHistory(histories: Map<number, PricePoint[]>): boolean {
-	for (const points of histories.values()) if (points.length >= MIN_DAYS) return true;
-	return false;
+export function hasEnoughHistory(candidates: Array<{ inputs: DealInputs }>): boolean {
+	return candidates.some((c) => c.inputs.points >= MIN_DAYS);
 }
 
 export type DealsView = 'deals' | 'collecting' | 'none' | 'empty';

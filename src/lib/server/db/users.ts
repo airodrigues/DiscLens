@@ -14,14 +14,6 @@ export async function getUserById(db: D1Database, id: number): Promise<User | nu
 	};
 }
 
-export async function getLastSyncAt(db: D1Database, id: number): Promise<string | null> {
-	const row = await db
-		.prepare('SELECT last_sync_at FROM users WHERE id = ?')
-		.bind(id)
-		.first<{ last_sync_at: string | null }>();
-	return row?.last_sync_at ?? null;
-}
-
 /**
  * Insert or refresh a user after OAuth login. The encrypted token never leaves the server. A fresh token also
  * clears the user's scheduled-job state (auth_failed_at and the done flags).

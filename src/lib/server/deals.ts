@@ -1,22 +1,94 @@
-import { findDeals, hasEnoughHistory, shiftDay } from '../deals';
+import { HISTORY_DAYS, hasEnoughHistory, rankDeals, shiftDay, WINDOW_DAYS, type DealCandidate } from '../deals';
 import type { Deal, User, WantItem } from '../types';
-import { getWants } from './db/library';
-import { getPriceHistory } from './db/prices';
+import { getWants, getWantsByIds } from './db/library';
 
-const HISTORY_DAYS = 60;
+interface InputsRow {
+	release_id: number;
+	title: string;
+	points: number;
+	today_price: number | null;
+	today_copies: number | null;
+	prev_copies: number | null;
+	recent_n: number;
+	recent_sum: number | null;
+	earlier_n: number;
+	earlier_min: number | null;
+}
 
-/** The user's wantlist, its deals for `today` ('YYYY-MM-DD', UTC) and whether history is long enough to judge. */
+/**
+ * One aggregate over the snapshots of the user's wants, one row per want that has any snapshot in the window:
+ * exactly the numbers the deal rule needs (see DealInputs), so no snapshot row travels to the Worker. `?1` user,
+ * `?2` currency, `?3` today, `?4` first day of the history, `?5` first day of the 30-day average. The previous
+ * snapshot is one primary-key seek per release. Newest wants first, like the wantlist, so equal titles rank the
+ * same way they always did.
+ */
+const INPUTS_SQL = `SELECT s.release_id AS release_id, MIN(r.title) AS title, COUNT(*) AS points,
+		MAX(CASE WHEN s.day = ?3 THEN s.lowest_price END) AS today_price,
+		MAX(CASE WHEN s.day = ?3 THEN s.num_for_sale END) AS today_copies,
+		(SELECT p.num_for_sale FROM price_snapshots p
+		 WHERE p.release_id = s.release_id AND p.currency = ?2 AND p.day < ?3 AND p.day >= ?4
+		 ORDER BY p.day DESC LIMIT 1) AS prev_copies,
+		SUM(CASE WHEN s.day < ?3 AND s.day >= ?5 AND s.lowest_price IS NOT NULL THEN 1 ELSE 0 END) AS recent_n,
+		SUM(CASE WHEN s.day < ?3 AND s.day >= ?5 THEN s.lowest_price END) AS recent_sum,
+		SUM(CASE WHEN s.day < ?3 AND s.lowest_price IS NOT NULL THEN 1 ELSE 0 END) AS earlier_n,
+		MIN(CASE WHEN s.day < ?3 THEN s.lowest_price END) AS earlier_min
+	FROM wants w
+	JOIN price_snapshots s ON s.release_id = w.release_id AND s.currency = ?2 AND s.day >= ?4
+	JOIN releases r ON r.id = w.release_id
+	WHERE w.user_id = ?1
+	GROUP BY s.release_id
+	ORDER BY MAX(w.date_added) DESC, s.release_id`;
+
+const toCandidate = (r: InputsRow): DealCandidate => ({
+	id: r.release_id,
+	title: r.title,
+	inputs: {
+		points: r.points,
+		todayPrice: r.today_price,
+		todayCopies: r.today_copies,
+		previousCopies: r.prev_copies,
+		recentCount: r.recent_n,
+		recentSum: r.recent_sum ?? 0,
+		earlierCount: r.earlier_n,
+		earlierMin: r.earlier_min
+	}
+});
+
+export interface LoadedDeals {
+	wantCount: number;
+	/** The first `limit` deals (all by default), in ranking order, with their wants. */
+	deals: Deal[];
+	/** How many wants are deals today, whatever `limit` is. */
+	dealCount: number;
+	enoughHistory: boolean;
+	/** The whole wantlist, only when the page needs it: no deal and too little history to judge ("collecting"). */
+	collectingWants: WantItem[];
+}
+
+/**
+ * The deals of `today` ('YYYY-MM-DD', UTC) for the user's wantlist. One D1 round trip for the count and the
+ * aggregate, and one more only when there are wants to show (the deals themselves, or the whole wantlist while
+ * history is still being collected).
+ */
 export async function loadDeals(
 	db: D1Database,
 	user: Pick<User, 'id' | 'currency'>,
-	today: string
-): Promise<{ wants: WantItem[]; deals: Deal[]; enoughHistory: boolean }> {
-	const wants = await getWants(db, user.id, user.currency);
-	const histories = await getPriceHistory(
-		db,
-		wants.map((w) => w.id),
-		user.currency,
-		shiftDay(today, -HISTORY_DAYS)
-	);
-	return { wants, deals: findDeals(wants, histories, today), enoughHistory: hasEnoughHistory(histories) };
+	today: string,
+	limit = Infinity
+): Promise<LoadedDeals> {
+	const [counted, aggregated] = await db.batch([
+		db.prepare('SELECT COUNT(*) AS n FROM wants WHERE user_id = ?').bind(user.id),
+		db.prepare(INPUTS_SQL).bind(user.id, user.currency, today, shiftDay(today, -HISTORY_DAYS), shiftDay(today, -WINDOW_DAYS))
+	]);
+	const wantCount = (counted.results[0] as { n: number } | undefined)?.n ?? 0;
+	const candidates = (aggregated.results as unknown as InputsRow[]).map(toCandidate);
+	const ranked = rankDeals(candidates);
+	const enoughHistory = hasEnoughHistory(candidates);
+	if (ranked.length === 0 && wantCount > 0 && !enoughHistory) {
+		return { wantCount, deals: [], dealCount: 0, enoughHistory, collectingWants: await getWants(db, user.id, user.currency) };
+	}
+	const shown = ranked.slice(0, limit);
+	const wants = new Map((await getWantsByIds(db, user.id, user.currency, shown.map((d) => d.id))).map((w) => [w.id, w]));
+	const deals = shown.map((d) => ({ want: wants.get(d.id)!, reason: d.reason, dropPct: d.dropPct }));
+	return { wantCount, deals, dealCount: ranked.length, enoughHistory, collectingWants: [] };
 }

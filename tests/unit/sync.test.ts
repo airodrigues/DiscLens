@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getCollection, getCounts, getFolders, getCollectionValue, getWants } from '../../src/lib/server/db/library';
+import { getCollection, getShell, getFolders, getCollectionValue, getWants } from '../../src/lib/server/db/library';
 import { getSyncState } from '../../src/lib/server/db/sync';
 import { upsertUser } from '../../src/lib/server/db/users';
 import {
@@ -76,7 +76,7 @@ describe('full sync against the fixtures', () => {
 			'done:1/null'
 		]);
 		expect(steps.every((s) => s.error === null)).toBe(true);
-		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect((await getShell(db, user.id)).counts).toEqual({ collection: 150, wants: 12 });
 		expect(await getFolders(db, user.id)).toHaveLength(2);
 		expect(await getCollectionValue(db, user.id)).toEqual({
 			minimum: 'R$ 1.200,00',
@@ -193,12 +193,12 @@ describe('errors and resuming', () => {
 		const failed = first.at(-1)!;
 		expect(failed).toEqual({ phase: 'collection', page: 2, pages: 2, error: 'discogs_unavailable' });
 		expect(JSON.stringify(failed)).not.toContain('secret-text');
-		expect(await getCounts(db, user.id)).toMatchObject({ collection: 100 });
+		expect((await getShell(db, user.id)).counts).toMatchObject({ collection: 100 });
 		expect(await getSyncState(db, user.id)).toMatchObject({ phase: 'collection', page: 2, error: 'discogs_unavailable' });
 		const rest = await syncToDone(client);
 		expect(rest[0]).toMatchObject({ phase: 'wants', error: null }); // page 2 retried and passed
 		expect(rest.at(-1)).toMatchObject({ phase: 'done', error: null });
-		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect((await getShell(db, user.id)).counts).toEqual({ collection: 150, wants: 12 });
 	});
 
 	it.each([
@@ -287,7 +287,7 @@ describe('validation before any write', () => {
 		});
 		const steps = await syncToDone(client);
 		expect(steps.at(-1)).toMatchObject({ phase: 'collection', page: 1, error: 'unknown' });
-		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect((await getShell(db, user.id)).counts).toEqual({ collection: 150, wants: 12 });
 		expect(await seenZero()).toBe(0);
 	});
 
@@ -300,7 +300,7 @@ describe('validation before any write', () => {
 		});
 		const steps = await syncToDone(client);
 		expect(steps.at(-1)).toMatchObject({ phase: 'wants', page: 1, error: 'unknown' });
-		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect((await getShell(db, user.id)).counts).toEqual({ collection: 150, wants: 12 });
 		expect(await seenZero()).toBe(0);
 	});
 
@@ -312,7 +312,7 @@ describe('validation before any write', () => {
 		});
 		const steps = await syncToDone(client);
 		expect(steps.at(-1)).toMatchObject({ phase: 'collection', page: 1, error: 'unknown' });
-		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect((await getShell(db, user.id)).counts).toEqual({ collection: 150, wants: 12 });
 		expect(await seenZero()).toBe(0);
 		expect(await n("SELECT COUNT(*) AS n FROM releases WHERE title = 'Untouched'")).toBe(100);
 	});
@@ -323,7 +323,7 @@ describe('validation before any write', () => {
 		});
 		const steps = await syncToDone(client);
 		expect(steps.at(-1)).toMatchObject({ phase: 'wants', error: 'unknown' });
-		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect((await getShell(db, user.id)).counts).toEqual({ collection: 150, wants: 12 });
 	});
 
 	it('a genuinely empty collection (items 0) removes every collection row', async () => {
@@ -335,7 +335,7 @@ describe('validation before any write', () => {
 		});
 		const steps = await syncToDone(client);
 		expect(steps.at(-1)!.phase).toBe('done');
-		expect(await getCounts(db, user.id)).toEqual({ collection: 0, wants: 12 });
+		expect((await getShell(db, user.id)).counts).toEqual({ collection: 0, wants: 12 });
 	});
 });
 
@@ -356,7 +356,7 @@ describe('sweep guard', () => {
 		});
 		const steps = await syncToDone(client);
 		expect(steps.at(-1)!.phase).toBe('done');
-		expect(await getCounts(db, user.id)).toEqual({ collection: 150, wants: 12 });
+		expect((await getShell(db, user.id)).counts).toEqual({ collection: 150, wants: 12 });
 	});
 
 	it('an interrupted wants phase deletes nothing; the sweep happens when its last page lands', async () => {

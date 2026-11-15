@@ -1,0 +1,167 @@
+import { env } from 'cloudflare:workers';
+import { beforeAll, describe, expect, it } from 'vitest';
+import seed from '../../seed/dev.sql?raw';
+import { loadDeals } from '../../src/lib/server/deals';
+import { countingDb } from './counting-db';
+import { migrate } from './helpers';
+import { referenceLoadDeals } from './reference-deals';
+
+const db = env.DB;
+const today = new Date().toISOString().slice(0, 10);
+
+function statements(sql: string): string[] {
+	return sql
+		.replaceAll('\r', '')
+		.split(/;[ \t]*\n/)
+		.map((s) =>
+			s
+				.split('\n')
+				.filter((l) => !l.trim().startsWith('--'))
+				.join('\n')
+				.trim()
+		)
+		.filter(Boolean);
+}
+
+/** A crafted user (id 9, BRL) whose wants cover every branch and boundary of the rule. */
+async function craft() {
+	const out: D1PreparedStatement[] = [
+		db.prepare("INSERT INTO users (id, username, currency, created_at) VALUES (9, 'crafted', 'BRL', '2026-01-01')")
+	];
+	const rel = (id: number, title: string) => {
+		out.push(
+			db
+				.prepare("INSERT INTO releases (id, title, artist, format, format_text, genres, styles, search_text) VALUES (?, ?, 'A', 'LP', 'LP', '[]', '[]', ?)")
+				.bind(id, title, title.toLowerCase()),
+			db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (9, ?, ?)").bind(id, `2026-01-${String(1 + (id % 20)).padStart(2, '0')}T00:00:00Z`)
+		);
+	};
+	/** `days` is the number of days ago, price/copies per day; null price allowed. */
+	const snap = (id: number, daysAgo: number, price: number | null, copies: number) =>
+		out.push(
+			db
+				.prepare("INSERT INTO price_snapshots (release_id, currency, day, lowest_price, num_for_sale) VALUES (?, 'BRL', date('now', ?), ?, ?)")
+				.bind(id, `-${daysAgo} days`, price, copies)
+		);
+	const run = (id: number, from: number, n: number, price: number | null, copies = 5) => {
+		for (let d = from; d < from + n; d++) snap(id, d, price, copies);
+	};
+	rel(9001, 'Drop');
+	run(9001, 1, 10, 100);
+	snap(9001, 0, 85, 5);
+	rel(9002, 'Back in stock');
+	snap(9002, 1, null, 0);
+	snap(9002, 0, 100, 2);
+	rel(9003, 'Lowest only');
+	run(9003, 31, 8, 100); // outside the 30-day window: no drop, but 8 earlier prices
+	snap(9003, 0, 95, 5);
+	rel(9004, 'Exactly at threshold');
+	run(9004, 1, 10, 100);
+	snap(9004, 0, 90, 5);
+	rel(9005, 'Today without price');
+	run(9005, 1, 10, 100);
+	snap(9005, 0, null, 0);
+	rel(9006, 'No snapshot today');
+	run(9006, 1, 10, 100);
+	rel(9007, 'Short history');
+	run(9007, 1, 6, 100);
+	snap(9007, 0, 10, 5);
+	rel(9008, 'Tie');
+	run(9008, 1, 8, 50);
+	snap(9008, 0, 40, 5);
+	rel(9009, 'Tie');
+	run(9009, 1, 8, 50);
+	snap(9009, 0, 40, 5);
+	rel(9010, 'Float average');
+	for (let d = 1; d <= 9; d++) snap(9010, d, 33.33 + d * 0.17, 5);
+	snap(9010, 0, 24.5, 5);
+	rel(9011, 'Back after long gap');
+	snap(9011, 45, null, 0);
+	snap(9011, 0, 80, 1);
+	rel(9012, 'Old snapshot beyond history');
+	snap(9012, 70, 10, 5);
+	snap(9012, 0, 10, 5);
+	rel(9013, 'Null earlier prices');
+	run(9013, 1, 6, 100);
+	run(9013, 7, 4, null, 0);
+	snap(9013, 0, 50, 5);
+	rel(9014, 'No snapshots at all');
+	await db.batch(out);
+}
+
+beforeAll(async () => {
+	await migrate(db);
+	await db.batch(statements(seed).map((s) => db.prepare(s)));
+	await craft();
+});
+
+const shape = (r: { deals: Array<{ want: { id: number }; reason: string; dropPct: number | null }> }) =>
+	r.deals.map((d) => [d.want.id, d.reason, d.dropPct]);
+
+describe('loadDeals: the SQL aggregate gives the same answers as the old JS path', () => {
+	for (const id of [1, 3, 9]) {
+		it(`user ${id}: deals (order included), want count and history verdict are unchanged`, async () => {
+			const user = { id, currency: id === 1 ? 'BRL' : id === 3 ? 'USD' : 'BRL' };
+			const old = await referenceLoadDeals(db, user, today);
+			const now = await loadDeals(db, user, today);
+			expect(shape(now)).toEqual(shape(old));
+			expect(now.deals.map((d) => d.want)).toEqual(old.deals.map((d) => d.want));
+			expect(now.wantCount).toBe(old.wants.length);
+			expect(now.enoughHistory).toBe(old.enoughHistory);
+			expect(now.dealCount).toBe(old.deals.length);
+			const collecting = old.deals.length === 0 && old.wants.length > 0 && !old.enoughHistory;
+			expect(now.collectingWants).toEqual(collecting ? old.wants : []);
+		});
+	}
+
+	it('the crafted user exercises every reason and the boundary cases', async () => {
+		const now = await loadDeals(db, { id: 9, currency: 'BRL' }, today);
+		const byId = Object.fromEntries(shape(now).map(([id, reason, pct]) => [id, [reason, pct]]));
+		expect(byId[9001]).toEqual(['drop', 15]);
+		expect(byId[9004]).toEqual(['drop', 10]); // exactly average x 0.9 counts
+		expect(byId[9002]).toEqual(['back', null]);
+		expect(byId[9003]).toEqual(['lowest', null]);
+		expect(byId[9005]).toBeUndefined();
+		expect(byId[9006]).toBeUndefined();
+		expect(byId[9007]).toBeUndefined();
+		expect(byId[9011]).toEqual(['back', null]);
+		expect(byId[9013]).toBeUndefined();
+		expect(now.deals.length).toBeGreaterThanOrEqual(6);
+	});
+
+	it('the dashboard preview (limit 4) is the first four of the same ranking, and still reports the full count', async () => {
+		const user = { id: 9, currency: 'BRL' };
+		const all = await loadDeals(db, user, today);
+		const preview = await loadDeals(db, user, today, 4);
+		expect(shape(preview)).toEqual(shape(all).slice(0, 4));
+		expect(preview.dealCount).toBe(all.deals.length);
+	});
+
+	it('a user with no wants gets an empty answer', async () => {
+		const now = await loadDeals(db, { id: 2, currency: 'BRL' }, today);
+		expect(now).toMatchObject({ wantCount: 0, deals: [], dealCount: 0, collectingWants: [] });
+	});
+});
+
+describe('loadDeals: D1 round trips and rows', () => {
+	it('seed user 1 (12 wants): at most 2 round trips, rows no more than the wantlist and the deals', async () => {
+		const c = countingDb(db);
+		const r = await loadDeals(c.db, { id: 1, currency: 'BRL' }, today);
+		expect(c.stats.trips).toBeLessThanOrEqual(2);
+		// count row + one aggregate row per want with snapshots + the deal wants
+		expect(c.stats.rows).toBeLessThanOrEqual(1 + 12 + r.deals.length);
+		console.info(`[f2] deals page, user 1: ${c.stats.trips} round trips, ${c.stats.rows} rows`);
+	});
+
+	it('collecting (no deal, short history): count + aggregate + the wantlist, 2 round trips', async () => {
+		await db.batch([
+			db.prepare("INSERT INTO users (id, username, currency, created_at) VALUES (10, 'young', 'BRL', '2026-01-01')"),
+			db.prepare("INSERT INTO wants (user_id, release_id, date_added) VALUES (10, 2001, '2026-01-01T00:00:00Z'), (10, 2002, '2026-01-02T00:00:00Z')")
+		]);
+		// seed releases 2001/2002 have full history for BRL; use another currency so this user has none
+		const c = countingDb(db);
+		const r = await loadDeals(c.db, { id: 10, currency: 'EUR' }, today);
+		expect(r.collectingWants).toHaveLength(2);
+		expect(c.stats.trips).toBe(2);
+	});
+});

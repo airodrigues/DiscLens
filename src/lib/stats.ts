@@ -1,5 +1,3 @@
-import type { ReleaseSummary } from './types';
-
 export interface Bucket {
 	label: string;
 	count: number;
@@ -11,11 +9,10 @@ export interface Breakdown {
 	unknown: number;
 }
 
-/** Counts sorted by count descending, ties broken alphabetically. */
-function sortByCount(counts: Map<string, number>): Bucket[] {
-	return [...counts]
-		.map(([label, count]) => ({ label, count }))
-		.sort((a, b) => b.count - a.count || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+/** A label with its count, as SQL returns it (sorted by count descending, ties by label). */
+export interface CountRow {
+	label: string;
+	n: number;
 }
 
 /**
@@ -37,22 +34,15 @@ export function percentLabels(shares: number[]): string[] {
 	return whole.map((n, i) => (n === 0 && exact[i] > 0 ? '<1%' : `${n}%`));
 }
 
-export function byDecade(items: ReleaseSummary[]): Breakdown {
-	const counts = new Map<number, number>();
-	let unknown = 0;
-	for (const { year } of items) {
-		if (!year) {
-			unknown++;
-			continue;
-		}
-		const decade = Math.floor(year / 10) * 10;
-		counts.set(decade, (counts.get(decade) ?? 0) + 1);
-	}
-	if (counts.size === 0) return { buckets: [], unknown };
+// The counting itself (GROUP BY, json_each) happens in SQL, see src/lib/server/db/facets.ts. What stays here is the
+// shaping SQL cannot do: filling the empty decades between the first and the last, and the share of each format.
 
-	const decades = [...counts.keys()];
-	const first = Math.min(...decades);
-	const last = Math.max(...decades);
+/** Decades chronologically from the first to the last, empty ones included; `unknown` counts items without a year. */
+export function decadeBreakdown(rows: Array<{ decade: number; n: number }>, unknown: number): Breakdown {
+	if (rows.length === 0) return { buckets: [], unknown };
+	const counts = new Map(rows.map((r) => [r.decade, r.n]));
+	const first = Math.min(...counts.keys());
+	const last = Math.max(...counts.keys());
 	const buckets: Bucket[] = [];
 	for (let decade = first; decade <= last; decade += 10) {
 		buckets.push({ label: `${decade}s`, count: counts.get(decade) ?? 0 });
@@ -60,42 +50,13 @@ export function byDecade(items: ReleaseSummary[]): Breakdown {
 	return { buckets, unknown };
 }
 
-export function byGenre(items: ReleaseSummary[], top = 6): Breakdown {
-	const counts = new Map<string, number>();
-	let unknown = 0;
-	for (const { genres } of items) {
-		if (genres.length === 0) {
-			unknown++;
-			continue;
-		}
-		for (const genre of new Set(genres)) {
-			counts.set(genre, (counts.get(genre) ?? 0) + 1);
-		}
-	}
-	return { buckets: sortByCount(counts).slice(0, top), unknown };
+/** Buckets from rows already counted and sorted (count descending, ties by label) by SQL. */
+export function topBreakdown(rows: CountRow[], unknown: number): Breakdown {
+	return { buckets: rows.map((r) => ({ label: r.label, count: r.n })), unknown };
 }
 
-export function byCountry(items: ReleaseSummary[], top = 5): Breakdown {
-	const counts = new Map<string, number>();
-	let unknown = 0;
-	for (const { country } of items) {
-		if (!country) {
-			unknown++;
-			continue;
-		}
-		counts.set(country, (counts.get(country) ?? 0) + 1);
-	}
-	return { buckets: sortByCount(counts).slice(0, top), unknown };
-}
-
-export function byFormat(items: ReleaseSummary[]): Array<Bucket & { share: number }> {
-	if (items.length === 0) return [];
-	const counts = new Map<string, number>();
-	for (const { format } of items) {
-		counts.set(format, (counts.get(format) ?? 0) + 1);
-	}
-	return sortByCount(counts).map((bucket) => ({
-		...bucket,
-		share: bucket.count / items.length
-	}));
+/** Format buckets with their share of `total` items, from rows already sorted by SQL. */
+export function formatShares(rows: CountRow[], total: number): Array<Bucket & { share: number }> {
+	if (total === 0) return [];
+	return rows.map((r) => ({ label: r.label, count: r.n, share: r.n / total }));
 }

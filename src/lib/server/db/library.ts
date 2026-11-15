@@ -103,58 +103,60 @@ function where(userId: number, f: CollectionFilter): { sql: string; params: (str
 	return { sql: clauses.join(' AND '), params };
 }
 
+/** The two statements behind one page of the collection: the page itself and the filtered total. */
+export function collectionStatements(db: D1Database, userId: number, f: CollectionFilter = {}): D1PreparedStatement[] {
+	const { sql, params } = where(userId, f);
+	const page = Number.isInteger(f.page) && f.page! >= 1 ? f.page! : 1;
+	return [
+		db.prepare(`${COLLECTION_SELECT} WHERE ${sql} ${ORDER} LIMIT ? OFFSET ?`).bind(...params, PAGE_SIZE, (page - 1) * PAGE_SIZE),
+		db.prepare(`SELECT COUNT(*) AS n FROM collection_items ci JOIN releases r ON r.id = ci.release_id WHERE ${sql}`).bind(...params)
+	];
+}
+
+/** Reads the results of collectionStatements. */
+export function toCollectionPage(results: Array<{ results: unknown[] }>): { items: CollectionItem[]; total: number } {
+	const [rows, count] = results;
+	return { items: (rows.results as CollectionRow[]).map(toCollectionItem), total: (count.results[0] as { n: number }).n };
+}
+
 /** One page (60 items, 1-based `page`) of the user's collection plus the filtered total. */
 export async function getCollection(
 	db: D1Database,
 	userId: number,
 	f: CollectionFilter = {}
 ): Promise<{ items: CollectionItem[]; total: number }> {
-	const { sql, params } = where(userId, f);
-	const page = Number.isInteger(f.page) && f.page! >= 1 ? f.page! : 1;
-	const [rows, count] = await db.batch([
-		db
-			.prepare(`${COLLECTION_SELECT} WHERE ${sql} ${ORDER} LIMIT ? OFFSET ?`)
-			.bind(...params, PAGE_SIZE, (page - 1) * PAGE_SIZE),
-		db
-			.prepare(
-				`SELECT COUNT(*) AS n FROM collection_items ci JOIN releases r ON r.id = ci.release_id WHERE ${sql}`
-			)
-			.bind(...params)
-	]);
-	return {
-		items: (rows.results as unknown as CollectionRow[]).map(toCollectionItem),
-		total: (count.results[0] as { n: number }).n
-	};
+	return toCollectionPage(await db.batch(collectionStatements(db, userId, f)));
 }
 
-/** The whole collection, unpaginated, for aggregations. */
-export async function getAllCollection(db: D1Database, userId: number): Promise<CollectionItem[]> {
-	const { results } = await db
-		.prepare(`${COLLECTION_SELECT} WHERE ci.user_id = ? ${ORDER}`)
-		.bind(userId)
-		.all<CollectionRow>();
-	return results.map(toCollectionItem);
+const WANT_SELECT = `SELECT ${RELEASE_COLS}, w.date_added, p.lowest_price, p.num_for_sale
+	FROM wants w
+	JOIN releases r ON r.id = w.release_id
+	LEFT JOIN release_prices p ON p.release_id = r.id AND p.currency = ?1`;
+
+function toWantItem(r: WantRow): WantItem {
+	return { ...toRelease(r), dateAdded: r.date_added, lowestPrice: r.lowest_price, numForSale: r.num_for_sale };
 }
 
 /** Wantlist, newest first, with current price/copies for `currency` (null when unknown). */
 export async function getWants(db: D1Database, userId: number, currency: string): Promise<WantItem[]> {
 	const { results } = await db
-		.prepare(
-			`SELECT ${RELEASE_COLS}, w.date_added, p.lowest_price, p.num_for_sale
-			 FROM wants w
-			 JOIN releases r ON r.id = w.release_id
-			 LEFT JOIN release_prices p ON p.release_id = r.id AND p.currency = ?
-			 WHERE w.user_id = ?
-			 ORDER BY w.date_added DESC, w.release_id`
-		)
+		.prepare(`${WANT_SELECT} WHERE w.user_id = ?2 ORDER BY w.date_added DESC, w.release_id`)
 		.bind(currency, userId)
 		.all<WantRow>();
-	return results.map((r) => ({
-		...toRelease(r),
-		dateAdded: r.date_added,
-		lowestPrice: r.lowest_price,
-		numForSale: r.num_for_sale
-	}));
+	return results.map(toWantItem);
+}
+
+/** The given wants only (same shape and order as getWants); the ids travel as one JSON bound parameter. */
+export async function getWantsByIds(db: D1Database, userId: number, currency: string, releaseIds: number[]): Promise<WantItem[]> {
+	if (releaseIds.length === 0) return [];
+	const { results } = await db
+		.prepare(
+			`${WANT_SELECT} WHERE w.user_id = ?2 AND w.release_id IN (SELECT value FROM json_each(?3))
+			 ORDER BY w.date_added DESC, w.release_id`
+		)
+		.bind(currency, userId, JSON.stringify(releaseIds))
+		.all<WantRow>();
+	return results.map(toWantItem);
 }
 
 export async function getFolders(db: D1Database, userId: number): Promise<Folder[]> {
@@ -173,20 +175,29 @@ export async function getCollectionValue(db: D1Database, userId: number): Promis
 }
 
 export async function getRandomItem(db: D1Database, userId: number): Promise<CollectionItem | null> {
+	// The random pick is made on the primary-key index alone; only the chosen row is joined to its release.
 	const row = await db
-		.prepare(`${COLLECTION_SELECT} WHERE ci.user_id = ? ORDER BY RANDOM() LIMIT 1`)
+		.prepare(
+			`${COLLECTION_SELECT}
+			 WHERE ci.user_id = ?1 AND ci.instance_id = (SELECT instance_id FROM collection_items WHERE user_id = ?1 ORDER BY RANDOM() LIMIT 1)`
+		)
 		.bind(userId)
 		.first<CollectionRow>();
 	return row ? toCollectionItem(row) : null;
 }
 
-export async function getCounts(
+/** What every signed-in page needs: the two list sizes and the last sync time, in one statement and one round trip. */
+export async function getShell(
 	db: D1Database,
 	userId: number
-): Promise<{ collection: number; wants: number }> {
-	const [c, w] = await db.batch<{ n: number }>([
-		db.prepare('SELECT COUNT(*) AS n FROM collection_items WHERE user_id = ?').bind(userId),
-		db.prepare('SELECT COUNT(*) AS n FROM wants WHERE user_id = ?').bind(userId)
-	]);
-	return { collection: c.results[0]?.n ?? 0, wants: w.results[0]?.n ?? 0 };
+): Promise<{ counts: { collection: number; wants: number }; lastSyncAt: string | null }> {
+	const row = await db
+		.prepare(
+			`SELECT (SELECT COUNT(*) FROM collection_items WHERE user_id = ?1) AS collection,
+				(SELECT COUNT(*) FROM wants WHERE user_id = ?1) AS wants,
+				(SELECT last_sync_at FROM users WHERE id = ?1) AS last_sync_at`
+		)
+		.bind(userId)
+		.first<{ collection: number; wants: number; last_sync_at: string | null }>();
+	return { counts: { collection: row?.collection ?? 0, wants: row?.wants ?? 0 }, lastSyncAt: row?.last_sync_at ?? null };
 }

@@ -1,8 +1,47 @@
 import { describe, expect, it } from 'vitest';
-import { dealsView, evaluateDeal, findDeals, hasEnoughHistory, shiftDay } from '../../src/lib/deals';
-import type { PricePoint, WantItem } from '../../src/lib/types';
+import {
+	dealsView,
+	evaluateDeal as evaluateInputs,
+	hasEnoughHistory as enoughFromInputs,
+	rankDeals,
+	shiftDay
+} from '../../src/lib/deals';
+import type { DealInputs, PricePoint, WantItem } from '../../src/lib/types';
 
 const TODAY = '2026-06-30';
+
+/**
+ * The rule now takes the numbers a SQL aggregate computes (DealInputs). These helpers derive them from a list of daily
+ * points, so the cases below keep describing histories; tests/unit/f2-deals.test.ts proves the SQL gives the same.
+ */
+function summarize(history: PricePoint[], today: string): DealInputs {
+	const current = history.find((p) => p.day === today);
+	const earlier = history.filter((p) => p.day < today);
+	const windowStart = shiftDay(today, -30);
+	const recent = earlier.filter((p) => p.day >= windowStart && p.lowestPrice !== null).map((p) => p.lowestPrice as number);
+	const priced = earlier.filter((p) => p.lowestPrice !== null).map((p) => p.lowestPrice as number);
+	const previous = earlier.reduce<PricePoint | null>((l, p) => (l === null || p.day > l.day ? p : l), null);
+	return {
+		points: history.length,
+		todayPrice: current?.lowestPrice ?? null,
+		todayCopies: current ? current.numForSale : null,
+		previousCopies: previous ? previous.numForSale : null,
+		recentCount: recent.length,
+		recentSum: recent.reduce((a, v) => a + v, 0),
+		earlierCount: priced.length,
+		earlierMin: priced.length ? Math.min(...priced) : null
+	};
+}
+const evaluateDeal = (history: PricePoint[], today: string) => evaluateInputs(summarize(history, today));
+const hasEnoughHistory = (histories: Map<number, PricePoint[]>) =>
+	enoughFromInputs([...histories.values()].map((h) => ({ inputs: summarize(h, TODAY) })));
+function findDeals(wants: WantItem[], histories: Map<number, PricePoint[]>, today: string) {
+	const candidates = wants.flatMap((w) => {
+		const h = histories.get(w.id);
+		return h ? [{ id: w.id, title: w.title, inputs: summarize(h, today) }] : [];
+	});
+	return rankDeals(candidates).map((d) => ({ want: wants.find((w) => w.id === d.id)!, reason: d.reason, dropPct: d.dropPct }));
+}
 
 function dayOffset(offset: number): string {
 	const d = new Date(`${TODAY}T00:00:00Z`);

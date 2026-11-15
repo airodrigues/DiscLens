@@ -4,14 +4,14 @@ import migration from '../../migrations/0001_init.sql?raw';
 import migration2 from '../../migrations/0002_search_text.sql?raw';
 import seed from '../../seed/dev.sql?raw';
 import {
-	getAllCollection,
 	getCollection,
 	getCollectionValue,
 	getFolders,
 	getRandomItem,
 	getWants
 } from '../../src/lib/server/db/library';
-import { getPriceHistory } from '../../src/lib/server/db/prices';
+import { getPriceHistory } from './reference-deals';
+import { getAllCollection } from './reference-stats';
 import { getUserById } from '../../src/lib/server/db/users';
 
 const db = env.DB;
