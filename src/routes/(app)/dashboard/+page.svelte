@@ -1,5 +1,8 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { invalidate } from '$app/navigation';
 	import { href } from '#lib/i18n.js';
+	import BadgeReveal from '#lib/components/BadgeReveal.svelte';
 	import { isFresh } from '#lib/freshness.js';
 	import { clock } from '#lib/now.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -22,6 +25,23 @@
 	import { reasonLabel } from '#lib/deal-label.js';
 
 	let { data } = $props();
+
+	// The reveal of a new badge genre: client only, after hydration (never rendered by the server).
+	let revealing = $state(false);
+	onMount(() => {
+		const b = data.badge;
+		if (b.badge && b.badge.genre !== b.seenGenre) revealing = true;
+	});
+	async function revealClosed() {
+		revealing = false;
+		try {
+			const res = await fetch(href('/api/badge/seen'), { method: 'POST' });
+			// Refresh the shell so coming back to the Painel without a reload does not replay the reveal.
+			if (res.ok) await invalidate('app:shell');
+		} catch {
+			// silent: the reveal may simply replay next time
+		}
+	}
 
 	const genreRanks = $derived(data.genres.buckets.map((_, i) => i + 1));
 	const grid = 'grid grid-cols-[repeat(auto-fit,minmax(340px,1fr))] gap-x-14 gap-y-12';
@@ -183,4 +203,8 @@
 			{/if}
 		</section>
 	</div>
+{/if}
+
+{#if revealing && data.badge.badge}
+	<BadgeReveal badge={data.badge.badge} onclose={revealClosed} />
 {/if}

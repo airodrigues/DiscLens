@@ -246,5 +246,8 @@
 	"badge_link_aria": "Seu selo: {genre}",
 	"badge_summary": "{percent}% de {total} discos",
 	"badge_back": "Voltar ao Painel",
-	"settings_badge": "Seu selo"
+	"settings_badge": "Seu selo",
+	"reveal_aria": "Seu novo selo: {genre}",
+	"reveal_eyebrow": "Seu selo",
+	"reveal_skip": "Pular"
 }

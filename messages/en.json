@@ -246,5 +246,8 @@
 	"badge_link_aria": "Your badge: {genre}",
 	"badge_summary": "{percent}% of {total} records",
 	"badge_back": "Back to Dashboard",
-	"settings_badge": "Your badge"
+	"settings_badge": "Your badge",
+	"reveal_aria": "Your new badge: {genre}",
+	"reveal_eyebrow": "Your badge",
+	"reveal_skip": "Skip"
 }
