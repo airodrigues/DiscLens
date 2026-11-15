@@ -20,7 +20,9 @@
 		{
 			"binding": "DB",
 			"database_name": "disclens-db",
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			"database_id": "00272160-16c7-4fc9-8cba-81e5974eceb8",
+			// Local runs (dev, e2e, dev:real, cron:real) keep using the existing local databases.
+			"preview_database_id": "00000000-0000-0000-0000-000000000000",
 			"migrations_dir": "migrations"
 		}
 	]
