@@ -11,6 +11,7 @@
 	import { page } from '$app/state';
 	import { basePath } from '#lib/i18n.js';
 	import { isFresh } from '#lib/freshness.js';
+	import { startClock } from '#lib/now.svelte.js';
 	import { startSync } from '#lib/sync-driver.svelte.js';
 	import { startInstallCapture } from '#lib/install-prompt.svelte.js';
 	import AppShell from '#lib/components/AppShell.svelte';
@@ -62,6 +63,14 @@
 		maybeSync();
 		document.addEventListener('visibilitychange', onVisible);
 		return () => document.removeEventListener('visibilitychange', onVisible);
+	});
+	// One shared clock re-evaluates every freshness decision while the tab stays open and visible. The same tick
+	// repeats the auto-sync check (also retries after a crashed tab's cross-tab lock expires).
+	$effect(() => {
+		if (!signedIn) return;
+		return startClock(() => {
+			if (untrack(() => data.user) && navigator.onLine && !isFresh(untrack(() => data.lastSyncAt))) void startSync({ auto: true });
+		});
 	});
 
 	// '/disclens/en/dashboard' -> 'dashboard'

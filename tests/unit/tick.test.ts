@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encrypt } from '../../src/lib/server/crypto';
-import { parseTickSize, runTick } from '../../src/lib/server/jobs/tick';
+import { lookSql, parseTickSize, runTick } from '../../src/lib/server/jobs/tick';
 import { migrate, TEST_KEY_B64 } from './helpers';
 
 const db = env.DB;
@@ -1666,6 +1666,17 @@ describe('pruning old rows', () => {
 			const plan = (await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind('x').all<{ detail: string }>()).results.map((r) => r.detail).join(' | ');
 			expect(plan, sql).toMatch(/USING (COVERING )?INDEX/);
 		}
+	});
+});
+
+describe('next-look statement', () => {
+	it('is driven by the primary key of job_state (no scan of all users)', async () => {
+		const plan = (
+			await db.prepare(`EXPLAIN QUERY PLAN ${lookSql(3)}`).bind('a', 'b', 'c', 'd', '~look', 1, 2, 3).all<{ detail: string }>()
+		).results.map((r) => r.detail);
+		const first = plan.find((d) => /job_state/.test(d)) ?? '';
+		expect(first).toMatch(/SEARCH job_state/);
+		expect(plan.join(' | ')).not.toMatch(/SCAN job_state/);
 	});
 });
 

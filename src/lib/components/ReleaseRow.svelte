@@ -3,6 +3,7 @@
 	import { releaseUrl } from '#lib/discogs-links.js';
 	import { formatPrice } from '#lib/format.js';
 	import { isFresh } from '#lib/freshness.js';
+	import { clock } from '#lib/now.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { MatchStatus } from '#lib/match.js';
 	import type { ReleaseSummary } from '#lib/types.js';
@@ -39,7 +40,7 @@
 			.join(' · ')
 	);
 	const showPrice = $derived(price !== undefined);
-	const stale = $derived(priceCheckedAt !== undefined && !isFresh(priceCheckedAt));
+	const stale = $derived(priceCheckedAt !== undefined && !isFresh(priceCheckedAt, clock.now));
 </script>
 
 <div
@@ -53,7 +54,7 @@
 		{#if meta}
 			<div class="mt-0.5 truncate text-[14px] text-muted">{meta}</div>
 		{/if}
-		{#if tag}
+		{#if tag && !stale}
 			<span class="mt-1.5 inline-block border border-accent px-2 py-1 font-mono text-[12px] text-accent">
 				{tag}
 			</span>

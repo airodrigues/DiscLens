@@ -8,5 +8,5 @@ export function absoluteUrl(path: string): string {
 
 /** Serialises JSON-LD so it can sit inside a script element (no early close, no HTML comment openers). */
 export function jsonLd(value: unknown): string {
-	return JSON.stringify(value).replace(/</g, '\u003c').replace(/>/g, '\u003e').replace(/&/g, '\u0026');
+	return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
 }

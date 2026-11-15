@@ -18,15 +18,25 @@ const authHandle: Handle = async ({ event, resolve }) => {
 	return resolve(event);
 };
 
-// First visit to the landing page: follow Accept-Language when no preference cookie exists.
-const firstVisitHandle: Handle = ({ event, resolve }) => {
+// First visit to the landing page: follow Accept-Language when no preference cookie exists. Only real browser
+// navigations are redirected (crawlers and link-preview bots send no Sec-Fetch headers and must reach the pt canonical).
+const firstVisitHandle: Handle = async ({ event, resolve }) => {
 	if (
 		event.request.method === 'GET' &&
 		event.url.pathname.replace(/\/$/, '') === basePath() &&
 		!event.cookies.get(LOCALE_COOKIE)
 	) {
-		const first = event.request.headers.get('accept-language')?.split(',')[0]?.trim().toLowerCase() ?? '';
-		if (first.startsWith('en')) redirect(307, `${basePath()}/en`);
+		const h = event.request.headers;
+		const navigation = h.get('sec-fetch-mode') === 'navigate' && h.get('sec-fetch-dest') === 'document';
+		const first = h.get('accept-language')?.split(',')[0]?.trim().toLowerCase() ?? '';
+		if (navigation && first.startsWith('en')) {
+			event.setHeaders({ vary: 'Accept-Language' });
+			redirect(307, `${basePath()}/en`);
+		}
+		// The answer depends on Accept-Language, so caches must key on it.
+		const response = await resolve(event);
+		response.headers.append('vary', 'Accept-Language');
+		return response;
 	}
 	return resolve(event);
 };

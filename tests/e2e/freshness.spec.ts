@@ -104,3 +104,32 @@ for (const width of [390, 1440]) {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 	});
 }
+
+test('a tab left open past six hours drops prices, the value and deal tags and re-syncs', async ({ page, context }) => {
+	await page.clock.install();
+	const steps = await countSyncSteps(page, 0);
+	await asUser(context, 1);
+	await page.goto('/disclens/dashboard');
+	await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	await expect(page.getByTestId('value-updating')).toHaveCount(0);
+	await expect(page.getByText('R$ 86.400,00')).toBeVisible();
+	const deals = page.getByTestId('dash-deals');
+	const hadTags = await deals.count();
+	await page.clock.fastForward('06:05:00');
+	await expect(page.getByTestId('value-updating')).toHaveText('atualizando…');
+	await expect(page.getByText('R$ 86.400,00')).toHaveCount(0);
+	if (hadTags) await expect(deals).not.toContainText('%');
+	await expect.poll(() => steps.n).toBeGreaterThan(0); // the periodic check started a sync
+});
+
+test('wantlist prices disappear when the tab stays open past six hours', async ({ page, context }) => {
+	await page.clock.install();
+	await countSyncSteps(page, 0);
+	await asUser(context, 1);
+	await page.goto('/disclens/wantlist');
+	await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
+	await expect(page.getByTestId('release-list')).toContainText('R$');
+	await page.clock.fastForward('06:05:00');
+	await expect(page.getByTestId('release-list')).not.toContainText('R$');
+	await expect(page.getByTestId('price-updating').first()).toHaveText('atualizando…');
+});

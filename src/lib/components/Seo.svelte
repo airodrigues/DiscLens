@@ -4,8 +4,8 @@
 	import { absoluteUrl, jsonLd } from '#lib/seo.js';
 	import { basePath } from '#lib/i18n.js';
 
-	// Passed explicitly: the server render of the message functions does not follow the request locale on its own,
-	// and crawlers read the server HTML.
+	// Locale passed explicitly on purpose: keeps the server HTML (which crawlers read) independent of ambient locale
+	// state. Do not "simplify" it away.
 	const locale = $derived(getLocale());
 	const title = $derived(m.seo_title({}, { locale }));
 	const description = $derived(m.seo_description({}, { locale }));
@@ -13,7 +13,7 @@
 	const enUrl = $derived(absoluteUrl(`${basePath()}/en`));
 	const isEn = $derived(getLocale() === 'en');
 	const canonical = $derived(isEn ? enUrl : ptUrl);
-	const image = $derived(absoluteUrl(`${basePath()}/og/disclens-og.png`));
+	const image = $derived(absoluteUrl(`${basePath()}/og/${isEn ? 'disclens-og-en' : 'disclens-og'}.png`));
 
 	const webApp = $derived({
 		'@context': 'https://schema.org',
@@ -53,6 +53,7 @@
 	<meta property="og:locale" content={isEn ? 'en_US' : 'pt_BR'} />
 	<meta property="og:type" content="website" />
 	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:image" content={image} />
 	{@html `<script type="application/ld+json">${jsonLd(webApp)}</script>`}
 	{@html `<script type="application/ld+json">${jsonLd(faq)}</script>`}
 </svelte:head>

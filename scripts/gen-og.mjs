@@ -50,7 +50,7 @@ const POS = [
 	[640, 330]
 ];
 
-const html = `<html><head><style>
+const htmlFor = (tagline) => `<html><head><style>
 @font-face{font-family:Archivo;font-weight:800;src:url(${archivo800})}
 @font-face{font-family:Archivo;font-weight:400;src:url(${archivo400})}
 body{margin:0;background:${BG}}
@@ -62,7 +62,7 @@ ${logo}
 <text x="152" y="128" fill="${INK}" font-size="34" font-weight="800" letter-spacing="-0.6">DiscLens</text>
 <text x="80" y="296" fill="${INK}" font-size="92" font-weight="800" letter-spacing="-3">DiscLens</text>
 <text x="80" y="388" fill="${INK}" font-size="60" font-weight="800" letter-spacing="-1.5">for Discogs</text>
-<text x="80" y="470" fill="${MUTED}" font-size="40" font-weight="400">Enxergue sua coleção.</text>
+<text x="80" y="470" fill="${MUTED}" font-size="40" font-weight="400">${tagline}</text>
 <rect x="80" y="520" width="72" height="4" fill="${ACCENT}"/>
 ${BADGES.map((b, i) => badge(b, POS[i][0], POS[i][1], SIZE)).join('\n')}
 </svg></body></html>`;
@@ -71,10 +71,15 @@ await mkdir(out, { recursive: true });
 const browser = await chromium.launch();
 try {
 	const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
-	await page.setContent(html);
-	await page.evaluate(() => document.fonts.ready);
-	await page.screenshot({ path: join(out, 'disclens-og.png'), clip: { x: 0, y: 0, width: 1200, height: 630 } });
-	console.log('wrote disclens-og.png');
+	for (const [file, tagline] of [
+		['disclens-og.png', 'Enxergue sua coleção.'],
+		['disclens-og-en.png', 'See your collection.']
+	]) {
+		await page.setContent(htmlFor(tagline));
+		await page.evaluate(() => document.fonts.ready);
+		await page.screenshot({ path: join(out, file), clip: { x: 0, y: 0, width: 1200, height: 630 } });
+		console.log(`wrote ${file}`);
+	}
 } finally {
 	await browser.close();
 }

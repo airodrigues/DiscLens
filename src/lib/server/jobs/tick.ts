@@ -44,7 +44,7 @@ export const WANT_DUE_MS = FRESH_MS - 3_600_000;
  */
 export const WANT_LOOK_MS = 30 * 60_000;
 export const WANT_NEVER = '9999-12-31T00:00:00.000Z';
-/** Placeholder in UserState.snapDay: the final batch replaces it by the user's next look (LOOK_SQL). */
+/** Placeholder in UserState.snapDay: the final batch replaces it by the user's next look (lookSql). */
 const LOOK_PENDING = '~look';
 /**
  * Next look at the wants, per user whose snap_day is LOOK_PENDING (it runs in the final batch, after the tick's own
@@ -54,7 +54,7 @@ const LOOK_PENDING = '~look';
  * want in the user's currency, never before `?2`; with wants but neither (nothing known), `?2`. So a user whose wants
  * are all in backoff is looked at again when the backoff ends, not never.
  */
-const LOOK_SQL = `UPDATE job_state SET snap_day = CASE
+export const lookSql = (n: number) => `UPDATE job_state SET snap_day = CASE
 		WHEN NOT EXISTS (SELECT 1 FROM wants w WHERE w.user_id = job_state.user_id) THEN ?1
 		ELSE (SELECT CASE WHEN f.t >= ?1 THEN ?2 ELSE MAX(?2, f.t) END FROM (SELECT MIN(
 			COALESCE((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MIN(rp.checked_at), '+${WANT_DUE_MS / 1000} seconds') FROM wants w
@@ -64,7 +64,8 @@ const LOOK_SQL = `UPDATE job_state SET snap_day = CASE
 				JOIN fetch_backoff b ON b.release_id = w.release_id AND b.currency = u.currency AND b.retry_after > ?4
 				WHERE w.user_id = job_state.user_id), ?1)) AS t) f)
 	END
-	FROM users u WHERE u.id = job_state.user_id AND job_state.snap_day = ?5`;
+	FROM users u WHERE u.id = job_state.user_id AND job_state.snap_day = ?5
+		AND job_state.user_id IN (${Array.from({ length: n }, (_, i) => `?${6 + i}`).join(', ')})`;
 /** A collection price older than this is refreshed (lowest priority). */
 export const STALE_PRICE_DAYS = 7;
 /**
@@ -433,9 +434,15 @@ class Writes {
 			);
 		}
 		// The next look at the wants of every user whose priority 2 just finished, computed here, after this tick's
-		// price and backoff writes, so it needs no query of its own (see LOOK_SQL).
-		if (this.states.some((r) => r.snapDay === LOOK_PENDING)) {
-			out.push(db.prepare(LOOK_SQL).bind(WANT_NEVER, minLook, new Date(now.getTime() - WANT_DUE_MS).toISOString(), checkedAt, LOOK_PENDING));
+		// price and backoff writes, so it needs no query of its own (see lookSql).
+		// Restricted to this execution's pending users (at most USERS_PER_TICK ids), so it stays on the primary key.
+		const pending = this.states.filter((r) => r.snapDay === LOOK_PENDING).map((r) => r.id);
+		if (pending.length > 0) {
+			out.push(
+				db
+					.prepare(lookSql(pending.length))
+					.bind(WANT_NEVER, minLook, new Date(now.getTime() - WANT_DUE_MS).toISOString(), checkedAt, LOOK_PENDING, ...pending)
+			);
 		}
 		if (prune) out.push(...pruneStatements(db, now));
 		return out;
