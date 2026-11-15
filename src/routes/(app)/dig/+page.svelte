@@ -2,7 +2,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { ScanBarcode, Search } from 'lucide-svelte';
+	import { ExternalLink, ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
 	import { formatPrice, mainPriceFontSize } from '#lib/format.js';
 	import { href } from '#lib/i18n.js';
@@ -367,16 +367,27 @@
 				<p data-testid="offline-price" class="m-0 border-y border-line py-3.5 text-[15px] text-muted">
 					{m.dig_offline_price()}
 				</p>
+				<DiscogsAttribution href={releaseUrl(localMain.id)} class="-mt-2 self-start" />
 			</section>
 			{#if others.length > 0}
 				<section aria-label={m.dig_results_label()}>
 					<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_more_results()}</h2>
 					<ul data-testid="result-list" class="m-0 flex list-none flex-col border-t border-line p-0">
 						{#each others as r (r.id)}
-							<li data-testid="result-item">
-								<button type="button" onclick={() => select(r.id)} class={ROW_BUTTON}>
+							<li data-testid="result-item" class="flex items-stretch">
+								<button type="button" onclick={() => select(r.id)} class="{ROW_BUTTON} min-w-0 flex-1">
 									<ReleaseRow release={r} badge={r.status} discogsLink={false} />
 								</button>
+								<a
+									href={releaseUrl(r.id)}
+									target="_blank"
+									rel="noopener"
+									aria-label={m.view_on_discogs()}
+									title={m.view_on_discogs()}
+									class="inline-flex min-h-11 w-11 shrink-0 items-center justify-center border-b border-line text-muted hover:text-ink"
+								>
+									<ExternalLink size={18} aria-hidden="true" />
+								</a>
 							</li>
 						{/each}
 					</ul>
@@ -427,14 +438,24 @@
 						<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_other_editions()}</h2>
 						<ul data-testid="other-versions" class="m-0 flex list-none flex-col p-0">
 							{#each detail.otherVersions as v (v.id)}
-								<li>
-									<button type="button" onclick={() => select(v.id)} class={ROW_BUTTON}>
+								<li class="flex items-stretch">
+									<button type="button" onclick={() => select(v.id)} class="{ROW_BUTTON} min-w-0 flex-1">
 										<ReleaseRow
 											release={v}
 											badge={v.status === 'have' || v.status === 'want' ? v.status : undefined}
 											discogsLink={false}
 										/>
 									</button>
+									<a
+										href={releaseUrl(v.id)}
+										target="_blank"
+										rel="noopener"
+										aria-label={m.view_on_discogs()}
+										title={m.view_on_discogs()}
+										class="inline-flex min-h-11 w-11 shrink-0 items-center justify-center border-b border-line text-muted hover:text-ink"
+									>
+										<ExternalLink size={18} aria-hidden="true" />
+									</a>
 								</li>
 							{/each}
 						</ul>
