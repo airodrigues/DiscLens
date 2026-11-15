@@ -16,11 +16,12 @@
 	let showUser = $state(false);
 	let files = $state<Partial<Record<ShareFormat, { file: File; url: string }>>>({});
 	let failed = $state(false);
+	let busy = $state(true);
 	let token = 0;
 
 	const slug = $derived(genreArt(badge.genre).slug);
 	const current = $derived(files[format]);
-	const ready = $derived(!!files.square && !!files.stories);
+	const ready = $derived(!busy && !!files.square && !!files.stories);
 
 	const text = (): ShareText => ({
 		eyebrow: m.share_eyebrow(),
@@ -29,7 +30,8 @@
 		styles: badge.styles.join(' · '),
 		user: showUser ? `@${username}` : null,
 		attribution: m.attribution_data(),
-		footer: 'DiscLens · toolcraftweb.com/disclens'
+		brand: 'DiscLens',
+		footer: 'toolcraftweb.com/disclens'
 	});
 
 	function release(map: typeof files) {
@@ -41,6 +43,7 @@
 		const t = text();
 		const key = slug;
 		failed = false;
+		busy = true;
 		try {
 			const formats: ShareFormat[] = ['square', 'stories'];
 			const blobs = await Promise.all(formats.map((f) => renderBadgeImage({ badge, text: t, format: f })));
@@ -52,8 +55,12 @@
 			});
 			release(files);
 			files = next;
+			busy = false;
 		} catch {
-			if (mine === token) failed = true;
+			if (mine === token) {
+				failed = true;
+				busy = false;
+			}
 		}
 	}
 
@@ -70,7 +77,7 @@
 	});
 
 	function download() {
-		if (!current) return;
+		if (!current || busy) return;
 		const a = document.createElement('a');
 		a.href = current.url;
 		a.download = current.file.name;
@@ -80,7 +87,7 @@
 	}
 
 	function share() {
-		if (!current) return;
+		if (!current || busy) return;
 		const file = current.file;
 		if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
 			// Called synchronously inside the tap (iOS drops the user gesture after an await).
@@ -122,7 +129,7 @@
 		<input type="checkbox" bind:checked={showUser} class="h-[22px] w-[22px] shrink-0 accent-accent" />
 	</label>
 
-	<div class="flex flex-col gap-2.5">
+	<div class="flex flex-col gap-2.5" aria-busy={busy}>
 		<button
 			type="button"
 			disabled={!ready}

@@ -9,6 +9,9 @@ export interface ShareText {
 	styles: string;
 	user: string | null;
 	attribution: string;
+	/** The app name, always the largest line among the credits. */
+	brand: string;
+	/** The address only. */
 	footer: string;
 }
 
@@ -21,6 +24,8 @@ export interface ShareLine {
 	weight: number;
 	align: 'left' | 'center' | 'right';
 	color: 'ink' | 'muted';
+	/** Text wider than this is shrunk to fit (default: width - 2 * margin). */
+	maxWidth?: number;
 }
 
 export interface ShareLayout {
@@ -43,8 +48,9 @@ const line = (
 	font: ShareLine['font'],
 	weight: number,
 	align: ShareLine['align'],
-	color: ShareLine['color']
-): ShareLine => ({ key, x, y, size, font, weight, align, color });
+	color: ShareLine['color'],
+	maxWidth?: number
+): ShareLine => ({ key, x, y, size, font, weight, align, color, ...(maxWidth ? { maxWidth } : {}) });
 
 export function shareLayout(format: ShareFormat): ShareLayout {
 	if (format === 'square') {
@@ -60,9 +66,10 @@ export function shareLayout(format: ShareFormat): ShareLayout {
 				line('genre', 540, 687, 115, 'sans', 800, 'center', 'ink'),
 				line('stat', 540, 760, 38, 'sans', 400, 'center', 'ink'),
 				line('styles', 540, 812, 28, 'mono', 400, 'center', 'muted'),
-				line('attribution', 540, 988, 22, 'mono', 400, 'center', 'muted'),
-				line('user', 70, 1026, 22, 'mono', 400, 'left', 'muted'),
-				line('footer', 1010, 1026, 22, 'mono', 400, 'right', 'muted')
+				line('attribution', 540, 960, 20, 'mono', 400, 'center', 'muted'),
+				line('brand', 1010, 1008, 34, 'sans', 700, 'right', 'ink'),
+				line('user', 70, 1040, 22, 'mono', 400, 'left', 'muted', 600),
+				line('footer', 1010, 1040, 20, 'mono', 400, 'right', 'muted')
 			]
 		};
 	}
@@ -78,9 +85,10 @@ export function shareLayout(format: ShareFormat): ShareLayout {
 			line('genre', 540, 1264, 162, 'sans', 800, 'center', 'ink'),
 			line('stat', 540, 1430, 51, 'sans', 400, 'center', 'ink'),
 			line('styles', 540, 1502, 36, 'mono', 400, 'center', 'muted'),
-			line('attribution', 540, 1742, 28, 'mono', 400, 'center', 'muted'),
-			line('user', 540, 1790, 30, 'mono', 400, 'center', 'muted'),
-			line('footer', 540, 1836, 30, 'mono', 400, 'center', 'muted')
+			line('attribution', 540, 1704, 26, 'mono', 400, 'center', 'muted'),
+			line('user', 540, 1752, 30, 'mono', 400, 'center', 'muted'),
+			line('brand', 540, 1818, 48, 'sans', 700, 'center', 'ink'),
+			line('footer', 540, 1868, 28, 'mono', 400, 'center', 'muted')
 		]
 	};
 }

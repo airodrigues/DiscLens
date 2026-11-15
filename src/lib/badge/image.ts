@@ -72,7 +72,7 @@ export async function renderBadgeImage(opts: { badge: Badge; text: ShareText; fo
 		ctx.fillRect(r.x, r.y, r.w, r.h);
 	}
 
-	const maxWidth = layout.width - 2 * layout.margin;
+	const fullWidth = layout.width - 2 * layout.margin;
 	ctx.textBaseline = 'alphabetic';
 	for (const { line, text: value } of drawn) {
 		const spacing = (s: number) => (line.key === 'genre' ? -0.03 * s : line.key === 'eyebrow' ? 0.1 * s : 0);
@@ -80,6 +80,7 @@ export async function renderBadgeImage(opts: { badge: Badge; text: ShareText; fo
 			ctx.font = fontOf(line, s);
 			if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D).letterSpacing = `${spacing(s)}px`;
 		};
+		const maxWidth = line.maxWidth ?? fullWidth;
 		const content = line.key === 'eyebrow' ? value.toUpperCase() : value;
 		let size = line.size;
 		set(size);

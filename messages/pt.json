@@ -237,7 +237,8 @@
 	"attribution_data": "Dados fornecidos pelo Discogs",
 	"view_on_discogs": "Ver no Discogs",
 	"notice_discogs": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
-	"notice_discogs_translation": "Este aplicativo usa a API do Discogs, mas não é afiliado, patrocinado nem endossado pelo Discogs. ‘Discogs’ é uma marca registrada da Zink Media, LLC.",
+	"notice_discogs_translation": "Este aplicativo usa a API do Discogs, mas não é afiliado, patrocinado nem endossado pelo Discogs. ‘Discogs’ é uma marca registrada da Zink Media, LLC."
+,
 	"badge_aria": "Selo {genre}",
 	"badge_title": "Seu selo",
 	"badge_intro": "O gênero com mais discos na sua coleção do Discogs. Muda quando outro gênero passar à frente.",
@@ -250,7 +251,7 @@
 	"reveal_aria": "Seu novo selo: {genre}",
 	"reveal_eyebrow": "Seu selo",
 	"reveal_skip": "Pular",
-	"share_eyebrow": "Minha coleção no Discogs",
+	"share_eyebrow": "Minha coleção",
 	"share_format": "Formato",
 	"share_square": "Quadrado",
 	"share_stories": "Stories",

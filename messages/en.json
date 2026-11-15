@@ -237,7 +237,8 @@
 	"attribution_data": "Data provided by Discogs",
 	"view_on_discogs": "View on Discogs",
 	"notice_discogs": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
-	"notice_discogs_translation": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
+	"notice_discogs_translation": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC."
+,
 	"badge_aria": "{genre} badge",
 	"badge_title": "Your badge",
 	"badge_intro": "The genre with the most records in your Discogs collection. It changes when another genre moves ahead.",
@@ -250,7 +251,7 @@
 	"reveal_aria": "Your new badge: {genre}",
 	"reveal_eyebrow": "Your badge",
 	"reveal_skip": "Skip",
-	"share_eyebrow": "My Discogs collection",
+	"share_eyebrow": "My collection",
 	"share_format": "Format",
 	"share_square": "Square",
 	"share_stories": "Stories",

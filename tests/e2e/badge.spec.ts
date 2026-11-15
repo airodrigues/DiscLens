@@ -131,6 +131,30 @@ test.describe('share images', () => {
 		expect(await noHScroll(page)).toBe(true);
 	});
 
+	test('Share and Download are disabled while the images regenerate', async ({ page }) => {
+		await page.goto('/disclens/badge');
+		const share = page.getByTestId('badge-share');
+		await expect(share.getByRole('button', { name: 'Baixar imagem' })).toBeEnabled();
+		const seen = await page.evaluate(async () => {
+			const busyBox = document.querySelector('[data-testid="badge-share"] [aria-busy]')!;
+			const buttons = [...busyBox.querySelectorAll('button')];
+			let sawBusy = false;
+			const check = () => {
+				if (busyBox.getAttribute('aria-busy') === 'true' && buttons.every((b) => b.disabled)) sawBusy = true;
+			};
+			const mo = new MutationObserver(check);
+			mo.observe(busyBox, { attributes: true, subtree: true });
+			(document.querySelector('[data-testid="badge-share"] input[type=checkbox]') as HTMLInputElement).click();
+			while (busyBox.getAttribute('aria-busy') !== 'true') await new Promise((r) => setTimeout(r, 0));
+			check();
+			mo.disconnect();
+			return sawBusy;
+		});
+		expect(seen).toBe(true);
+		await expect(share.getByRole('button', { name: 'Baixar imagem' })).toBeEnabled();
+		await expect(share.getByRole('button', { name: 'Compartilhar' })).toBeEnabled();
+	});
+
 	test('share controls meet the touch target sizes', async ({ page }) => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.goto('/disclens/badge');
