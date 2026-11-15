@@ -129,7 +129,7 @@
 	"auth_error": "Couldn't connect to Discogs. Try again.",
 	"auth_expired": "Your Discogs connection expired. Reconnect your account.",
 	"settings_danger_error": "Couldn't delete your data. Try again.",
-	"status_want_other": "Another pressing is on your wantlist",
+	"status_want_other": "Other pressing on wantlist",
 	"dig_search_label": "Search by artist, title or barcode",
 	"dig_search_placeholder": "Artist, title or barcode",
 	"dig_camera": "Scan a barcode with the camera",

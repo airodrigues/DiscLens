@@ -16,7 +16,7 @@
 			{m.status_want()}
 		</span>
 	{:else}
-		<div class="{band} bg-accent text-bg">
+		<div class="{band} border border-transparent bg-accent text-bg">
 			<Heart size={20} fill="currentColor" stroke="currentColor" aria-hidden="true" />
 			{m.status_want()}
 		</div>
@@ -42,7 +42,7 @@
 			{m.status_have()}
 		</span>
 	{:else}
-		<div class="{band} bg-ink text-bg">
+		<div class="{band} border border-transparent bg-ink text-bg">
 			<Check size={20} strokeWidth={3} aria-hidden="true" />
 			{m.status_have()}
 		</div>

@@ -251,8 +251,9 @@ test('the main result shows a full-width band for every match state', async ({ p
 		['kilo kane', 'Está na sua wantlist', 'rgb(255, 200, 61)'],
 		['golden orchestra', 'Já tenho', 'rgb(241, 237, 228)'],
 		['electric harbor', 'Você tem outra edição', 'rgba(0, 0, 0, 0)'],
-		['distant horizon', 'Outra edição está na sua wantlist', 'rgba(0, 0, 0, 0)']
+		['distant horizon', 'Outra edição na wantlist', 'rgba(0, 0, 0, 0)']
 	];
+	const heights: number[] = [];
 	for (const [term, text, background] of states) {
 		await search(page, term);
 		const banner = page.getByTestId('main-banner');
@@ -260,10 +261,13 @@ test('the main result shows a full-width band for every match state', async ({ p
 		const box = await banner.locator('> *').first().evaluate((el) => {
 			const column = el.closest('section')!.getBoundingClientRect();
 			const r = el.getBoundingClientRect();
-			return { width: r.width, column: column.width, bg: getComputedStyle(el).backgroundColor, display: getComputedStyle(el).display };
+			return { width: r.width, height: r.height, column: column.width, bg: getComputedStyle(el).backgroundColor, display: getComputedStyle(el).display };
 		});
 		expect(Math.abs(box.width - box.column), term).toBeLessThanOrEqual(1);
 		expect(box.bg, term).toBe(background);
 		expect(box.display).toBe('flex');
+		heights.push(box.height);
 	}
+	// Filled and outlined bands have the same height.
+	for (const h of heights) expect(Math.abs(h - heights[0])).toBeLessThanOrEqual(0.5);
 });
