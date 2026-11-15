@@ -127,3 +127,7 @@ Decisões:
 - Mapa acessível: uma parada de Tab, setas percorrem os países na ordem de quantidade; 'Ver todos os países' dá acesso por toque aos países pequenos.
 - Foco no mapa: o caminho focado/selecionado é destacado por um contorno sobreposto (não reordena o DOM); o retângulo do `:focus-visible` global fica desligado nos países.
 - Pendência anterior que continua: teste automático para o redirecionamento externo do login (commit 73cd48e).
+
+## Dica de instalação como app (PWA) — pedido do dono em 2026-11-15, implementado
+
+Plano: `docs/superpowers/plans/2026-11-15-install-hint.md`. `installMode()` (`src/lib/install.ts`) escolhe entre `installed`, `prompt` (Android/Chromium com `beforeinstallprompt`: botão "Instalar o DiscLens"), `ios` (passos Compartilhar → Adicionar à Tela de Início), `android-manual` (menu ⋮ → Instalar app) e `desktop`. O evento do Chrome é capturado uma vez no layout raiz (`src/lib/install-prompt.svelte.ts`) e vale em qualquer tela; depois de usado (aceito ou recusado) é descartado. Aparece em Configurações (seção `#install`) e numa linha dispensável no topo do Garimpo (`localStorage` `dl_install_hint_dismissed`), nunca no computador nem quando já instalado. A instalação real só pode ser testada publicado (HTTPS) — incluir no item 8 da lista de publicação.
