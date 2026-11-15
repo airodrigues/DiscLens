@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>DiscLens — Painel v2</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#F1EDE4}a:hover{color:#FFC83D}
+</style>
+</helmet>
+<div style="background: {{bg}}; color: #F1EDE4; font-family: 'Archivo', sans-serif; min-height: 2480px; display: flex; flex-wrap: wrap">
+<nav aria-label="Principal" style="flex: 1 1 220px; box-sizing: border-box; padding: 32px 28px; border-right: 1px solid #34322E; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; align-items: center; gap: 10px">
+<svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="#F1EDE4" stroke-width="1.5"><circle cx="14" cy="14" r="12.5"></circle><circle cx="14" cy="14" r="8"></circle><circle cx="14" cy="14" r="3.5" fill="#FFC83D" stroke="none"></circle></svg>
+<span style="font-size: 20px; font-weight: 800; letter-spacing: -0.02em">DiscLens</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px; font-size: 15px">
+<a href="#" aria-current="page" style="display: flex; gap: 14px; align-items: center; min-height: 44px; text-decoration: none; color: #FFC83D; font-weight: 600"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px">01</span>Painel</a>
+<a href="#" style="display: flex; gap: 14px; align-items: center; min-height: 44px; text-decoration: none"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">02</span>Coleção</a>
+<a href="#" style="display: flex; gap: 14px; align-items: center; min-height: 44px; text-decoration: none"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">03</span>Wantlist</a>
+<a href="#" style="display: flex; gap: 14px; align-items: center; min-height: 44px; text-decoration: none"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">04</span>Oportunidades</a>
+<a href="#" style="display: flex; gap: 14px; align-items: center; min-height: 44px; text-decoration: none"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">05</span>Garimpo</a>
+</div>
+<div style="margin-top: auto; display: flex; flex-direction: column; gap: 12px">
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92; line-height: 1.5">Sincronizado com o Discogs<br>há 2 horas</div>
+<button type="button" style="min-height: 44px; background: transparent; color: #F1EDE4; border: 1px solid #F1EDE4; border-radius: 2px; font: 600 14px 'Archivo', sans-serif; cursor: pointer">Sincronizar dados</button>
+</div>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 40px 48px 64px; display: flex; flex-direction: column; gap: 48px">
+<header style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; justify-content: space-between">
+<div>
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Coleção de @seu_usuario</div>
+<h1 style="margin: 8px 0 0; font-size: 56px; line-height: 1; font-weight: 800; letter-spacing: -0.03em">1.284 discos</h1>
+</div>
+<button type="button" style="min-height: 48px; padding: 0 22px; background: #FFC83D; color: #1C1B19; border: 0; border-radius: 2px; font: 600 15px 'Archivo', sans-serif; cursor: pointer">O que tocar hoje?</button>
+</header>
+
+<section aria-label="Resumo" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 40px; border-top: 1px solid #F1EDE4">
+<div style="padding: 20px 0; grid-column: span 2; min-width: 0">
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Valor estimado · mediano</div>
+<div style="margin-top: 8px; font-size: 40px; font-weight: 800; letter-spacing: -0.02em">R$ 86.400</div>
+<div style="margin-top: 18px; position: relative; height: 2px; background: #5E5A52"><span style="position: absolute; left: 38%; top: -5px; width: 12px; height: 12px; border-radius: 50%; background: #FFC83D"></span></div>
+<div style="margin-top: 10px; display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92"><span>mín. R$ 52.100</span><span>máx. R$ 141.900</span></div>
+</div>
+<div style="padding: 20px 0">
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Wantlist</div>
+<div style="margin-top: 8px; font-size: 40px; font-weight: 800; letter-spacing: -0.02em">213</div>
+<div style="margin-top: 8px; font-size: 14px; color: #A39D92">discos desejados</div>
+</div>
+<div style="padding: 20px 0">
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Oportunidades</div>
+<div style="margin-top: 8px; font-size: 40px; font-weight: 800; letter-spacing: -0.02em; color: #FFC83D">7</div>
+<div style="margin-top: 8px; font-size: 14px; color: #A39D92">quedas de preço esta semana</div>
+</div>
+<div style="padding: 20px 0">
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Novos em 12 meses</div>
+<div style="margin-top: 8px; font-size: 40px; font-weight: 800; letter-spacing: -0.02em">+103</div>
+<div style="margin-top: 8px; font-size: 14px; color: #A39D92">discos adicionados</div>
+</div>
+</section>
+
+<section style="border-top: 1px solid #34322E; padding-top: 16px; min-width: 0">
+<dc-import name="Mapa" bg="{{bg}}" hint-size="100%,620px"></dc-import>
+</section>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 48px 56px">
+<section style="border-top: 1px solid #34322E; padding-top: 16px; min-width: 0">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Por década</h2>
+<p style="margin: 6px 0 0; font-size: 14px; color: #A39D92">Cada barra dividida pelo gênero principal do disco.</p>
+<div style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px">
+<sc-for list="{{genreKeys}}" as="g" hint-placeholder-count="7">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: {{g.c}}"></span>{{g.l}}</span>
+</sc-for>
+</div>
+<div role="img" aria-label="Discos por década, divididos por gênero. Década com mais discos: anos 70, com 412." style="margin-top: 20px; height: 262px; display: flex; align-items: flex-end; gap: 12px">
+<sc-for list="{{decades}}" as="d" hint-placeholder-count="8">
+<div title="{{d.tip}}" style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 8px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: center">
+<span>{{d.n}}</span>
+<div style="display: flex; flex-direction: column-reverse; gap: 2px">
+<sc-for list="{{d.segs}}" as="s" hint-placeholder-count="4">
+<div title="{{s.tip}}" style="height: {{s.h}}px; background: {{s.c}}; border-radius: {{s.r}}"></div>
+</sc-for>
+</div>
+<span style="color: #A39D92">{{d.l}}</span>
+</div>
+</sc-for>
+</div>
+<p style="margin: 12px 0 0; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">14 discos sem ano informado</p>
+</section>
+
+<section style="border-top: 1px solid #34322E; padding-top: 16px; min-width: 0">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Por gênero</h2>
+<p style="margin: 6px 0 0; font-size: 14px; color: #A39D92">Um disco pode ter mais de um gênero.</p>
+<div style="margin-top: 22px; display: flex; flex-direction: column; gap: 16px">
+<sc-for list="{{genres}}" as="g" hint-placeholder-count="7">
+<div title="{{g.tip}}" style="display: grid; grid-template-columns: 100px minmax(0, 1fr) 44px; gap: 12px; align-items: center; font-size: 14px">
+<span>{{g.l}}</span>
+<div style="height: 12px; width: {{g.w}}%; background: {{g.c}}; border-radius: 0 2px 2px 0"></div>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right; color: #A39D92">{{g.n}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 48px 56px">
+<section style="border-top: 1px solid #34322E; padding-top: 16px; min-width: 0">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Estilos mais presentes</h2>
+<p style="margin: 6px 0 0; font-size: 14px; color: #A39D92">A cor indica o gênero do estilo.</p>
+<div style="margin-top: 18px; display: flex; flex-direction: column">
+<sc-for list="{{styles}}" as="s" hint-placeholder-count="10">
+<div title="{{s.tip}}" style="display: grid; grid-template-columns: 24px minmax(0, 1fr) 44px; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid #34322E; font-size: 14px">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">{{s.rank}}</span>
+<div style="min-width: 0; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 8px"><span>{{s.l}}</span><span style="font-size: 12px; color: #A39D92">{{s.g}}</span></div>
+<div style="height: 4px; width: {{s.w}}%; background: {{s.c}}; border-radius: 0 2px 2px 0"></div>
+</div>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right; color: #A39D92">{{s.n}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section style="border-top: 1px solid #34322E; padding-top: 16px; min-width: 0">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Coleção crescendo</h2>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">discos adicionados por mês · 24 meses</span>
+</div>
+<div role="img" aria-label="Discos adicionados por mês nos últimos 24 meses. Maior mês: junho de 2025, com 22." style="margin-top: 24px; height: 180px; display: flex; align-items: flex-end; gap: 3px; border-bottom: 1px solid #5E5A52">
+<sc-for list="{{months}}" as="mo" hint-placeholder-count="24">
+<div title="{{mo.tip}}" style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; height: 100%">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #F1EDE4">{{mo.top}}</span>
+<div style="width: 100%; height: {{mo.h}}px; background: {{mo.c}}; border-radius: 2px 2px 0 0"></div>
+</div>
+</sc-for>
+</div>
+<div style="margin-top: 8px; display: flex; gap: 3px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #A39D92">
+<sc-for list="{{months}}" as="mo" hint-placeholder-count="24">
+<span style="flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: visible">{{mo.axis}}</span>
+</sc-for>
+</div>
+<div style="margin-top: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 28px 32px">
+<div style="min-width: 0">
+<h3 style="margin: 0; font-size: 15px; font-weight: 600">Artistas</h3>
+<div style="margin-top: 10px; display: flex; flex-direction: column; gap: 10px; font-size: 14px">
+<sc-for list="{{artists}}" as="a" hint-placeholder-count="6">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; gap: 8px"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{a.l}}</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">{{a.n}}</span></div>
+<div style="height: 3px; width: {{a.w}}%; background: #8F897E"></div>
+</div>
+</sc-for>
+</div>
+</div>
+<div style="min-width: 0">
+<h3 style="margin: 0; font-size: 15px; font-weight: 600">Selos</h3>
+<div style="margin-top: 10px; display: flex; flex-direction: column; gap: 10px; font-size: 14px">
+<sc-for list="{{labels}}" as="a" hint-placeholder-count="6">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; gap: 8px"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{a.l}}</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">{{a.n}}</span></div>
+<div style="height: 3px; width: {{a.w}}%; background: #8F897E"></div>
+</div>
+</sc-for>
+</div>
+</div>
+</div>
+</section>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 48px 56px">
+<section style="border-top: 1px solid #34322E; padding-top: 16px; min-width: 0">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Formatos</h2>
+<div role="img" aria-label="Formatos: LP 71%, 12 polegadas 11%, 7 polegadas 9%, CD 9%." style="margin-top: 18px; display: flex; gap: 2px; height: 16px">
+<div title="LP · 912 discos" style="width: 71%; background: #BA7C30; border-radius: 2px 0 0 2px"></div><div title="12&quot; · 141 discos" style="width: 11%; background: #9A74D1"></div><div title="7&quot; · 116 discos" style="width: 9%; background: #8F897E"></div><div title="CD · 115 discos" style="width: 9%; background: #5E5A52; border-radius: 0 2px 2px 0"></div>
+</div>
+<div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px 20px; font-family: 'IBM Plex Mono', monospace; font-size: 12px">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: #BA7C30"></span>LP 71%</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: #9A74D1"></span>12" 11%</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: #8F897E"></span>7" 9%</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 2px; background: #5E5A52"></span>CD 9%</span>
+</div>
+</section>
+<section style="border-top: 1px solid #34322E; padding-top: 16px; min-width: 0; grid-column: span 2">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 16px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Oportunidades na wantlist</h2>
+<a href="#" style="font-size: 14px; min-height: 44px; display: inline-flex; align-items: center">Ver todas</a>
+</div>
+<div style="margin-top: 4px; display: flex; flex-direction: column">
+<sc-for list="{{deals}}" as="o" hint-placeholder-count="4">
+<div style="display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto; gap: 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid #34322E">
+<div aria-hidden="true" style="width: 52px; height: 52px; background: {{o.c}}"></div>
+<div style="min-width: 0"><div style="font-size: 16px; font-weight: 600">{{o.t}}</div><div style="margin-top: 2px; font-size: 14px; color: #A39D92">{{o.a}} · {{o.y}}</div></div>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; padding: 4px 8px; border: 1px solid #FFC83D; border-radius: 2px; color: #FFC83D">{{o.d}}</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 15px; min-width: 72px; text-align: right">{{o.p}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"bg":{"editor":"color","default":"#1C1B19","options":["#1C1B19","#222120","#171615"],"section":"Fundo"},"$preview":{"width":1440,"height":2480}}'>
+class Component extends DCLogic {
+renderVals() {
+var G = [
+  { l: 'Rock', c: '#2A9E8F' },
+  { l: 'Latin', c: '#D9603F' },
+  { l: 'Jazz', c: '#6F7FE6' },
+  { l: 'Funk / Soul', c: '#7F9832' },
+  { l: 'Electronic', c: '#C95E8C' },
+  { l: 'Hip Hop', c: '#3F8FD0' },
+  { l: 'Outros', c: '#5E5A52' }
+];
+var gc = {}; G.forEach(function (g) { gc[g.l] = g.c; });
+var D = [
+  ['50', 22, [.05, .15, .55, .05, 0, 0, .20]],
+  ['60', 148, [.25, .30, .25, .10, 0, 0, .10]],
+  ['70', 412, [.30, .25, .15, .20, .03, 0, .07]],
+  ['80', 286, [.35, .25, .08, .12, .12, .02, .06]],
+  ['90', 171, [.30, .20, .10, .10, .12, .12, .06]],
+  ['00', 96, [.30, .20, .12, .08, .15, .10, .05]],
+  ['10', 104, [.35, .20, .12, .10, .10, .08, .05]],
+  ['20', 45, [.30, .20, .15, .10, .10, .10, .05]]
+];
+var maxD = 412, H = 220;
+var decades = D.map(function (d) {
+  var left = d[1];
+  var parts = d[2].map(function (s, i) {
+    var n = i === 6 ? left : Math.round(d[1] * s);
+    if (i < 6) left -= n;
+    return { g: G[i], n: n };
+  }).filter(function (p) { return p.n > 0; });
+  var segs = parts.map(function (p, i) {
+    return {
+      h: Math.max(2, Math.round(p.n / maxD * H)),
+      c: p.g.c,
+      r: i === parts.length - 1 ? '2px 2px 0 0' : '0',
+      tip: 'Anos ' + d[0] + ' · ' + p.g.l + ': ' + p.n
+    };
+  });
+  return { l: d[0] + 's', n: d[1], segs: segs, tip: 'Anos ' + d[0] + ': ' + d[1] + ' discos' };
+});
+var genres = [['Rock', 438], ['Latin', 356], ['Jazz', 301], ['Funk / Soul', 244], ['Electronic', 139], ['Hip Hop', 61], ['Outros', 48]].map(function (g) {
+  return { l: g[0], n: g[1], w: Math.round(g[1] / 438 * 100), c: gc[g[0]], tip: g[0] + ': ' + g[1] + ' discos' };
+});
+var styles = [['Samba', 'Latin', 142], ['MPB', 'Latin', 131], ['Soul', 'Funk / Soul', 118], ['Hard Bop', 'Jazz', 96], ['Psychedelic Rock', 'Rock', 88], ['Bossa Nova', 'Latin', 84], ['Funk', 'Funk / Soul', 79], ['Prog Rock', 'Rock', 61], ['Disco', 'Electronic', 44], ['Boom Bap', 'Hip Hop', 31]].map(function (s, i) {
+  return { rank: String(i + 1).padStart(2, '0'), l: s[0], g: s[1], n: s[2], w: Math.round(s[2] / 142 * 100), c: gc[s[1]], tip: s[0] + ' (' + s[1] + '): ' + s[2] };
+});
+var M = [9, 12, 7, 15, 11, 8, 22, 14, 10, 13, 9, 18, 6, 11, 8, 9, 7, 12, 10, 6, 9, 8, 7, 10];
+var mn = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+var months = M.map(function (n, i) {
+  var mi = (11 + i) % 12, yr = 24 + Math.floor((11 + i) / 12);
+  var last = i === M.length - 1;
+  return {
+    h: Math.round(n / 22 * 140),
+    c: last ? '#FFC83D' : '#3F8FD0',
+    top: (n === 22 || last) ? String(n) : '',
+    axis: i % 6 === 0 || last ? mn[mi] + '/' + yr : '',
+    tip: mn[mi] + '/' + yr + ': ' + n + ' discos' + (last ? ' (mês atual)' : '')
+  };
+});
+var artists = [['Jorge Ben', 18], ['Tim Maia', 15], ['Miles Davis', 14], ['Caetano Veloso', 13], ['Milton Nascimento', 11], ['Gal Costa', 10]].map(function (a) { return { l: a[0], n: a[1], w: Math.round(a[1] / 18 * 100) }; });
+var labels = [['Philips', 64], ['Odeon', 51], ['Blue Note', 38], ['Polydor', 33], ['Som Livre', 29], ['Columbia', 27]].map(function (a) { return { l: a[0], n: a[1], w: Math.round(a[1] / 64 * 100) }; });
+return {
+  bg: this.props.bg ?? '#1C1B19',
+  genreKeys: G,
+  decades: decades,
+  genres: genres,
+  styles: styles,
+  months: months,
+  artists: artists,
+  labels: labels,
+  deals: [
+    { t: 'Racional Vol. 1', a: 'Tim Maia', y: '1975', d: '−18% em 30 dias', p: 'R$ 620', c: '#B5472F' },
+    { t: 'Arthur Verocai', a: 'Arthur Verocai', y: '1972', d: '−12% em 30 dias', p: 'R$ 240', c: '#3F6B5C' },
+    { t: 'Journey in Satchidananda', a: 'Alice Coltrane', y: '1971', d: '−9% em 30 dias', p: 'R$ 310', c: '#8A6A2B' },
+    { t: 'A Tábua de Esmeralda', a: 'Jorge Ben', y: '1974', d: 'novo menor preço', p: 'R$ 450', c: '#4B5A8C' }
+  ]
+};
+}
+}
+</script>
+</body>
+</html>

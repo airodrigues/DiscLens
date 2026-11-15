@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Mapa de prensagem</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#F1EDE4}a:hover{color:#FFC83D}
+</style>
+</helmet>
+<div style="background: {{bg}}; color: #F1EDE4; font-family: 'Archivo', sans-serif; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 32px">
+<div style="min-width: 0; flex: 1 1 320px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Onde seus discos foram prensados</h2>
+<p style="margin: 6px 0 0; font-size: 14px; line-height: 1.5; color: #A39D92; max-width: 62ch">País de prensagem de cada disco, como está no Discogs. Não é o país de origem do artista: o Discogs não informa esse dado.</p>
+</div>
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">20 países · 1.274 discos com país</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 28px 40px; align-items: flex-start">
+<div style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div aria-live="polite" style="min-height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 0 10px; border-bottom: 1px solid #34322E">
+<sc-if value="{{hasSel}}" hint-placeholder-val="{{false}}">
+<span aria-hidden="true" style="width: 14px; height: 14px; border-radius: 2px; background: {{sel.fill}}; outline: 1px solid #5E5A52"></span>
+<span style="font-size: 18px; font-weight: 600">{{sel.name}}</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 14px">{{sel.count}}</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">{{sel.share}}</span>
+</sc-if>
+<sc-if value="{{noSel}}" hint-placeholder-val="{{true}}">
+<span style="font-size: 14px; color: #A39D92">Passe o mouse, toque ou use Tab em um país para ver o número de discos.</span>
+</sc-if>
+</div>
+<div style="position: relative; width: 100%; aspect-ratio: 960 / 470">
+<sc-if value="{{loading}}" hint-placeholder-val="{{true}}">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92; border: 1px dashed #34322E; border-radius: 2px">carregando mapa…</div>
+</sc-if>
+<svg viewBox="0 0 960 470" role="group" aria-label="Mapa-múndi: países de prensagem da coleção" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+<sc-for list="{{shapes}}" as="s" hint-placeholder-count="0">
+<path d="{{s.d}}" fill="{{s.fill}}" stroke="{{s.stroke}}" stroke-width="{{s.sw}}" stroke-linejoin="round" tabindex="{{s.tab}}" aria-label="{{s.label}}" onMouseEnter="{{s.pick}}" onFocus="{{s.pick}}" onClick="{{s.pick}}" style="cursor: {{s.cursor}}; outline: none"><title>{{s.label}}</title></path>
+</sc-for>
+</svg>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">
+<span>discos por país</span>
+<sc-for list="{{legend}}" as="k" hint-placeholder-count="6">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 18px; height: 10px; border-radius: 2px; background: {{k.c}}; outline: 1px solid #34322E"></span>{{k.l}}</span>
+</sc-for>
+</div>
+</div>
+
+<div style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 22px">
+<div>
+<h3 style="margin: 0; font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Mais prensados</h3>
+<ol style="margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column">
+<sc-for list="{{top}}" as="t" hint-placeholder-count="8">
+<li style="border-bottom: 1px solid #34322E">
+<button type="button" onClick="{{t.pick}}" aria-pressed="{{t.pressed}}" style="width: 100%; min-height: 44px; padding: 6px 0; background: transparent; border: 0; color: #F1EDE4; font: 400 14px 'Archivo', sans-serif; text-align: left; cursor: pointer; display: grid; grid-template-columns: 22px minmax(0, 1fr) 40px; gap: 10px; align-items: center">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">{{t.rank}}</span>
+<span style="min-width: 0; display: flex; flex-direction: column; gap: 5px">
+<span style="font-weight: {{t.weight}}">{{t.name}}</span>
+<span aria-hidden="true" style="height: 3px; width: {{t.w}}%; background: #FFC83D"></span>
+</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right; color: #A39D92">{{t.n}}</span>
+</button>
+</li>
+</sc-for>
+</ol>
+</div>
+<div>
+<h3 style="margin: 0; font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Fora do mapa</h3>
+<p style="margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: #A39D92">Regiões e países que não existem mais, como o Discogs registra.</p>
+<ul style="margin: 6px 0 0; padding: 0; list-style: none; font-size: 14px">
+<sc-for list="{{offMap}}" as="o" hint-placeholder-count="3">
+<li style="display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid #34322E"><span>{{o.name}} <span style="color: #A39D92">· {{o.note}}</span></span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">{{o.n}}</span></li>
+</sc-for>
+</ul>
+<p style="margin: 10px 0 0; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">10 discos sem país informado</p>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"bg":{"editor":"color","default":"#1C1B19"},"selected":{"editor":"text","default":""},"$preview":{"width":1120,"height":720}}'>
+class Component extends DCLogic {
+componentDidMount() {
+  var self = this;
+  fetch('/_blob/ea405fbd6ec7d9f8da08a6a4e5cc61c7')
+    .then(function (r) { return r.json(); })
+    .then(function (rows) { self.setState({ rows: rows }); })
+    .catch(function () { self.setState({ rows: [] }); });
+}
+renderVals() {
+  var self = this;
+  var bg = this.props.bg ?? '#1C1B19';
+  var DATA = {
+    '076': ['Brasil', 470], '840': ['Estados Unidos', 330], '826': ['Reino Unido', 187], '276': ['Alemanha', 88],
+    '392': ['Japão', 61], '250': ['França', 22], '528': ['Países Baixos', 14], '380': ['Itália', 11],
+    '032': ['Argentina', 9], '124': ['Canadá', 8], '388': ['Jamaica', 7], '484': ['México', 6],
+    '724': ['Espanha', 5], '620': ['Portugal', 4], '170': ['Colômbia', 4], '192': ['Cuba', 3],
+    '752': ['Suécia', 3], '036': ['Austrália', 3], '566': ['Nigéria', 2], '862': ['Venezuela', 2]
+  };
+  var TOTAL = 1284;
+  var RAMP = ['#62511F', '#8A6C20', '#B38A24', '#DDAA2E', '#FFC83D'];
+  var NODATA = '#2E2C28';
+  function step(n) { return n > 200 ? 4 : n > 60 ? 3 : n > 20 ? 2 : n > 5 ? 1 : 0; }
+  function fillFor(n) { return n ? RAMP[step(n)] : NODATA; }
+  function fmt(n) { return n.toLocaleString('pt-BR'); }
+  var picked = this.state && this.state.picked !== undefined ? this.state.picked : (this.props.selected || null);
+  function pickFn(id) { return function () { self.setState({ picked: id }); }; }
+
+  var rows = (this.state && this.state.rows) || null;
+  var names = {};
+  var shapes = (rows || []).map(function (r) {
+    var d = DATA[r.id];
+    var n = d ? d[1] : 0;
+    var name = d ? d[0] : r.name;
+    names[r.id] = name;
+    var isSel = r.id === picked;
+    return {
+      id: r.id, d: r.d, fill: fillFor(n),
+      stroke: isSel ? '#F1EDE4' : bg, sw: isSel ? 1.6 : 0.6,
+      tab: n ? '0' : '-1', cursor: n ? 'pointer' : 'default',
+      label: name + ': ' + (n ? (n === 1 ? '1 disco' : fmt(n) + ' discos') : 'nenhum disco'),
+      pick: pickFn(r.id), sel: isSel
+    };
+  });
+  shapes.sort(function (a, b) { return (a.sel ? 1 : 0) - (b.sel ? 1 : 0); });
+
+  var sel = null;
+  if (picked) {
+    var dd = DATA[picked];
+    var n = dd ? dd[1] : 0;
+    sel = {
+      name: dd ? dd[0] : (names[picked] || ''),
+      count: n ? (n === 1 ? '1 disco' : fmt(n) + ' discos') : 'nenhum disco',
+      share: n ? (Math.round(n / TOTAL * 1000) / 10).toLocaleString('pt-BR') + '% da coleção' : '',
+      fill: fillFor(n)
+    };
+  }
+
+  var ids = Object.keys(DATA).sort(function (a, b) { return DATA[b][1] - DATA[a][1]; }).slice(0, 8);
+  var top = ids.map(function (id, i) {
+    return {
+      rank: String(i + 1).padStart(2, '0'), name: DATA[id][0], n: fmt(DATA[id][1]),
+      w: Math.max(2, Math.round(DATA[id][1] / 470 * 100)),
+      pick: pickFn(id), pressed: id === picked ? 'true' : 'false', weight: id === picked ? 600 : 400
+    };
+  });
+
+  return {
+    bg: bg,
+    loading: rows === null,
+    shapes: shapes,
+    hasSel: !!sel,
+    noSel: !sel,
+    sel: sel || { name: '', count: '', share: '', fill: NODATA },
+    top: top,
+    legend: [
+      { l: '1–5', c: RAMP[0] }, { l: '6–20', c: RAMP[1] }, { l: '21–60', c: RAMP[2] },
+      { l: '61–200', c: RAMP[3] }, { l: '200+', c: RAMP[4] }, { l: 'nenhum', c: NODATA }
+    ],
+    offMap: [
+      { name: 'Europe', note: 'região', n: 30 },
+      { name: 'USSR', note: 'URSS', n: 3 },
+      { name: 'Yugoslavia', note: 'Iugoslávia', n: 2 }
+    ]
+  };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Paleta nova do DiscLens</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1040px; height: 900px; box-sizing: border-box; padding: 48px; background: #1C1B19; color: #F1EDE4; font-family: 'Archivo', sans-serif; display: flex; flex-direction: column; gap: 36px">
+<header>
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Tokens visuais · vale para o site inteiro</div>
+<h1 style="margin: 8px 0 0; font-size: 40px; line-height: 1; font-weight: 800; letter-spacing: -0.03em">Paleta nova</h1>
+</header>
+
+<section style="border-top: 1px solid #F1EDE4; padding-top: 16px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Base</h2>
+<div style="margin-top: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 28px">
+<sc-for list="{{base}}" as="t" hint-placeholder-count="8">
+<div style="display: flex; gap: 12px; align-items: center; min-width: 0">
+<span aria-hidden="true" style="flex: 0 0 auto; width: 44px; height: 44px; border-radius: 2px; background: {{t.c}}; outline: 1px solid #34322E"></span>
+<div style="min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 14px; font-weight: 600">{{t.name}}</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px">{{t.c}}</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #A39D92">{{t.note}}</span>
+</div>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section style="border-top: 1px solid #34322E; padding-top: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 16px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Séries (categorias)</h2>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">ordem fixa · ≥ 3:1 sobre o fundo · separação para daltonismo ΔE ≥ 8,7</span>
+</div>
+<div style="margin-top: 16px; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{series}}" as="s" hint-placeholder-count="8">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div aria-hidden="true" style="height: 72px; border-radius: 2px; background: {{s.c}}"></div>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px">{{s.n}} · {{s.c}}</span>
+<span style="font-size: 13px; color: #A39D92">{{s.use}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section style="border-top: 1px solid #34322E; padding-top: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 16px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">Escala do mapa (quantidade)</h2>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A39D92">uma cor só, a do destaque · passo mais fraco 2,2:1 sobre o fundo</span>
+</div>
+<div style="margin-top: 16px; display: flex; gap: 2px">
+<sc-for list="{{ramp}}" as="r" hint-placeholder-count="6">
+<div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<div aria-hidden="true" style="height: 40px; background: {{r.c}}"></div>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px">{{r.l}}</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #A39D92">{{r.c}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+
+<p style="margin: 0; font-size: 14px; line-height: 1.6; color: #A39D92; max-width: 80ch">O destaque <span style="color: #FFC83D">#FFC83D</span> continua reservado para ação, item atual e oportunidade; nenhuma série usa amarelo. A cor segue a entidade: Rock é sempre verde-azulado em todos os gráficos. Toda cor vem com rótulo ou legenda, nunca sozinha.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1040,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {
+  base: [
+    { name: 'Fundo', c: '#1C1B19', note: 'antes #0D0D0C' },
+    { name: 'Linha', c: '#34322E', note: 'antes #2A2926' },
+    { name: 'Texto', c: '#F1EDE4', note: '14,7:1' },
+    { name: 'Texto suave', c: '#A39D92', note: '6,4:1 · antes #9A948A' },
+    { name: 'Destaque', c: '#FFC83D', note: '11,1:1 · texto sobre ele #1C1B19' },
+    { name: 'Barra neutra', c: '#5E5A52', note: '“Outros”, CD' },
+    { name: 'Série clara', c: '#8F897E', note: 'barras secundárias' },
+    { name: 'Sem dados (mapa)', c: '#2E2C28', note: 'país sem discos' }
+  ],
+  series: [
+    { n: '1', c: '#2A9E8F', use: 'Rock' },
+    { n: '2', c: '#D9603F', use: 'Latin' },
+    { n: '3', c: '#6F7FE6', use: 'Jazz' },
+    { n: '4', c: '#7F9832', use: 'Funk / Soul' },
+    { n: '5', c: '#C95E8C', use: 'Electronic' },
+    { n: '6', c: '#3F8FD0', use: 'Hip Hop · meses' },
+    { n: '7', c: '#BA7C30', use: 'LP' },
+    { n: '8', c: '#9A74D1', use: '12"' }
+  ],
+  ramp: [
+    { l: '1–5', c: '#62511F' }, { l: '6–20', c: '#8A6C20' }, { l: '21–60', c: '#B38A24' },
+    { l: '61–200', c: '#DDAA2E' }, { l: '200+', c: '#FFC83D' }
+  ]
+};
+}
+}
+</script>
+</body>
+</html>

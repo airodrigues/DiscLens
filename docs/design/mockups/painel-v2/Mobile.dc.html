@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Painel v2 — mapa no celular</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#F1EDE4}a:hover{color:#FFC83D}
+</style>
+</helmet>
+<div style="width: 390px; height: 1180px; box-sizing: border-box; background: #1C1B19; color: #F1EDE4; font-family: 'Archivo', sans-serif; display: flex; flex-direction: column">
+<div style="flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 24px 16px 0; display: flex; flex-direction: column; gap: 28px">
+<header>
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Coleção de @seu_usuario</div>
+<h1 style="margin: 8px 0 0; font-size: 40px; line-height: 1; font-weight: 800; letter-spacing: -0.03em">1.284 discos</h1>
+</header>
+<section style="border-top: 1px solid #34322E; padding-top: 16px; min-width: 0">
+<dc-import name="Mapa" selected="076" bg="#1C1B19" hint-size="100%,980px"></dc-import>
+</section>
+</div>
+<nav aria-label="Principal" style="flex: 0 0 auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-top: 1px solid #34322E; background: #1C1B19">
+<a href="#" aria-current="page" style="min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; color: #FFC83D; font-size: 12px; font-weight: 600"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px">01</span>Painel</a>
+<a href="#" style="min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; font-size: 12px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #A39D92">02</span>Coleção</a>
+<a href="#" style="min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; font-size: 12px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #A39D92">03</span>Wantlist</a>
+<a href="#" style="min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; font-size: 12px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #A39D92">04</span>Ofertas</a>
+<a href="#" style="min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; font-size: 12px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #A39D92">05</span>Garimpo</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1180}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

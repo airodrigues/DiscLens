@@ -113,7 +113,7 @@ E-mail de contato do produto, quando for exibido em algum lugar: `contact@toolcr
 
 ## Próximo trabalho: redesenho do painel (pedido do dono em 2026-11-15)
 
-O dono testou com a conta real e achou que o painel "não pegou 100%". A direção A continua, mas ele quer o painel mais rico. Ainda NÃO foi desenhado nem implementado. Fluxo: primeiro mockup (artifact) para ele aprovar, depois plano curto, depois implementação por subagentes baratos.
+O dono testou com a conta real e achou que o painel "não pegou 100%". A direção A continua, mas ele quer o painel mais rico. Mockup v2 feito em 2026-11-15, aguardando aprovação do dono: https://claude.ai/artifact/JoTfZGgDL6zwuCCiSDjes1 (painel desktop, mapa no celular, paleta nova, componente do mapa). Ainda NÃO implementado. Fluxo: primeiro mockup (artifact) para ele aprovar, depois plano curto, depois implementação por subagentes baratos.
 
 Pedidos dele, nas palavras dele:
 - Uma seção com mapa-múndi na tela inicial, pintando os países "de onde são as bandas da minha coleção": quanto mais, mais forte a cor; ao passar o mouse ou tocar no país, aparece o número.
