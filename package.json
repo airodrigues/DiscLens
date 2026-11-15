@@ -16,6 +16,8 @@
 		"e2e": "playwright test",
 		"shots": "node scripts/screenshots.mjs",
 		"db:migrate:local": "wrangler d1 migrations apply DB --local",
+		"db:migrate:real": "wrangler d1 migrations apply DB --local --persist-to .wrangler/real",
+		"dev:real": "npm run build && wrangler dev --port 5180 --persist-to .wrangler/real",
 		"db:seed:local": "wrangler d1 execute DB --local --file seed/dev.sql",
 		"db:seed:gen": "node scripts/gen-seed.mjs"
 	},
