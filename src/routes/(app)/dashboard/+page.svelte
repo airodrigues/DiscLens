@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
 	import { href } from '#lib/i18n.js';
+	import { shouldReveal } from '#lib/badge/reveal.js';
 	import BadgeReveal from '#lib/components/BadgeReveal.svelte';
 	import { isFresh } from '#lib/freshness.js';
 	import { clock } from '#lib/now.svelte.js';
@@ -30,7 +31,7 @@
 	let revealing = $state(false);
 	onMount(() => {
 		const b = data.badge;
-		if (b.badge && b.badge.genre !== b.seenGenre) revealing = true;
+		if (shouldReveal(b.badge, b.seenGenre)) revealing = true;
 	});
 	async function revealClosed() {
 		revealing = false;

@@ -9,6 +9,51 @@ const blockSeen = (page: Page) => page.route('**/api/badge/seen', (route) => rou
 
 test.describe.configure({ mode: 'serial' });
 
+test('long genre (Latin): stays open until its last motion plus the hold, locks page scroll, no overflow at 390', async ({
+	page,
+	context,
+	baseURL
+}) => {
+	await blockSeen(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await asUser(context, baseURL, 4);
+	// Record how long the dialog lives, in the page (independent of test-runner latency).
+	await page.addInitScript(() => {
+		const w = window as unknown as { __reveal: { open?: number; close?: number } };
+		w.__reveal = {};
+		new MutationObserver(() => {
+			const there = !!document.querySelector('[data-testid=badge-reveal]');
+			if (there && w.__reveal.open === undefined) w.__reveal.open = performance.now();
+			if (!there && w.__reveal.open !== undefined && w.__reveal.close === undefined) w.__reveal.close = performance.now();
+		}).observe(document, { childList: true, subtree: true });
+	});
+	await page.goto('/disclens/dashboard');
+	const dialog = page.getByRole('dialog', { name: /Latin/ });
+	await expect(dialog).toBeVisible();
+
+	// Scroll lock while open; 390 px has no horizontal scroll.
+	const lock = () =>
+		page.evaluate(() => ({
+			html: getComputedStyle(document.documentElement).overflow,
+			body: getComputedStyle(document.body).overflow
+		}));
+	const open = await lock();
+	expect(open.html === 'hidden' || open.body === 'hidden').toBe(true);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+	expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+	await expect(dialog).toHaveCount(0, { timeout: 8000 });
+	const { open: t0, close: t1 } = await page.evaluate(
+		() => (window as unknown as { __reveal: { open: number; close: number } }).__reveal
+	);
+	// Latin's last motion ends at 2.85 s, plus the 1.2 s hold: the old fixed 3.8 s timer was too early.
+	expect(t1 - t0).toBeGreaterThan(3900);
+	expect(t1 - t0).toBeLessThan(5200);
+	const after = await lock();
+	expect(after).not.toEqual({ html: 'hidden', body: 'hidden' });
+	expect(after.html === 'hidden' || after.body === 'hidden').toBe(false);
+});
+
 test('user 4: reveal opens, Esc closes it, it stays seen after client navigation and reload', async ({
 	page,
 	context,

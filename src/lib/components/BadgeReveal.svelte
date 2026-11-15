@@ -7,7 +7,7 @@
 	import type { Badge as BadgeData } from '#lib/types.js';
 
 	// Full-screen celebration of a new collection genre badge (docs/design/mockups/selo/Animacao.dc.html).
-	// Ends by itself (animation + hold), on click/tap anywhere, Esc or "Pular". Reduced motion: a 0.5 s fade only.
+	// Ends by itself (last animation + 1.2 s hold), on click/tap anywhere, Esc or "Pular". Reduced motion: a 0.5 s fade only.
 	let { badge, onclose }: { badge: BadgeData; onclose: () => void } = $props();
 
 	const art = $derived(genreArt(badge.genre));
@@ -35,11 +35,31 @@
 	onMount(() => {
 		const previous = document.activeElement as HTMLElement | null;
 		dialog?.focus();
-		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		// The longest motion ends at 2.6 s, then a 1.2 s hold. Reduced motion: 0.5 s fade + hold.
-		const timer = setTimeout(close, (reduced ? 500 : 2600) + 1200);
+		// Close 1.2 s after the last animation of the stage ends (read from the DOM, so no per-genre table to keep).
+		// Reduced motion only has the 0.5 s stage fade. A cap protects against an animation that never reports.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const hold = () => {
+			timer = setTimeout(close, 1200);
+		};
+		const cap = setTimeout(close, 10000);
+		const frame = requestAnimationFrame(() => {
+			const running = (dialog?.getAnimations({ subtree: true }) ?? []).filter((a) => {
+				const t = a.effect?.getComputedTiming().endTime;
+				return typeof t === 'number' && Number.isFinite(t);
+			});
+			Promise.allSettled(running.map((a) => a.finished)).then(hold);
+		});
+		// Lock page scroll behind the overlay; always restored on cleanup (close or navigation).
+		const { overflow } = document.documentElement.style;
+		document.documentElement.style.overflow = 'hidden';
+		const bodyOverflow = document.body.style.overflow;
+		document.body.style.overflow = 'hidden';
 		return () => {
+			cancelAnimationFrame(frame);
 			clearTimeout(timer);
+			clearTimeout(cap);
+			document.documentElement.style.overflow = overflow;
+			document.body.style.overflow = bodyOverflow;
 			if (previous && previous.isConnected) previous.focus();
 		};
 	});
