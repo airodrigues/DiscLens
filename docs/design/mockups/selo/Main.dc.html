@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Os 15 selos</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1200px; height: 900px; box-sizing: border-box; padding: 48px; background: #1C1B19; color: #F1EDE4; font-family: 'Archivo', sans-serif; display: flex; flex-direction: column; gap: 32px">
+<header>
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #A39D92">Selo de gênero · um por gênero do Discogs</div>
+<h1 style="margin: 8px 0 0; font-size: 40px; line-height: 1; font-weight: 800; letter-spacing: -0.03em">Os 15 selos</h1>
+<p style="margin: 10px 0 0; font-size: 14px; color: #A39D92; max-width: 76ch">Disco com sulcos e rótulo na cor fixa do gênero, a mesma para todos os colecionadores. Pictogramas desenhados do zero, em linha simples, sem logotipos nem arte de terceiros.</p>
+</header>
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px 24px; border-top: 1px solid #34322E; padding-top: 28px">
+<sc-for list="{{genres}}" as="g" hint-placeholder-count="15">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 10px">
+<dc-import name="Selo" genre="{{g.name}}" size="{{size}}" hint-size="150px,150px"></dc-import>
+<div style="font-size: 15px; font-weight: 600; text-align: center">{{g.name}}</div>
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #A39D92">{{g.color}}</div>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+  var G = [
+    ['Rock', '#D9603F'], ['Latin', '#BA7C30'], ['Jazz', '#6F7FE6'], ['Electronic', '#3F8FD0'], ['Funk / Soul', '#C95E8C'],
+    ['Hip Hop', '#9A74D1'], ['Pop', '#2A9E8F'], ['Classical', '#B38A24'], ['Reggae', '#7F9832'], ['Blues', '#4F78B8'],
+    ['Folk, World, & Country', '#A8763E'], ['Stage & Screen', '#B05A7A'], ['Brass & Military', '#8F897E'], ["Children's", '#4FA89A'], ['Non-Music', '#7A756C']
+  ];
+  return { size: 150, genres: G.map(function (g) { return { name: g[0], color: g[1] }; }) };
+}
+}
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Selo de gênero — design
 
-Status: aprovado pelo dono em 2026-11-15. Próximo passo: mockup visual (artifact) para aprovação, depois o plano.
+Status: aprovado pelo dono em 2026-11-15. Mockup aprovado: https://claude.ai/artifact/PSouDabgPXrmcbKdK1QbLy (cópia em `docs/design/mockups/selo/`). Plano: `docs/superpowers/plans/2026-11-15-selo-genero.md`.
 
 ## Intenção
 
