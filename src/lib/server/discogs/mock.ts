@@ -178,3 +178,8 @@ export function forcedMockStatus(mockFlag: string | undefined, header: string | 
 	const n = Number(header);
 	return Number.isInteger(n) && n >= 400 && n <= 599 ? n : undefined;
 }
+
+/** Answers one api.discogs.com-style URL from the fixtures (used by the local __mock/discogs route). */
+export function answerMockUrl(url: URL): Promise<Response> {
+	return createMockFetch()(url);
+}
