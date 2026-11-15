@@ -77,7 +77,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [ ] Tarefa 15 — Publicação (só com autorização do dono)
 - [x] Painel v2 — mapa de prensagem, paleta nova, gráficos coloridos (2026-11-15)
 - [x] Conformidade com os termos da API do Discogs e SEO da página de entrada (2026-11-15; revisão final aprovada após correções)
-- [ ] Selo de gênero — Tarefa 1 feita (dados e API); Tarefas 2–5 pendentes. A página de entrada já anuncia o selo: terminar antes de publicar.
+- [x] Selo de gênero — selo na barra lateral e no Painel, tela "Seu selo", animação de comemoração e imagens para compartilhar (2026-11-15; leva final e revisão final pendentes)
 
 ## Decisões já tomadas fora do plano
 
@@ -150,3 +150,16 @@ Decisões:
 - `robots.txt` e `sitemap.xml` ficam na raiz de `toolcraftweb.com`, fora deste Worker: conteúdo em `docs/seo-root-files.md` (item 9 da lista de publicação).
 - Frescor em aba aberta: `src/lib/now.svelte.ts` é o relógio único do cliente (tique a cada 60 s e ao voltar à aba); toda decisão de frescor no cliente lê `clock.now`, e o mesmo tique refaz a checagem da sincronização automática.
 - Idioma na primeira visita: `/disclens/` só redireciona para `/en` (por `Accept-Language`) em navegação real de navegador (`Sec-Fetch-Mode: navigate` + `Sec-Fetch-Dest: document`); robôs e prévias de link recebem a página pt canônica. Imagem de compartilhamento por idioma: `disclens-og.png` (pt) e `disclens-og-en.png` (en).
+
+## Selo de gênero — pedido do dono em 2026-11-15, implementado
+
+Design aprovado: `docs/superpowers/specs/2026-11-15-selo-genero-design.md`. Mockups: `docs/design/mockups/selo/` (Selo, Lugar, Animacao, Compartilhar). Plano: `docs/superpowers/plans/2026-11-15-selo-genero.md`. Diário: `.superpowers/sdd/2026-11-15-selo-genero/progress.md`.
+
+Decisões:
+- Selo = gênero do Discogs com mais discos na coleção (gêneros como o Discogs define: Latin é Latin). Mínimo de 10 discos com gênero (`BADGE_MIN`). Arte dos 15 gêneros em `src/lib/badge/genres.ts` (cores e desenhos travados em teste); gênero desconhecido usa cor neutra sem desenho.
+- Colunas em `users` (migration 0010): `badge_genre`, `badge_count`, `badge_total`, `badge_styles`, `badge_at`, `badge_seen_genre`. Calculado em SQL no lote final da sincronização (`badgeUpdateStatement`, `src/lib/server/db/badge.ts`). Usuários que sincronizaram antes do selo: cálculo preguiçoso uma única vez em `getShell` (`ensureBadge`), só com `badge_at` nulo, `last_sync_at` preenchido e coleção não vazia; depois disso custo zero.
+- Comemoração (`BadgeReveal.svelte`): no Painel, só no cliente, quando o gênero atual difere de `badge_seen_genre` (gravado no servidor por `POST /api/badge/seen`, depois `invalidate('app:shell')`). Voltar a um gênero já tido é comemorado de novo (decisão do dono). Movimento reduzido = só esmaecer.
+- Lugares: barra lateral (abaixo do logo), topo do Painel em todas as larguras, linha em Configurações e tela `/badge` (com atribuição ao Discogs e `noindex`).
+- Imagens para compartilhar (quadrada 1080×1080 e stories 1080×1920) geradas no aparelho com Canvas (`src/lib/badge/layout.ts`, `image.ts`, `BadgeShare.svelte`); nada vai ao servidor. `@usuário` só com a caixa marcada (sempre desmarcada ao abrir). Termos do Discogs: a imagem leva "Dados fornecidos pelo Discogs", o topo diz só "Minha coleção" e "DiscLens" é sempre o texto de marca maior (teste garante). Compartilhar usa Web Share com arquivo quando disponível; senão baixa. Testar o compartilhamento num iPhone real depois de publicar (item 8 da lista).
+- Seed: usuários 1 e 3 já viram o selo (Rock); 4 (Latin) e 5 (Jazz) não viram — abrem a comemoração; 6 tem só 5 itens (sem selo); 31 e 32 têm selo ainda não calculado (`badge_at` nulo).
+
