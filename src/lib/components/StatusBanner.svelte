@@ -34,9 +34,29 @@
 			{m.status_want_other()}
 		</div>
 	{/if}
-{:else if status === 'have' || status === 'have-other'}
-	<span class="{tag} border border-ink text-ink">
-		<Check size={12} strokeWidth={3} aria-hidden="true" />
-		{status === 'have' ? m.status_have() : m.status_have_other()}
-	</span>
+{:else if status === 'have'}
+	<!-- Filled in ink: distinct from the filled accent "want" by hue and from "have-other" by fill. -->
+	{#if compact}
+		<span class="{tag} border border-ink text-ink">
+			<Check size={12} strokeWidth={3} aria-hidden="true" />
+			{m.status_have()}
+		</span>
+	{:else}
+		<div class="{band} bg-ink text-bg">
+			<Check size={20} strokeWidth={3} aria-hidden="true" />
+			{m.status_have()}
+		</div>
+	{/if}
+{:else if status === 'have-other'}
+	{#if compact}
+		<span class="{tag} border border-ink text-ink">
+			<Check size={12} strokeWidth={3} aria-hidden="true" />
+			{m.status_have_other()}
+		</span>
+	{:else}
+		<div class="{band} border border-ink text-ink">
+			<Check size={20} strokeWidth={3} aria-hidden="true" />
+			{m.status_have_other()}
+		</div>
+	{/if}
 {/if}

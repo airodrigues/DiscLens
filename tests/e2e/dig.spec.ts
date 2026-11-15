@@ -244,3 +244,26 @@ test('at 1440px the Garimpo column starts at the same left edge as the wantlist'
 	await open(page);
 	expect(await left(page)).toBe(wantlist);
 });
+
+test('the main result shows a full-width band for every match state', async ({ page }) => {
+	await open(page);
+	const states: Array<[string, string, string]> = [
+		['kilo kane', 'Está na sua wantlist', 'rgb(255, 200, 61)'],
+		['golden orchestra', 'Já tenho', 'rgb(241, 237, 228)'],
+		['electric harbor', 'Você tem outra edição', 'rgba(0, 0, 0, 0)'],
+		['distant horizon', 'Outra edição está na sua wantlist', 'rgba(0, 0, 0, 0)']
+	];
+	for (const [term, text, background] of states) {
+		await search(page, term);
+		const banner = page.getByTestId('main-banner');
+		await expect(banner).toContainText(text);
+		const box = await banner.locator('> *').first().evaluate((el) => {
+			const column = el.closest('section')!.getBoundingClientRect();
+			const r = el.getBoundingClientRect();
+			return { width: r.width, column: column.width, bg: getComputedStyle(el).backgroundColor, display: getComputedStyle(el).display };
+		});
+		expect(Math.abs(box.width - box.column), term).toBeLessThanOrEqual(1);
+		expect(box.bg, term).toBe(background);
+		expect(box.display).toBe('flex');
+	}
+});

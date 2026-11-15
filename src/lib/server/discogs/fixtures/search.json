@@ -353,6 +353,47 @@
 					"resource_url": "https://api.discogs.com/releases/910501"
 				}
 			]
+		},
+		{
+			"match": "distant horizon",
+			"results": [
+				{
+					"id": 910601,
+					"type": "release",
+					"title": "Orquestra Tropical - Distant Horizon",
+					"year": "1994",
+					"country": "US",
+					"master_id": 50101,
+					"thumb": "https://i.discogs.com/mock-910601.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Rock"
+					],
+					"style": [
+						"Indie Rock"
+					],
+					"barcode": [],
+					"uri": "/release/910601",
+					"resource_url": "https://api.discogs.com/releases/910601"
+				}
+			]
 		}
 	],
 	"barcodes": {
