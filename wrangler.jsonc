@@ -7,11 +7,6 @@
 	// No *.workers.dev address and no preview URLs: the app is reachable only through its own route on the custom domain.
 	"workers_dev": false,
 	"preview_urls": false,
-	// Only these paths of toolcraftweb.com reach the app; the rest of the site is untouched.
-	"routes": [
-		{ "pattern": "toolcraftweb.com/disclens*", "zone_name": "toolcraftweb.com" },
-		{ "pattern": "toolcraftweb.com/DiscLens*", "zone_name": "toolcraftweb.com" }
-	],
 	"assets": {
 		"binding": "ASSETS",
 		"directory": ".svelte-kit/cloudflare"

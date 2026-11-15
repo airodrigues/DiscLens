@@ -11,6 +11,8 @@
 		"dev": "vite dev --port 5173",
 		"build": "vite build",
 		"preview": "npm run build && wrangler dev --port 4173",
+		"deploy": "npm run build && wrangler deploy --route \"toolcraftweb.com/disclens*\" --route \"toolcraftweb.com/DiscLens*\"",
+		"deploy:cron": "wrangler deploy --config workers/cron/wrangler.jsonc",
 		"paraglide": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide",
 		"prepare": "npm run paraglide && svelte-kit sync",
 		"check": "npm run paraglide && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.service-worker.json --noEmit",
