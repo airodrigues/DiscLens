@@ -249,5 +249,15 @@
 	"settings_badge": "Seu selo",
 	"reveal_aria": "Seu novo selo: {genre}",
 	"reveal_eyebrow": "Seu selo",
-	"reveal_skip": "Pular"
+	"reveal_skip": "Pular",
+	"share_eyebrow": "Minha coleção no Discogs",
+	"share_format": "Formato",
+	"share_square": "Quadrado",
+	"share_stories": "Stories",
+	"share_show_user": "Mostrar @{username} na imagem",
+	"share_button": "Compartilhar",
+	"share_download": "Baixar imagem",
+	"share_note": "A imagem é criada no seu aparelho. Nada é enviado ao DiscLens.",
+	"share_preview_alt": "Prévia da imagem do selo",
+	"share_failed": "Não foi possível criar a imagem."
 }

@@ -93,3 +93,82 @@ test.describe('user 6 (below the minimum)', () => {
 		await expect(page.getByTestId('badge-genre')).toHaveCount(0);
 	});
 });
+
+test.describe('share images', () => {
+	const downloadOf = async (page: Page) => {
+		const button = page.getByRole('button', { name: 'Baixar imagem' });
+		await expect(button).toBeEnabled();
+		const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+		return download;
+	};
+
+	test('square and stories downloads, preview sizes, checkbox starts unchecked', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto('/disclens/badge');
+		const share = page.getByTestId('badge-share');
+		const preview = share.locator('img');
+		const checkbox = share.getByRole('checkbox');
+		await expect(checkbox).not.toBeChecked();
+		await expect(share.getByRole('button', { name: 'Quadrado' })).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(() => preview.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1080);
+		expect(await preview.evaluate((i: HTMLImageElement) => i.naturalHeight)).toBe(1080);
+		const sq = await downloadOf(page);
+		expect(sq.suggestedFilename()).toMatch(/^disclens-selo-rock-square\.png$/);
+		const stream = await sq.createReadStream();
+		let size = 0;
+		for await (const chunk of stream) size += (chunk as Buffer).length;
+		expect(size).toBeGreaterThan(10_000);
+
+		await share.getByRole('button', { name: 'Stories' }).click();
+		await expect(share.getByRole('button', { name: 'Stories' })).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(() => preview.evaluate((i: HTMLImageElement) => i.naturalHeight)).toBe(1920);
+		expect(await preview.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1080);
+		expect((await downloadOf(page)).suggestedFilename()).toBe('disclens-selo-rock-stories.png');
+
+		await checkbox.check();
+		await page.reload();
+		await expect(page.getByTestId('badge-share').getByRole('checkbox')).not.toBeChecked();
+		expect(await noHScroll(page)).toBe(true);
+	});
+
+	test('share controls meet the touch target sizes', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto('/disclens/badge');
+		const share = page.getByTestId('badge-share');
+		expect((await share.getByRole('button', { name: 'Compartilhar' }).boundingBox())!.height).toBeGreaterThanOrEqual(52);
+		for (const n of ['Baixar imagem', 'Quadrado', 'Stories'])
+			expect((await share.getByRole('button', { name: n }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		await expect(share.getByText('Nada é enviado ao DiscLens')).toBeVisible();
+	});
+
+	test('share uses navigator.share with the file when files can be shared', async ({ page }) => {
+		await page.addInitScript(() => {
+			(window as any).__shared = null;
+			navigator.canShare = () => true;
+			navigator.share = async (d) => {
+				(window as any).__shared = { name: d?.files?.[0]?.name, type: d?.files?.[0]?.type };
+			};
+		});
+		await page.goto('/disclens/badge');
+		const button = page.getByRole('button', { name: 'Compartilhar' });
+		await expect(button).toBeEnabled();
+		await button.click();
+		await expect.poll(() => page.evaluate(() => (window as any).__shared)).toEqual({
+			name: 'disclens-selo-rock-square.png',
+			type: 'image/png'
+		});
+	});
+
+	test('"@usuario" checkbox keeps image generation working (user 4, Latin)', async ({ page, context, baseURL }) => {
+		await context.addCookies([{ name: 'dl_dev_user', value: '4', url: baseURL! }]);
+		await page.goto('/disclens/en/badge');
+		await page.keyboard.press('Escape');
+		const share = page.getByTestId('badge-share');
+		await expect(share.getByRole('checkbox')).toBeVisible();
+		await expect(share.getByText('Show @reveal on the image')).toBeVisible();
+		await share.getByRole('checkbox').check();
+		await expect.poll(() => share.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1080);
+		const [d] = await Promise.all([page.waitForEvent('download'), share.getByRole('button', { name: 'Download image' }).click()]);
+		expect(d.suggestedFilename()).toBe('disclens-selo-latin-square.png');
+	});
+});

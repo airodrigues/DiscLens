@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ChevronLeft } from 'lucide-svelte';
 	import Badge from '#lib/components/Badge.svelte';
+	import BadgeShare from '#lib/components/BadgeShare.svelte';
 	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
 	import { collectionUrl } from '#lib/discogs-links.js';
 	import { intlLocale } from '#lib/format.js';
@@ -45,8 +46,7 @@
 				{/if}
 			</div>
 		</div>
-		<!-- Task 4 mounts the share controls here. -->
-		<div data-testid="badge-share"></div>
+		<div data-testid="badge-share"><BadgeShare {badge} username={data.user?.username ?? ''} /></div>
 		<DiscogsAttribution href={collectionUrl(data.user?.username ?? '')} class="self-start" />
 	{:else}
 		<p data-testid="badge-none" class="m-0 border-t border-line pt-[18px] text-[15px] leading-normal">

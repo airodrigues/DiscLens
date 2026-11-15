@@ -249,5 +249,15 @@
 	"settings_badge": "Your badge",
 	"reveal_aria": "Your new badge: {genre}",
 	"reveal_eyebrow": "Your badge",
-	"reveal_skip": "Skip"
+	"reveal_skip": "Skip",
+	"share_eyebrow": "My Discogs collection",
+	"share_format": "Format",
+	"share_square": "Square",
+	"share_stories": "Stories",
+	"share_show_user": "Show @{username} on the image",
+	"share_button": "Share",
+	"share_download": "Download image",
+	"share_note": "The image is created on your device. Nothing is sent to DiscLens.",
+	"share_preview_alt": "Preview of the badge image",
+	"share_failed": "Could not create the image."
 }
