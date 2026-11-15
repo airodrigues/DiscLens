@@ -14,7 +14,7 @@ export function formatPrice(value: number, currency: string, maximumFractionDigi
 	}
 }
 
-/** Font size (px) of the big price figure: 32 while the formatted text fits the half-width column, else 26. */
+/** Font size (px) of the big price figure: 32 for up to 9 characters ("R$ 999,99"), 26 beyond that. */
 export function mainPriceFontSize(formatted: string): 32 | 26 {
-	return formatted.length <= 8 ? 32 : 26;
+	return formatted.length <= 9 ? 32 : 26;
 }

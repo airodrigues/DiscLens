@@ -219,3 +219,19 @@ test('tapping an other-edition row promotes it to the main result and keeps the 
 	expect(await page.getByTestId('result-item').count()).toBeGreaterThanOrEqual(items - 1);
 	await expect(page.getByTestId('result-item').first()).toBeVisible();
 });
+
+test('a nine-character price keeps 32px and fits its column at 390px', async ({ page }) => {
+	// Tabular numerals make every digit the same width, so R$ 210,00 measures like R$ 999,99.
+	await open(page);
+	await search(page, 'golden orchestra');
+	const price = page.getByTestId('main-price');
+	await expect(price).toHaveText('R$ 210,00');
+	const fit = await price.evaluate((el) => {
+		const column = el.parentElement!.getBoundingClientRect();
+		const range = document.createRange();
+		range.selectNodeContents(el);
+		const text = range.getBoundingClientRect();
+		return { size: getComputedStyle(el).fontSize, inside: text.right <= column.right && text.width <= column.width };
+	});
+	expect(fit).toEqual({ size: '32px', inside: true });
+});
