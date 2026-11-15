@@ -235,3 +235,12 @@ test('a nine-character price keeps 32px and fits its column at 390px', async ({ 
 	});
 	expect(fit).toEqual({ size: '32px', inside: true });
 });
+
+test('at 1440px the Garimpo column starts at the same left edge as the wantlist', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const left = (p: Page) => p.getByRole('heading', { level: 1 }).evaluate((h) => h.getBoundingClientRect().left);
+	await page.goto('/disclens/wantlist');
+	const wantlist = await left(page);
+	await open(page);
+	expect(await left(page)).toBe(wantlist);
+});

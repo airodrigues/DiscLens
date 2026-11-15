@@ -202,7 +202,7 @@
 		[r.year, r.formatText, r.country].filter((p) => p !== null && p !== '').join(' · ');
 </script>
 
-<div class="mx-auto flex w-full max-w-[560px] flex-col gap-4">
+<div class="flex w-full max-w-[560px] flex-col gap-4">
 	<header class="flex flex-col gap-3.5">
 		<h1 class="m-0 text-[32px] font-extrabold tracking-[-0.03em] lg:text-[56px] lg:leading-none">{m.page_dig()}</h1>
 		<form role="search" onsubmit={onSubmit} class="flex gap-2">
