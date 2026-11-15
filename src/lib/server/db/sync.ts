@@ -56,7 +56,8 @@ export async function claimSyncStep(
 			`UPDATE sync_state SET locked_at = ?1, updated_at = ?1, error = NULL,
 			   phase = CASE WHEN phase = 'done' OR updated_at < ?4 THEN 'folders' ELSE phase END,
 			   page = CASE WHEN phase = 'done' OR updated_at < ?4 THEN 1 ELSE page END,
-			   pages = CASE WHEN phase = 'done' OR updated_at < ?4 THEN NULL ELSE pages END
+			   pages = CASE WHEN phase = 'done' OR updated_at < ?4 THEN NULL ELSE pages END,
+			   restarts = CASE WHEN phase = 'done' OR updated_at < ?4 THEN 0 ELSE restarts END
 			 WHERE user_id = ?2 AND (locked_at IS NULL OR locked_at < ?3)`
 		)
 		.bind(now, userId, lockStaleBefore, resumeAfter)
@@ -82,15 +83,30 @@ export async function failSyncStep(
 		.run();
 }
 
-/** Sends the sync back to the folders phase and releases the lock; only while `lock` is still this step's. */
-export async function restartSync(db: D1Database, userId: number, now: string, lock: string): Promise<void> {
-	await db
+/** A sync may start over this many times because a later page vanished; after that the step fails instead. */
+export const MAX_RESTARTS = 2;
+
+/**
+ * Sends the sync back to the folders phase and releases the lock, counting the restart. 'limit' when the
+ * restart budget is spent (nothing changed, the lock is still held), 'lost' when this step no longer holds the lock.
+ */
+export async function restartSync(
+	db: D1Database,
+	userId: number,
+	now: string,
+	lock: string
+): Promise<'restarted' | 'limit' | 'lost'> {
+	const r = await db
 		.prepare(
-			`UPDATE sync_state SET phase = 'folders', page = 1, pages = NULL, error = NULL, updated_at = ?, locked_at = NULL
-			 WHERE user_id = ? AND locked_at = ?`
+			`UPDATE sync_state SET phase = 'folders', page = 1, pages = NULL, error = NULL, updated_at = ?,
+			   locked_at = NULL, restarts = restarts + 1
+			 WHERE user_id = ? AND locked_at = ? AND restarts < ?`
 		)
-		.bind(now, userId, lock)
+		.bind(now, userId, lock, MAX_RESTARTS)
 		.run();
+	if (r.meta.changes === 1) return 'restarted';
+	const held = await db.prepare('SELECT 1 AS x FROM sync_state WHERE user_id = ? AND locked_at = ?').bind(userId, lock).first();
+	return held ? 'limit' : 'lost';
 }
 
 // Fenced: applies only while this step still holds the lock it claimed. A step whose lock was taken over

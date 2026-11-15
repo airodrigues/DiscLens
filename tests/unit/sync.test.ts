@@ -573,3 +573,62 @@ describe('a listing that shrank mid-sync', () => {
 		expect(p).toEqual({ phase: 'collection', page: 1, pages: null, error: 'unknown' });
 	});
 });
+
+describe('bounded restarts', () => {
+	const restarts = async () =>
+		(await db.prepare('SELECT restarts FROM sync_state WHERE user_id = ?').bind(user.id).first<{ restarts: number }>())!.restarts;
+	const always404 = () => hooked((path, q) => {
+		if (path.endsWith('/collection/folders/0/releases') && q?.page === 2) throw new DiscogsError(404, 'gone');
+	});
+
+	it('a page 2 that always 404s restarts twice, then fails as unknown and the loop stops', async () => {
+		const client = always404();
+		const seen: SyncProgress[] = [];
+		for (let i = 0; i < 30; i++) {
+			const p = await runSyncStep(db, client, user);
+			seen.push(p);
+			if (p.error) break;
+		}
+		const last = seen.at(-1)!;
+		expect(last).toMatchObject({ phase: 'collection', page: 2, error: 'unknown' });
+		expect(seen.filter((p) => p.phase === 'folders' && p.error === null)).toHaveLength(2); // the two restarts
+		expect(await restarts()).toBe(2);
+		expect(await getSyncState(db, user.id)).toMatchObject({ phase: 'collection', page: 2, error: 'unknown' });
+	});
+
+	it('a restart whose lock was taken over throws SyncBusyError', async () => {
+		const stolen = new Date(Date.now() + 1000).toISOString();
+		let hit = false;
+		const client = hooked(async (path, q) => {
+			if (path.endsWith('/collection/folders/0/releases') && q?.page === 2) {
+				hit = true;
+				await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stolen, user.id).run();
+				throw new DiscogsError(404, 'gone');
+			}
+		});
+		let thrown: unknown;
+		for (let i = 0; i < 6 && !thrown; i++) {
+			try {
+				await runSyncStep(db, client, user);
+				expect(hit).toBe(false); // the step that hit the 404 must not return normally
+			} catch (e) {
+				thrown = e;
+				expect(hit).toBe(true); // ...it is that very step that throws
+			}
+		}
+		expect(thrown).toBeInstanceOf(SyncBusyError);
+		expect(await restarts()).toBe(0);
+		expect((await db.prepare('SELECT locked_at FROM sync_state WHERE user_id = ?').bind(user.id).first<{ locked_at: string }>())!.locked_at).toBe(stolen);
+	});
+
+	it('a later, normal sync starts with restarts = 0', async () => {
+		const client = hooked(failOnce(isCollectionPage(2), () => new DiscogsError(404, 'gone')));
+		let p: SyncProgress = await runSyncStep(db, client, user);
+		for (let i = 0; i < 8 && (await restarts()) === 0; i++) p = await runSyncStep(db, client, user);
+		expect(await restarts()).toBe(1);
+		await syncToDone(client);
+		expect(await restarts()).toBe(1); // kept until the next fresh sync
+		await runSyncStep(db, mockClient(), user); // done -> a fresh sync
+		expect(await restarts()).toBe(0);
+	});
+});

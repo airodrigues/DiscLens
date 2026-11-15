@@ -2,6 +2,8 @@ import type { Cookies } from '@sveltejs/kit';
 import migration from '../../migrations/0001_init.sql?raw';
 import migration2 from '../../migrations/0002_search_text.sql?raw';
 import migration3 from '../../migrations/0003_sync_marker.sql?raw';
+import migration4 from '../../migrations/0004_sync_restarts.sql?raw';
+import migration5 from '../../migrations/0005_fetch_backoff.sql?raw';
 
 // Test-only random keys (not used anywhere else).
 export const TEST_KEY_B64 = 'f4iKAqAj2XWaEvb5Hg3DjDJyojLtGXy5hrimg5QSP7w=';
@@ -22,7 +24,7 @@ function statements(sql: string): string[] {
 }
 
 export async function migrate(db: D1Database): Promise<void> {
-	for (const sql of [migration, migration2, migration3]) await db.batch(statements(sql).map((s) => db.prepare(s)));
+	for (const sql of [migration, migration2, migration3, migration4, migration5]) await db.batch(statements(sql).map((s) => db.prepare(s)));
 }
 
 export interface SetCall {

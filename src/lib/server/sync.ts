@@ -199,15 +199,17 @@ export async function runSyncStep(
 	} catch (err) {
 		const code = err instanceof SyncFailure ? err.code : 'unknown';
 		// A page beyond the first that no longer exists means the list shrank mid-sync: retrying it would
-		// never succeed, so the sync starts over from the folders (the next step) instead of reporting an error.
+		// never succeed, so the sync starts over from the folders (the next step) instead of reporting an error, at most MAX_RESTARTS times.
 		if (
 			err instanceof SyncFailure &&
 			err.status === 404 &&
 			state.page > 1 &&
 			(state.phase === 'collection' || state.phase === 'wants')
 		) {
-			await restartSync(db, user.id, lock, lock);
-			return { phase: 'folders', page: 1, pages: null, error: null };
+			const outcome = await restartSync(db, user.id, lock, lock);
+			if (outcome === 'lost') throw new SyncBusyError();
+			if (outcome === 'restarted') return { phase: 'folders', page: 1, pages: null, error: null };
+			// 'limit': the list keeps shrinking; stop restarting and fail like any other step.
 		}
 		await failSyncStep(db, user.id, code, lock, lock);
 		return { ...state, error: code };
