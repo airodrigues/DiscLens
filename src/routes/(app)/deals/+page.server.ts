@@ -1,10 +1,11 @@
 import { env } from 'cloudflare:workers';
 import { dealsView } from '../../../lib/deals';
 import { loadDeals } from '../../../lib/server/deals';
+import { requireUser } from '../../../lib/server/require-user';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
-	const user = locals.user!;
+	const user = requireUser(locals);
 	const today = new Date().toISOString().slice(0, 10);
 	const { wantCount, deals, dealCount, enoughHistory, collectingWants } = await loadDeals(env.DB, user, today);
 	const view = dealsView(dealCount, enoughHistory, wantCount);
