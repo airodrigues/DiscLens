@@ -19,6 +19,29 @@ test('dashboard shows totals, value and every breakdown section', async ({ page 
 	expect(text).not.toMatch(/NaN|undefined|null/);
 });
 
+test('colored charts and new sections render for user 1', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/disclens/dashboard');
+	for (const name of ['Por década', 'Por gênero', 'Estilos mais presentes', 'Coleção crescendo', 'Artistas', 'Selos', 'Formatos']) {
+		await expect(page.getByRole('heading', { name })).toBeVisible();
+	}
+	await expect(page.getByText('Novos em 12 meses')).toBeVisible();
+	const months = page.getByTestId('month-bar');
+	await expect(months).toHaveCount(24);
+	await expect(months.last()).toHaveCSS('background-color', 'rgb(255, 200, 61)');
+	await expect(months.first()).toHaveCSS('background-color', 'rgb(63, 143, 208)');
+	const genres = page.getByTestId('genre-bar');
+	await expect(genres.nth(0)).toHaveCSS('background-color', 'rgb(42, 158, 143)');
+	await expect(genres.nth(1)).toHaveCSS('background-color', 'rgb(217, 96, 63)');
+	const text = await page.locator('main').innerText();
+	expect(text).not.toMatch(/NaN|undefined|null/);
+});
+
+test('english dashboard shows Top styles', async ({ page }) => {
+	await page.goto('/disclens/en/dashboard');
+	await expect(page.getByRole('heading', { name: 'Top styles' })).toBeVisible();
+});
+
 test('"Sortear outro" keeps a non-empty pick', async ({ page }) => {
 	await page.goto('/disclens/dashboard');
 	const title = page.getByTestId('pick-title');
