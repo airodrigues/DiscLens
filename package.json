@@ -23,6 +23,7 @@
 		"dev:real": "npm run build && wrangler dev --port 5180 --persist-to .wrangler/real",
 		"db:seed:local": "wrangler d1 execute DB --local --file seed/dev.sql",
 		"cron:dev": "wrangler dev --config workers/cron/wrangler.jsonc --test-scheduled --port 8788 --persist-to .wrangler/state",
+		"cron:real": "node scripts/cron-real.mjs",
 		"db:seed:gen": "node scripts/gen-seed.mjs",
 		"map:gen": "node scripts/gen-world-map.mjs",
 		"og:gen": "node scripts/gen-og.mjs"
