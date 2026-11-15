@@ -837,12 +837,13 @@ describe('read cost', () => {
 		expect(f.calls).toHaveLength(0);
 	});
 
-	it('a slow tick with no pending user issues at most two statements (pick and prune)', async () => {
+	it('a slow tick with no pending user makes two D1 round trips (pick, then one prune batch)', async () => {
 		for (let u = 1; u <= 30; u++) await addUser(u, 'BRL');
 		await markAllDone();
 		const c = counting();
 		expect(await run(fakeFetch(), 40, c.db, at('2026-11-14T12:10:00.000Z'))).toEqual({ enriched: 0, priced: 0, stoppedBy: 'empty' });
-		expect(c.stats.prepares).toBeLessThanOrEqual(2);
+		expect(c.stats.trips).toBe(2);
+		expect(c.stats.prepares).toBeLessThanOrEqual(4);
 	});
 
 	it('a user whose holdings are all enriched is scanned once: the next non-slow tick issues no per-user query for them', async () => {
@@ -1244,7 +1245,7 @@ describe('targeted retry of backed-off pairs', () => {
 		expect(await jobState(1)).toMatchObject({ enrich_done: 1, unpriced_done: 1, retry_at: '2026-11-14T13:00:00.000Z' });
 		const idleSlow = counting();
 		await run(f, 40, idleSlow.db, at('2026-11-14T12:30:00.000Z'));
-		expect(idleSlow.stats.prepares).toBeLessThanOrEqual(2);
+		expect(idleSlow.stats.prepares).toBeLessThanOrEqual(4); // pick + the three prune statements
 		const idle = counting();
 		await run(f, 40, idle.db, at('2026-11-14T12:59:00.000Z'));
 		expect(idle.stats.prepares).toBe(1);
@@ -1380,7 +1381,7 @@ describe('targeted retry of backed-off pairs', () => {
 		const c = counting();
 		await run(f, 40, c.db, at('2026-11-14T23:59:00.000Z'));
 		await run(f, 40, c.db, at('2026-11-15T00:00:00.000Z'));
-		expect(c.stats.prepares).toBeLessThanOrEqual(1 + 6); // the 00:00 tick is slow, and a new day brings snap_day / stale_day passes
+		expect(c.stats.prepares).toBeLessThanOrEqual(1 + 6 + 2); // the 00:00 tick is slow (three prune statements instead of one), and a new day brings snap_day / stale_day passes
 		expect(f.calls).toHaveLength(0);
 		expect(c.stats.sqls.some((q) => q.startsWith('UPDATE job_state'))).toBe(false);
 	});
@@ -1583,6 +1584,82 @@ describe('selection details', () => {
 		const f = fakeFetch();
 		expect(await run(f)).toEqual({ enriched: 1, priced: 1, stoppedBy: 'empty' });
 		expect(f.calls.map((x) => x.token)).toEqual(['tok-1']);
+	});
+});
+
+describe('configurable slow-tick interval', () => {
+	const slowCalls = async (every: number | undefined, when: string) => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		const f = fakeFetch();
+		await runTick({ ...tickEnv, DB: strictDb }, at(when), 40, { fetch: f.fetch, sleep: async () => {} }, 6, every);
+		return f.calls.length;
+	};
+	it('keeps 10 minutes when no interval is passed', async () => {
+		await addUser(1, 'BRL');
+		await addRelease(1, ago(2));
+		await wants(1, 1);
+		const f = fakeFetch();
+		await runTick({ ...tickEnv, DB: strictDb }, at('2026-11-14T12:07:00.000Z'), 40, { fetch: f.fetch, sleep: async () => {} });
+		expect(f.calls).toHaveLength(0);
+	});
+	it('interval 1: every minute is a slow tick', async () => {
+		expect(await slowCalls(1, '2026-11-14T12:07:00.000Z')).toBe(1);
+	});
+	it('slow = UTC minute of the day divisible by the interval', async () => {
+		expect(await slowCalls(45, '2026-11-14T12:15:00.000Z')).toBe(0); // minute 735, 735 % 45 = 15
+		await db.batch(['job_state', 'price_snapshots', 'release_prices'].map((t) => db.prepare(`DELETE FROM ${t}`)));
+		const f = fakeFetch();
+		await runTick({ ...tickEnv, DB: strictDb }, at('2026-11-14T13:30:00.000Z'), 40, { fetch: f.fetch, sleep: async () => {} }, 6, 45);
+		expect(f.calls).toHaveLength(1); // minute 810 = 18 x 45
+	});
+});
+
+describe('want snapshots rotate', () => {
+	it('with one day covering only 2 of 6 wants, every want gets a snapshot within 3 days', async () => {
+		await addUser(1, 'BRL');
+		for (let id = 1; id <= 6; id++) {
+			await addRelease(id, ago(2));
+			await wants(1, id);
+		}
+		const f = fakeFetch();
+		for (const day of ['14', '15', '16']) {
+			await runTick({ ...tickEnv, DB: strictDb }, at(`2026-11-${day}T12:00:00.000Z`), 2, { fetch: f.fetch, sleep: async () => {} }, 6, 1);
+		}
+		expect(f.calls.map((c) => c.id).sort()).toEqual([1, 2, 3, 4, 5, 6]);
+		expect(await count('SELECT COUNT(DISTINCT release_id) AS n FROM price_snapshots')).toBe(6);
+	});
+});
+
+describe('pruning old rows', () => {
+	const seedOld = async () => {
+		await addUser(1, 'BRL');
+		await db.prepare("INSERT INTO sessions (id, user_id, expires_at) VALUES ('old', 1, ?), ('live', 1, ?)").bind(ago(1), '2027-01-01T00:00:00.000Z').run();
+		await snapshot(1, 'BRL', '2026-08-01'); // 105 days old
+		await snapshot(2, 'BRL', '2026-09-01'); // 74 days old
+	};
+	it('a slow tick deletes expired sessions and price snapshots older than 90 days, and only those', async () => {
+		await seedOld();
+		await run(fakeFetch());
+		expect((await db.prepare('SELECT id FROM sessions').all()).results).toEqual([{ id: 'live' }]);
+		expect((await db.prepare('SELECT release_id FROM price_snapshots').all()).results).toEqual([{ release_id: 2 }]);
+	});
+	it('off the slow ticks they are kept', async () => {
+		await seedOld();
+		await run(fakeFetch(), 40, strictDb, at('2026-11-14T12:07:00.000Z'));
+		expect(await count('SELECT COUNT(*) AS n FROM sessions')).toBe(2);
+		expect(await count('SELECT COUNT(*) AS n FROM price_snapshots')).toBe(2);
+	});
+	it('the prune statements are driven by an index, not a table scan', async () => {
+		for (const sql of [
+			'DELETE FROM sessions WHERE expires_at < ?',
+			'DELETE FROM price_snapshots WHERE day < ?',
+			'DELETE FROM fetch_backoff WHERE retry_after < ?'
+		]) {
+			const plan = (await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind('x').all<{ detail: string }>()).results.map((r) => r.detail).join(' | ');
+			expect(plan, sql).toMatch(/USING (COVERING )?INDEX/);
+		}
 	});
 });
 
@@ -1921,14 +1998,20 @@ describe('fix round 5', () => {
 describe('tick size from the cron environment', () => {
 	it('defaults to 6 calls and 3 users when missing or invalid', () => {
 		for (const v of [{}, { TICK_BUDGET: '', TICK_USERS: 'abc' }, { TICK_BUDGET: '1.5', TICK_USERS: '3x' }, { TICK_BUDGET: undefined, TICK_USERS: null }]) {
-			expect(parseTickSize(v)).toEqual({ budget: 6, users: 3 });
+			expect(parseTickSize(v)).toEqual({ budget: 6, users: 3, slowEvery: 1 });
 		}
 	});
 	it('parses integers and clamps to 1..40 and 1..6', () => {
-		expect(parseTickSize({ TICK_BUDGET: '10', TICK_USERS: '4' })).toEqual({ budget: 10, users: 4 });
-		expect(parseTickSize({ TICK_BUDGET: '0', TICK_USERS: '-2' })).toEqual({ budget: 1, users: 1 });
-		expect(parseTickSize({ TICK_BUDGET: '500', TICK_USERS: '99' })).toEqual({ budget: 40, users: 6 });
-		expect(parseTickSize({ TICK_BUDGET: ' 7 ', TICK_USERS: '2' })).toEqual({ budget: 7, users: 2 });
+		expect(parseTickSize({ TICK_BUDGET: '10', TICK_USERS: '4' })).toEqual({ budget: 10, users: 4, slowEvery: 1 });
+		expect(parseTickSize({ TICK_BUDGET: '0', TICK_USERS: '-2' })).toEqual({ budget: 1, users: 1, slowEvery: 1 });
+		expect(parseTickSize({ TICK_BUDGET: '500', TICK_USERS: '99' })).toEqual({ budget: 40, users: 6, slowEvery: 1 });
+		expect(parseTickSize({ TICK_BUDGET: ' 7 ', TICK_USERS: '2' })).toEqual({ budget: 7, users: 2, slowEvery: 1 });
+	});
+	it('reads TICK_SLOW_EVERY as integer minutes, clamped to 1..60, default 1', () => {
+		expect(parseTickSize({ TICK_SLOW_EVERY: '10' }).slowEvery).toBe(10);
+		expect(parseTickSize({ TICK_SLOW_EVERY: '0' }).slowEvery).toBe(1);
+		expect(parseTickSize({ TICK_SLOW_EVERY: '500' }).slowEvery).toBe(60);
+		for (const bad of ['', 'x', '2.5', undefined, null]) expect(parseTickSize({ TICK_SLOW_EVERY: bad }).slowEvery).toBe(1);
 	});
 	it('serves only the configured number of users per tick', async () => {
 		await manyUsers(1, 5);

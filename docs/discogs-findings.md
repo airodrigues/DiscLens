@@ -63,14 +63,16 @@ Result keys: `country`, `year`, `format`, `label`, `type`, `genre`, `style`, `id
 
 `workers/cron` (Worker `disclens-cron`, cron `* * * * *`) runs `runTick` from `src/lib/server/jobs/tick.ts`.
 Every `/releases/{id}?curr_abbr=X` call uses the stored OAuth token of a user who has the release and that
-user's currency (app-key auth ignores `curr_abbr`, see above). Budget per tick: 40 Discogs calls. Cloudflare limits
-(checked in Cloudflare's docs): Workers Free allows 50 external subrequests per invocation, so the call budget is a hard
-ceiling of 45 and must never be raised above it; D1 on the free plan allows 50 queries per Worker invocation, where
-"a `db.batch()` call counts as a single query, not one query per statement" and a batch is one transaction. The tick
-sends all its end-of-tick writes in one `db.batch()`, so what counts is D1 round trips (pick + selections +
-pending-backoff lookups + 1 batch), measured in the tests: at most 40 asserted, 37 measured in the worst case below.
-CPU time on Workers Free is 10 ms per invocation, Cron Triggers included. The app runs on free plans only, so the
-deployed tick is small (see "Free-plan sizing" below) and the numbers in this section are the caps, not the defaults.
+user's currency (app-key auth ignores `curr_abbr`, see above). Cloudflare limits (checked in Cloudflare's docs):
+Workers Free allows 50 external subrequests per invocation, so the Discogs call budget is capped at 40
+(`DEFAULT_BUDGET`; `parseTickSize` clamps `TICK_BUDGET` to it), which leaves room for the 429 retries of the client
+(up to two per call; a call still answered 429 stops the tick). D1 on the free plan allows 50 queries per Worker
+invocation, where "a `db.batch()` call counts as a single query, not one query per statement" and a batch is one
+transaction. The tick sends all its end-of-tick writes in one `db.batch()`, so what counts is D1 round trips (pick +
+selections + pending-backoff lookups + 1 batch), measured in the tests: at most 40 asserted, 37 measured in the worst
+case below. CPU time on Workers Free is 10 ms per invocation, Cron Triggers included. The app runs on free plans only,
+so the deployed tick is small (see "Free-plan sizing" below) and the numbers in this section are the caps, not the
+defaults.
 
 - `wrangler deploy --dry-run --outdir <tmp>` from `workers/cron`: succeeded, total upload 238 KiB (gzip 17.6 KiB),
   binding `env.DB`. Nothing was uploaded.
@@ -91,7 +93,7 @@ deployed tick is small (see "Free-plan sizing" below) and the numbers in this se
 Design (per-user selection, see the header comment of `src/lib/server/jobs/tick.ts`): the job never selects work for
 all users at once. One statement reads the token-holding users joined to `job_state` (`LEFT JOIN`, defaults for a
 user without a row) and picks at most 6, least recently served first, whose flags say work may be pending. Each
-picked user then gets up to four bounded queries (enrichment; on 10-minute ticks also want snapshots, never-priced
+picked user then gets up to four bounded queries (enrichment; on slow ticks also want snapshots, never-priced
 collection releases, stale collection prices), each scoped to that user's own rows and driven by the primary keys
 of `collection_items (user_id, instance_id)` and `wants (user_id, release_id)`, with `release_prices`,
 `price_snapshots`, `fetch_backoff` and `releases` reached by their primary keys. A user's holdings are scanned at
@@ -104,25 +106,30 @@ user's `retry_at` keeps the earliest `retry_after` among its failed pairs; the p
 its flags treated as not done, and the flags and `retry_at` are rewritten from what that tick found. A 401 or an
 undecryptable token sets `auth_failed_at`; that user is not picked for 24 hours.
 
-Round trips and statements per tick (D1, not Discogs calls; measured with a counter in the unit tests; a round trip is
-each `.all()/.first()/.run()` outside a batch, or one whole `db.batch()`; the statement figures below are prepared
-statements, of which about 7 to 13 travel in the single batch):
+Cost per tick, in two different units, both measured with a counter in the unit tests. A D1 round trip is each
+`.all()/.first()/.run()` outside a batch, or one whole `db.batch()`; it is what the 50-queries-per-invocation limit
+counts. A prepared statement is one SQL statement; of those, about 7 to 15 travel in the single batch. "Slow tick":
+the UTC minute of the day is divisible by `TICK_SLOW_EVERY` (every tick with the deployed value 1).
 
-| Tick | Statements |
-| --- | --- |
-| No pending user, minute not divisible by 10 (any number of users) | 1 (the pick) |
-| No pending user, minute divisible by 10 | 2 (pick + backoff prune) |
-| 6 users, 10-minute tick, work in all four priorities (24 calls) | 32 (pick, 24 selections, 7 writes) |
-| 6 users, 10-minute tick, all four priorities each, every user going done with a pending backoff pair (24 calls) | 38 (pick, 24 selections, 6 pending-backoff statements, 7 writes) |
-| Worst case reached by a test: slow tick, 6 users, five cut at priority 4 by their share, the sixth using one call so a second pass runs, a pending backoff pair for every user (40 calls) | 37 round trips (pick 1, selections 29, pending-backoff 6, batch 1), asserted equal to 37 and <= 40; 50 is the Cloudflare limit |
-| Same, by arithmetic | at most 1 + 30 selections + 6 pending-backoff + 1 batch = 38 round trips |
+| Tick | Prepared statements | D1 round trips |
+| --- | --- | --- |
+| No pending user, not a slow tick (any number of users) | 1 (the pick) | 1 |
+| No pending user, slow tick | 4 (pick + three prune deletes) | 2 (pick, one prune batch) |
+| 6 users, slow tick, work in all four priorities (24 calls) | 34 (pick, 24 selections, 9 writes) | 26 |
+| 6 users, slow tick, all four priorities each, every user going done with a pending backoff pair (24 calls) | 40 (pick, 24 selections, 6 pending-backoff, 9 writes) | 32 |
+| Worst case reached by a test: slow tick, 6 users, five cut at priority 4 by their share, the sixth using one call so a second pass runs, a pending backoff pair for every user (40 calls) | asserted <= 50 | 37 (pick 1, selections 29, pending-backoff 6, batch 1), asserted equal to 37 and <= 40; 50 is the Cloudflare limit |
+| Same, by arithmetic | | at most 1 + 30 selections + 6 pending-backoff + 1 batch = 38 |
+
+The prune batch (slow ticks only) deletes old `fetch_backoff` rows (30 days past `retry_after`), expired `sessions` and
+`price_snapshots` older than 90 days. All three are index-driven (migration 0009 adds the indexes; the unit tests check
+EXPLAIN QUERY PLAN), so an idle prune reads next to no rows.
 
 Every statement binds at most 100 parameters (the job_state upsert takes 10 users per statement; the statement that gives other holders a retry_at takes 33 failed pairs), independent of the number of users (a unit test with 30 token users
 fails any statement over 100). The pick statement binds 5 values.
 
 Rough rows read per day, an estimate and not a measurement on D1:
 
-- Steady state, 1,000 users with 5,000 items each, all flags done: every tick runs the pick, which reads the user
+- Steady state, 1,000 users with 5,000 items each, all flags done (not the deployment: the owner and a few relatives): every tick runs the pick, which reads the user
   rows and looks up each `job_state` row: about 1,440 ticks x 1,000 user rows = 1.4M, plus about as many
   `job_state` primary-key lookups, so about 2.9M rows per day, independent of the size of the collections.
 - There is no daily rescan: a user is scanned again only when a sync finished for it, when it logs in again, or
@@ -146,14 +153,28 @@ the earliest pending `retry_after` among that user's holdings in its currency an
 and this tick's own failures, so such a pair is retried when it is due. Budget left after the first pass goes to the users
 whose selection was cut off by their share (second pass, still within the 50-statement bound).
 
-Free-plan sizing. The cron Worker reads two plain vars (wrangler `vars`, not secrets): `TICK_BUDGET` (Discogs calls per
-tick, integer clamped to 1..40, default 6) and `TICK_USERS` (users served per tick, clamped to 1..6, default 3); a missing
-or invalid value falls back to the default. `workers/cron/wrangler.jsonc` sets 6 and 3. That is 6 Discogs calls per
-minute, about 8,640 a day, and 3 users per slow tick x 144 slow ticks, about 432 priced user-visits a day. These numbers
-are deliberately small to stay under the 10 ms CPU limit of Workers Free; the two vars can be raised later without a code
-change (the caps are the 40 calls and 6 users described above, whose worst case is the 37 round trips measured by the
-test). The CPU time of the cron Worker and of the sync step is not known yet: read both from the Cloudflare dashboard
-after the first deploy and raise the vars only while they stay under 10 ms.
+Free-plan sizing. The cron Worker reads three plain vars (wrangler `vars`, not secrets): `TICK_BUDGET` (Discogs calls per
+tick, integer clamped to 1..40, default 6), `TICK_USERS` (users served per tick, clamped to 1..6, default 3) and
+`TICK_SLOW_EVERY` (slow-tick interval in minutes, clamped to 1..60, default 1); a missing or invalid value falls back to
+the default. `workers/cron/wrangler.jsonc` sets 6, 3 and 1. Capacity is budget x 1440 / slow interval, shared by all
+priorities: with 6 and 1 that is 8,640 Discogs calls a day (`runTick` itself keeps 10 as the default of its parameter,
+which the tests rely on; the deployed value comes from the var). A 1,000-item wantlist needs 1,000 calls a day for its
+snapshots, so it completes in about a day when nothing else competes; priority 2 also rotates (never-priced wants first,
+then the oldest `release_prices.checked_at`), so a wantlist larger than a day's capacity is covered over several days
+instead of the same lowest release ids every day. These numbers are deliberately small to stay under the 10 ms CPU
+limit of Workers Free; the vars can be raised later without a code change (the caps are the 40 calls and 6 users
+described above, whose worst case is the 37 round trips measured by the test). The CPU time of the cron Worker and of
+the sync step is not known yet: read both from the Cloudflare dashboard after the first deploy and raise the vars only
+while they stay under 10 ms.
+
+D1 Free daily limits (Cloudflare docs): 5 million rows read and 100,000 rows written per day, 50 queries per Worker
+invocation. Estimated cost at the deployed values, for the owner plus a few relatives (say 5 users): an idle tick reads
+the 5 user rows and their `job_state` rows plus the prune probes, about 10 to 15 rows, so 1,440 ticks read about 15,000
+to 22,000 rows a day, around 0.4 % of the limit (the interval of 1 minute makes this 10 times the old 10-minute figure
+for the slow queries, but the pick already ran every minute). Writes: at most 8,640 calls a day, each writing a
+`release_prices` row and, for want snapshots, a `price_snapshots` row with its index entry, plus one `job_state` row per
+served user per tick (up to 4,320): roughly 35,000 rows written a day at full capacity, about a third of the limit. These
+are estimates, not measurements on D1.
 
 EXPLAIN QUERY PLAN of the priority 3 and 4 selections (local D1, `sqlite_autoindex_*` are the primary keys; the
 `fc` column is one more primary-key lookup on `fetch_backoff` per returned row). Both start from the user's own rows

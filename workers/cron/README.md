@@ -9,6 +9,9 @@ Secrets it needs (names only; same values as the app):
 - `DISCOGS_CONSUMER_SECRET`
 - `TOKEN_ENC_KEY`
 
+Plain vars in `wrangler.jsonc`: `TICK_BUDGET` (Discogs calls per tick, default 6), `TICK_USERS` (users per tick, default 3),
+`TICK_SLOW_EVERY` (minutes between ticks that also run want snapshots and price refreshes, default 1).
+
 Optional, local runs only: `DISCOGS_MOCK=1` uses the fixture-backed Discogs mock.
 
 Before deploying: `database_id` in `workers/cron/wrangler.jsonc` and in the main `wrangler.jsonc` are placeholders

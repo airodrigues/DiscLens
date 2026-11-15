@@ -26,26 +26,42 @@ export interface TickTransport {
 	sleep?: (ms: number) => Promise<void>;
 }
 
-/** Cloudflare's free plan allows about 50 outbound requests per invocation. */
+/** Cloudflare's free plan allows 50 subrequests per invocation; 40 leaves room for the client's 429 retries. */
 export const DEFAULT_BUDGET = 40;
 /** A collection price older than this is refreshed (lowest priority). */
 export const STALE_PRICE_DAYS = 7;
-/** Priorities 2 to 4 only run on ticks whose UTC minute is divisible by this: it keeps an idle tick cheap. */
+/**
+ * Default of the `slowEvery` parameter of runTick: priorities 2 to 4 only run on ticks whose UTC minute of the day is
+ * divisible by it. The cron Worker overrides it with TICK_SLOW_EVERY (see parseTickSize).
+ */
 export const SLOW_PHASE_EVERY_MINUTES = 10;
+/** Default of TICK_SLOW_EVERY when missing or invalid: every tick is a slow tick. */
+export const DEFAULT_SLOW_EVERY = 1;
+/** Expired sessions are deleted on slow ticks; price snapshots older than this many days too. */
+const PRUNE_SNAPSHOT_DAYS = 90;
 /** Users served in one tick; the call budget is shared equally among them. */
 export const USERS_PER_TICK = 6;
 /** Sizes of a free-plan tick (10 ms CPU per invocation), the defaults of the cron Worker's TICK_BUDGET / TICK_USERS. */
 export const FREE_PLAN_BUDGET = 6;
 export const FREE_PLAN_USERS = 3;
 
-/** Reads the TICK_BUDGET and TICK_USERS vars: integers, clamped to 1..DEFAULT_BUDGET and 1..USERS_PER_TICK, defaults when missing or invalid. */
-export function parseTickSize(vars: { TICK_BUDGET?: unknown; TICK_USERS?: unknown }): { budget: number; users: number } {
+/**
+ * Reads the TICK_BUDGET, TICK_USERS and TICK_SLOW_EVERY vars: integers, clamped to 1..DEFAULT_BUDGET, 1..USERS_PER_TICK
+ * and 1..60, defaults when missing or invalid (6, 3 and 1).
+ */
+export function parseTickSize(vars: { TICK_BUDGET?: unknown; TICK_USERS?: unknown; TICK_SLOW_EVERY?: unknown }): {
+	budget: number;
+	users: number;
+	slowEvery: number;
+} {
 	const one = (raw: unknown, fallback: number, max: number) => {
 		const text = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
 		if (!/^[+-]?[0-9]+$/.test(text)) return fallback;
 		return Math.min(max, Math.max(1, Number(text)));
 	};
-	return { budget: one(vars.TICK_BUDGET, FREE_PLAN_BUDGET, DEFAULT_BUDGET), users: one(vars.TICK_USERS, FREE_PLAN_USERS, USERS_PER_TICK) };
+	return { budget: one(vars.TICK_BUDGET, FREE_PLAN_BUDGET, DEFAULT_BUDGET), users: one(vars.TICK_USERS, FREE_PLAN_USERS, USERS_PER_TICK),
+		slowEvery: one(vars.TICK_SLOW_EVERY, DEFAULT_SLOW_EVERY, 60)
+	};
 }
 /** A user whose token got a 401 (or could not be decrypted) is left alone this long. */
 const AUTH_RETRY_HOURS = 24;
@@ -151,7 +167,8 @@ function pickUsers(db: D1Database, at: { authCutoff: string; slow: boolean; day:
  * Step 3: the next candidates of one priority for one user. Every query is scoped to the user (bound: user id,
  * currency, now, limit, plus a day or a cutoff) and starts from that user's own rows (the primary keys of
  * collection_items and wants), so its cost follows that user's holdings and never the other users'. Pairs in
- * backoff are left out. `?1` user, `?2` currency, `?3` now, `?4` limit, `?5` day (priority 2) or stale cutoff (4).
+ * backoff are left out. Priority 2 rotates: never-priced wants first, then the oldest `release_prices.checked_at`, so a
+ * wantlist bigger than one day's budget is covered over several days instead of the same prefix every day. `?1` user, `?2` currency, `?3` now, `?4` limit, `?5` day (priority 2) or stale cutoff (4).
  */
 function selectForUser(
 	db: D1Database,
@@ -177,10 +194,11 @@ function selectForUser(
 		return db
 			.prepare(
 				`SELECT w.release_id AS release_id, ${failCount('w.release_id')} FROM wants w
+				 LEFT JOIN release_prices rp ON rp.release_id = w.release_id AND rp.currency = ?2
 				 WHERE w.user_id = ?1
 				   AND NOT EXISTS (SELECT 1 FROM price_snapshots s WHERE s.release_id = w.release_id AND s.currency = ?2 AND s.day = ?5)
 				   AND NOT ${backedOff('w.release_id')}
-				 ORDER BY w.release_id LIMIT ?4`
+				 ORDER BY rp.checked_at IS NOT NULL, rp.checked_at, w.release_id LIMIT ?4`
 			)
 			.bind(...who, at.day);
 	}
@@ -374,14 +392,20 @@ class Writes {
 					.bind(...rows.flatMap((r) => [r.releaseId, r.currency, r.retryAfter]))
 			);
 		}
-		if (prune) out.push(pruneBackoff(db, now));
+		if (prune) out.push(...pruneStatements(db, now));
 		return out;
 	}
 }
 
-function pruneBackoff(db: D1Database, now: Date) {
-	const before = new Date(now.getTime() - PRUNE_BACKOFF_DAYS * DAY_MS).toISOString();
-	return db.prepare('DELETE FROM fetch_backoff WHERE retry_after < ?').bind(before);
+/** The deletions of a slow tick (all index-driven, see migration 0009): old backoff rows, expired sessions, snapshots older than 90 days. */
+function pruneStatements(db: D1Database, now: Date): D1PreparedStatement[] {
+	const backoffBefore = new Date(now.getTime() - PRUNE_BACKOFF_DAYS * DAY_MS).toISOString();
+	const snapshotsBefore = new Date(now.getTime() - PRUNE_SNAPSHOT_DAYS * DAY_MS).toISOString().slice(0, 10);
+	return [
+		db.prepare('DELETE FROM fetch_backoff WHERE retry_after < ?').bind(backoffBefore),
+		db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now.toISOString()),
+		db.prepare('DELETE FROM price_snapshots WHERE day < ?').bind(snapshotsBefore)
+	];
 }
 
 /**
@@ -420,13 +444,15 @@ export async function runTick(
 	now: Date,
 	budget: number = DEFAULT_BUDGET,
 	transport: TickTransport = {},
-	usersPerTick: number = USERS_PER_TICK
+	usersPerTick: number = USERS_PER_TICK,
+	slowEvery: number = SLOW_PHASE_EVERY_MINUTES
 ): Promise<TickResult> {
 	const limit = Math.min(USERS_PER_TICK, Math.max(1, Math.floor(usersPerTick) || USERS_PER_TICK));
 	const db = env.DB;
 	const checkedAt = now.toISOString();
 	const day = checkedAt.slice(0, 10);
-	const slow = now.getUTCMinutes() % SLOW_PHASE_EVERY_MINUTES === 0;
+	const every = Math.min(60, Math.max(1, Math.floor(slowEvery) || SLOW_PHASE_EVERY_MINUTES));
+	const slow = (now.getUTCHours() * 60 + now.getUTCMinutes()) % every === 0;
 	const at = { now: checkedAt, day, staleBefore: new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString() };
 	const writes = new Writes();
 	const failures = new Map<string, number>();
@@ -452,7 +478,7 @@ export async function runTick(
 	if (picked.length === 0) {
 		if (slow) {
 			try {
-				await pruneBackoff(db, now).run();
+				await db.batch(pruneStatements(db, now));
 			} catch {
 				console.error(`${LOG} write_failed`);
 			}
