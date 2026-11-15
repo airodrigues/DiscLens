@@ -80,7 +80,7 @@
 </script>
 
 {#if data.user}
-	<AppShell {current} lastSyncAt={data.lastSyncAt}>
+	<AppShell {current} lastSyncAt={data.lastSyncAt} badge={data.badge.badge}>
 		{@render children()}
 	</AppShell>
 {:else}

@@ -4,6 +4,7 @@
 	import { clock } from '#lib/now.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
+	import Badge from '#lib/components/Badge.svelte';
 	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
 	import { collectionUrl } from '#lib/discogs-links.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
@@ -43,11 +44,24 @@
 {:else}
 	<div class="flex flex-col gap-4">
 	<header class="flex flex-col gap-6 lg:flex-row lg:flex-wrap lg:items-end lg:justify-between">
-		<div>
+		<div class="flex items-end justify-between gap-3 lg:justify-start lg:gap-8">
+		<div class="min-w-0">
 			<MonoLabel>{m.dash_eyebrow({ user: data.user?.username ?? '' })}</MonoLabel>
 			<h1 class="m-0 mt-2 text-[40px] leading-none font-extrabold tracking-[-0.03em] lg:text-[56px]">
 				{m.dash_records({ count: data.total.toLocaleString(intlLocale()) })}
 			</h1>
+		</div>
+		{#if data.badge.badge}
+			<a
+				href={href('/badge')}
+				data-testid="dash-badge"
+				aria-label={m.badge_link_aria({ genre: data.badge.badge.genre })}
+				class="flex min-w-16 flex-none flex-col items-center gap-1 text-ink no-underline hover:text-ink"
+			>
+				<Badge genre={data.badge.badge.genre} size={60} />
+				<span class="font-mono text-[11px] text-muted">{data.badge.badge.genre}</span>
+			</a>
+		{/if}
 		</div>
 		<RandomPick initial={data.pick} />
 	</header>

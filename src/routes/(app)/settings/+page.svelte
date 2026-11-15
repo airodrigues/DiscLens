@@ -192,6 +192,13 @@
 		</nav>
 	</section>
 
+	<section data-testid="settings-badge" class={section}>
+		<a href={href('/badge')} class="flex min-h-11 items-center justify-between gap-3 text-[15px] font-semibold text-ink no-underline hover:text-ink">
+			{m.settings_badge()}
+			<span aria-hidden="true" class="font-mono text-[12px] text-muted">→</span>
+		</a>
+	</section>
+
 	<section id="install" data-testid="settings-install" aria-labelledby="settings-install-title" class={section}>
 		<h2 id="settings-install-title" class="m-0"><MonoLabel>{m.install_title()}</MonoLabel></h2>
 		<InstallHint variant="settings" />

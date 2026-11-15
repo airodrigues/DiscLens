@@ -3,10 +3,16 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
 	import { relativeTime } from '#lib/time.js';
+	import type { Badge as BadgeData } from '#lib/types.js';
+	import BadgeArt from './Badge.svelte';
 	import Button from './Button.svelte';
 	import Logo from './Logo.svelte';
 
-	let { current, lastSyncAt }: { current: string; lastSyncAt: string | null } = $props();
+	let {
+		current,
+		lastSyncAt,
+		badge = null
+	}: { current: string; lastSyncAt: string | null; badge?: BadgeData | null } = $props();
 
 	// null (never synced, or a date that does not parse) shows the "not synced yet" text.
 	const ago = $derived(lastSyncAt ? relativeTime(lastSyncAt, intlLocale(), m.time_now()) : null);
@@ -28,6 +34,19 @@
 		<Logo />
 		<span class="text-[20px] font-extrabold tracking-[-0.02em]">DiscLens</span>
 	</a>
+	{#if badge}
+		<a
+			href={href('/badge')}
+			data-testid="sidebar-badge"
+			class="-mt-3 flex min-h-14 items-center gap-3 border-y border-line py-1.5 text-ink no-underline hover:text-ink"
+		>
+			<BadgeArt genre={badge.genre} size={48} />
+			<span class="flex min-w-0 flex-col gap-0.5">
+				<span class="text-[15px] font-semibold [overflow-wrap:anywhere]">{badge.genre}</span>
+				<span class="font-mono text-[11px] text-muted">{m.badge_side({ percent: badge.percent })}</span>
+			</span>
+		</a>
+	{/if}
 	<div class="flex flex-col gap-1 text-[15px]">
 		{#each items as item, i (item.key)}
 			{@const active = current === item.key}

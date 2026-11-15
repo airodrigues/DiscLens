@@ -3,6 +3,7 @@
 	import { Settings } from 'lucide-svelte';
 	import { href } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import type { Badge } from '#lib/types.js';
 	import BottomBar from './BottomBar.svelte';
 	import Logo from './Logo.svelte';
 	import Sidebar from './Sidebar.svelte';
@@ -11,12 +12,13 @@
 	let {
 		current,
 		lastSyncAt,
+		badge = null,
 		children
-	}: { current: string; lastSyncAt: string | null; children: Snippet } = $props();
+	}: { current: string; lastSyncAt: string | null; badge?: Badge | null; children: Snippet } = $props();
 </script>
 
 <div class="flex min-h-screen flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] lg:flex-row">
-	<Sidebar {current} {lastSyncAt} />
+	<Sidebar {current} {lastSyncAt} {badge} />
 	<header class="flex items-center justify-between px-5 pt-4 lg:hidden">
 		<a href={href('/dashboard')} class="flex items-center gap-2.5 text-ink no-underline hover:text-ink">
 			<Logo />
