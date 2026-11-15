@@ -6,9 +6,9 @@ export function intlLocale(locale: string = getLocale()): string {
 }
 
 /** Currency amount in the active locale; falls back to the bare number for an unknown currency code. */
-export function formatPrice(value: number, currency: string, maximumFractionDigits?: number): string {
+export function formatPrice(value: number, currency: string, maximumFractionDigits?: number, locale?: string): string {
 	try {
-		return new Intl.NumberFormat(intlLocale(), { style: 'currency', currency, maximumFractionDigits }).format(value);
+		return new Intl.NumberFormat(intlLocale(locale), { style: 'currency', currency, maximumFractionDigits }).format(value);
 	} catch {
 		return String(value);
 	}

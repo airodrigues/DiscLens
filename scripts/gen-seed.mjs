@@ -152,7 +152,7 @@ for (let k = 0; k < 12; k++) insert('wants', ['user_id', 'release_id', 'date_add
 insert('wants', ['user_id', 'release_id', 'date_added'], [7, 2101, raw(ago(3))]);
 insert('release_prices', ['release_id', 'currency', 'lowest_price', 'num_for_sale', 'checked_at'], [2101, 'USD', 19.9, 4, raw(agoH(7))]);
 
-insert('collection_value', ['user_id', 'minimum', 'median', 'maximum', 'fetched_at'], [1, 'R$ 52.100,00', 'R$ 86.400,00', 'R$ 141.900,00', raw(agoH(1))]);
+insert('collection_value', ['user_id', 'minimum', 'median', 'maximum', 'fetched_at'], [1, 'R$52,100.00', 'R$86,400.00', 'R$141,900.00', raw(agoH(1))]);
 
 // Price snapshots (BRL), 30 days: offsets 29..0 days ago, 0 = today (UTC).
 //  2001 drop: earlier days alternate 98/102 (avg 100), today 82 (-18%).

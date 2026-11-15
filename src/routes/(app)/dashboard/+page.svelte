@@ -7,6 +7,7 @@
 	import { clock } from '#lib/now.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { intlLocale } from '#lib/format.js';
+	import { formatDiscogsMoney } from '#lib/money.js';
 	import Badge from '#lib/components/Badge.svelte';
 	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
 	import { collectionUrl } from '#lib/discogs-links.js';
@@ -106,13 +107,13 @@
 			{#if data.value && !isFresh(data.value.fetchedAt, clock.now)}
 				<div data-testid="value-updating" class="mt-2 text-[14px] text-muted">{m.fresh_updating()}</div>
 			{:else if data.value}
-				<div class="mt-2 text-[40px] font-extrabold tracking-[-0.02em]">{data.value.median}</div>
+				<div class="mt-2 text-[40px] font-extrabold tracking-[-0.02em]">{formatDiscogsMoney(data.value.median, data.currency)}</div>
 				<div aria-hidden="true" class="relative mt-[18px] h-0.5 bg-bar">
 					<span class="absolute -top-[5px] left-[38%] h-3 w-3 rounded-full bg-accent"></span>
 				</div>
 				<div class="mt-2.5 flex justify-between gap-4 font-mono text-[12px] text-muted">
-					<span>{m.dash_value_min({ value: data.value.minimum })}</span>
-					<span>{m.dash_value_max({ value: data.value.maximum })}</span>
+					<span>{m.dash_value_min({ value: formatDiscogsMoney(data.value.minimum, data.currency) })}</span>
+					<span>{m.dash_value_max({ value: formatDiscogsMoney(data.value.maximum, data.currency) })}</span>
 				</div>
 			{:else}
 				<div class="mt-2 text-[14px] text-muted">{m.dash_value_none()}</div>

@@ -482,7 +482,7 @@ INSERT INTO wants (user_id,release_id,date_added) VALUES (1,2011,strftime('%Y-%m
 INSERT INTO wants (user_id,release_id,date_added) VALUES (1,2012,strftime('%Y-%m-%dT%H:%M:%SZ','now','-35 days'));
 INSERT INTO wants (user_id,release_id,date_added) VALUES (7,2101,strftime('%Y-%m-%dT%H:%M:%SZ','now','-3 days'));
 INSERT INTO release_prices (release_id,currency,lowest_price,num_for_sale,checked_at) VALUES (2101,'USD',19.9,4,strftime('%Y-%m-%dT%H:%M:%SZ','now','-7 hours'));
-INSERT INTO collection_value (user_id,minimum,median,maximum,fetched_at) VALUES (1,'R$ 52.100,00','R$ 86.400,00','R$ 141.900,00',strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 hours'));
+INSERT INTO collection_value (user_id,minimum,median,maximum,fetched_at) VALUES (1,'R$52,100.00','R$86,400.00','R$141,900.00',strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 hours'));
 INSERT INTO price_snapshots (release_id,currency,day,lowest_price,num_for_sale) VALUES (2001,'BRL',date('now','-29 days'),98,5);
 INSERT INTO price_snapshots (release_id,currency,day,lowest_price,num_for_sale) VALUES (2002,'BRL',date('now','-29 days'),78,4);
 INSERT INTO price_snapshots (release_id,currency,day,lowest_price,num_for_sale) VALUES (2003,'BRL',date('now','-29 days'),60,6);

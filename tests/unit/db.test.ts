@@ -167,7 +167,7 @@ describe('collection', () => {
 	});
 
 	it('collection value', async () => {
-		expect((await getCollectionValue(db, 1))?.median).toBe('R$ 86.400,00');
+		expect((await getCollectionValue(db, 1))?.median).toBe('R$86,400.00');
 		expect(await getCollectionValue(db, 2)).toBeNull();
 	});
 

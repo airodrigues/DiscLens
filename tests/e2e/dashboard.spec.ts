@@ -223,3 +223,14 @@ test.describe('pressing map', () => {
 		await expect(page.locator('svg path[tabindex="0"]')).toHaveCount(0);
 	});
 });
+
+test('the collection value follows the page locale (stored as Discogs sends it: R$86,400.00)', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/disclens/dashboard');
+	await expect(page.getByText('R$ 86.400,00')).toBeVisible();
+	await expect(page.getByText('R$ 52.100,00')).toBeVisible();
+	await page.goto('/disclens/en/dashboard');
+	await expect(page.getByText('R$86,400.00')).toBeVisible();
+	await expect(page.getByText('min R$52,100.00')).toBeVisible();
+	await expect(page.getByText('max R$141,900.00')).toBeVisible();
+});

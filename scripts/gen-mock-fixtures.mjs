@@ -77,7 +77,7 @@ const folders = {
 		{ id: 2, name: 'Favorites', count: 75, resource_url: 'https://api.discogs.com/users/mockuser/collection/folders/2' }
 	]
 };
-const value = { minimum: 'R$ 1.200,00', median: 'R$ 3.400,00', maximum: 'R$ 9.800,00' };
+const value = { minimum: 'R$1,200.00', median: 'R$3,400.00', maximum: 'R$9,800.00' };
 
 const write = (name, data) => writeFileSync(new URL(name, OUT), JSON.stringify(data, null, '\t') + '\n');
 write('mockuser-collection.json', items);

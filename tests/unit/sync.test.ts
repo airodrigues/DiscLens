@@ -80,9 +80,9 @@ describe('full sync against the fixtures', () => {
 		expect(await getFolders(db, user.id)).toHaveLength(2);
 		expect(await getCollectionValue(db, user.id)).toEqual({
 			fetchedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
-			minimum: 'R$ 1.200,00',
-			median: 'R$ 3.400,00',
-			maximum: 'R$ 9.800,00'
+			minimum: 'R$1,200.00',
+			median: 'R$3,400.00',
+			maximum: 'R$9,800.00'
 		});
 		const u = await db.prepare('SELECT last_sync_at FROM users WHERE id = ?').bind(user.id).first<{ last_sync_at: string }>();
 		expect(u!.last_sync_at).toBeTruthy();
