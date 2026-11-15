@@ -1,7 +1,9 @@
 import { env } from 'cloudflare:workers';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { encrypt } from '../../src/lib/server/crypto';
-import { DigFailure, digErrorResponse } from '../../src/lib/server/dig';
+import { DigFailure, digClientFor, digErrorResponse, getMatchEntries, getReleaseDetail, searchReleases } from '../../src/lib/server/dig';
+import { searchLocal } from '../../src/lib/offline/library';
+import { countingDb } from './counting-db';
 import { DiscogsError } from '../../src/lib/server/discogs/client';
 import { createSession, SESSION_COOKIE } from '../../src/lib/server/session';
 import { GET as getLibrary } from '../../src/routes/api/library/+server';
@@ -81,13 +83,13 @@ describe('GET /api/library', () => {
 	it('401 without a user', async () => {
 		expect((await library(null)).status).toBe(401);
 	});
-	it('one entry per distinct release per status; owned and wanted yields two', async () => {
+	it('one entry per release; owned and wanted yields one, "have" wins', async () => {
 		const { userId, entries: body } = (await (await library(withToken)).json()) as {
 			userId: number;
 			entries: Array<{ releaseId: number; status: string; masterId: number | null }>;
 		};
 		expect(userId).toBe(withToken.id);
-		expect(body.map((x) => `${x.releaseId}:${x.status}`)).toEqual(['1002:have', '1002:want', '2001:want']);
+		expect(body.map((x) => `${x.releaseId}:${x.status}`)).toEqual(['1002:have', '2001:want']);
 		expect(body[0].masterId).toBe(50001);
 		expect(JSON.stringify(body)).not.toContain('token');
 	});
@@ -209,5 +211,52 @@ describe('GET /api/release/[id]', () => {
 	it('409 no_token outside mock mode', async () => {
 		const res = await withoutMock(() => release(noToken, '1002'));
 		expect([res.status, await res.json()]).toEqual([409, { error: 'no_token' }]);
+	});
+});
+
+describe('offline and online agree for a release that is both owned and wanted (M1)', () => {
+	it('the stored library holds one entry per release, so keying by releaseId loses nothing; both sides say "have"', async () => {
+		const { entries } = (await (await library(withToken)).json()) as { entries: Array<{ releaseId: number; status: 'have' | 'want'; title: string; artist: string; masterId: number | null; year: number | null; thumb: string | null }> };
+		// The IndexedDB store is keyed by releaseId: a later entry with the same key replaces the earlier one.
+		const stored = [...new Map(entries.map((x) => [x.releaseId, x])).values()];
+		expect(stored).toHaveLength(entries.length);
+		expect(stored.find((x) => x.releaseId === 1002)?.status).toBe('have');
+		expect(searchLocal(stored, 'golden orchestra').map((x) => [x.releaseId, x.status])).toEqual([[1002, 'have']]);
+		const online = (await (await search(withToken, 'q=Golden%20Orchestra')).json()) as Array<{ id: number; status: string }>;
+		expect(online.find((r) => r.id === 1002)?.status).toBe('have');
+	});
+});
+
+describe('Garimpo queries stay small (F2)', () => {
+	const request = new Request('http://localhost/x');
+	it('a search matches in SQL: one D1 round trip for the match, three bound parameters, rows only for the results', async () => {
+		const c = countingDb(db);
+		const client = await digClientFor(env as never, c.db, 5001, request);
+		const before = c.stats.trips; // reading the user for the token
+		const found = await searchReleases(c.db, 5001, client, { q: 'Golden Orchestra' } as never);
+		expect(found.map((r) => [r.id, r.status])).toEqual([
+			[1002, 'have'],
+			[910201, 'have-other'],
+			[910202, 'none']
+		]);
+		expect(c.stats.trips - before).toBe(1);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(3);
+		expect(c.stats.rows).toBeLessThanOrEqual(10);
+	});
+	it('the match query never binds more than three parameters, however many results', async () => {
+		const c = countingDb(db);
+		const many = Array.from({ length: 20 }, (_, i) => ({ id: 800000 + i, masterId: 900000 + i }));
+		expect(await getMatchEntries(c.db, 5001, many)).toEqual([]);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(3);
+		expect(c.stats.trips).toBe(1);
+	});
+	it('a release detail: the D1 work is the price write and one match query', async () => {
+		const c = countingDb(db);
+		const client = await digClientFor(env as never, c.db, 5001, request);
+		const before = c.stats.trips;
+		const detail = await getReleaseDetail(c.db, 5001, client, 'EUR', 1002);
+		expect(detail.status).toBe('have');
+		expect(c.stats.trips - before).toBe(2);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(5);
 	});
 });

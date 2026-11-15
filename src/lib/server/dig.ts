@@ -88,36 +88,68 @@ export async function digErrorResponse(
 	});
 }
 
-/** The user's collection and wantlist from D1: one entry per distinct release per status. */
+interface LibraryRow {
+	release_id: number;
+	master_id: number | null;
+	title: string;
+	artist: string;
+	year: number | null;
+	thumb: string | null;
+	status: 'have' | 'want';
+}
+
+const toEntry = (r: LibraryRow): LibraryEntry => ({
+	releaseId: r.release_id,
+	masterId: r.master_id,
+	title: r.title,
+	artist: r.artist,
+	year: r.year,
+	thumb: r.thumb,
+	status: r.status
+});
+
+/**
+ * Columns and status of a library row. One row per release: "have" wins when the user both owns and wants it, which is
+ * what the online match answers (have > want) and what the offline copy, keyed by release id, must hold.
+ */
+const ENTRY = `SELECT r.id AS release_id, r.master_id, r.title, r.artist, r.year, r.thumb,
+		CASE WHEN EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND c.release_id = r.id) THEN 'have' ELSE 'want' END AS status
+	FROM releases r`;
+const HELD = `(EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND c.release_id = r.id)
+	OR EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = r.id))`;
+
+/** The user's whole library, one entry per release: the offline download (/api/library), the only query meant to return it all. */
 export async function getLibrary(db: D1Database, userId: number): Promise<LibraryEntry[]> {
 	const { results } = await db
 		.prepare(
-			`SELECT r.id AS release_id, r.master_id, r.title, r.artist, r.year, r.thumb, 'have' AS status
-			 FROM releases r WHERE r.id IN (SELECT release_id FROM collection_items WHERE user_id = ?1)
-			 UNION ALL
-			 SELECT r.id, r.master_id, r.title, r.artist, r.year, r.thumb, 'want'
-			 FROM releases r WHERE r.id IN (SELECT release_id FROM wants WHERE user_id = ?1)
-			 ORDER BY 1, 6`
+			`${ENTRY} WHERE r.id IN (SELECT release_id FROM collection_items WHERE user_id = ?1 UNION SELECT release_id FROM wants WHERE user_id = ?1)
+			 ORDER BY r.id`
 		)
 		.bind(userId)
-		.all<{
-			release_id: number;
-			master_id: number | null;
-			title: string;
-			artist: string;
-			year: number | null;
-			thumb: string | null;
-			status: 'have' | 'want';
-		}>();
-	return results.map((r) => ({
-		releaseId: r.release_id,
-		masterId: r.master_id,
-		title: r.title,
-		artist: r.artist,
-		year: r.year,
-		thumb: r.thumb,
-		status: r.status
-	}));
+		.all<LibraryRow>();
+	return results.map(toEntry);
+}
+
+/**
+ * The library entries that can change how the given releases match: the user's entries for those very releases and for
+ * any release of the same masters. One statement, three bound parameters (the ids travel as JSON), at most as many rows
+ * as the user holds of those releases and their masters.
+ */
+export async function getMatchEntries(
+	db: D1Database,
+	userId: number,
+	releases: Array<{ id: number; masterId: number | null }>
+): Promise<LibraryEntry[]> {
+	if (releases.length === 0) return [];
+	const ids = [...new Set(releases.map((r) => r.id))];
+	const masters = [...new Set(releases.flatMap((r) => (r.masterId === null ? [] : [r.masterId])))];
+	const { results } = await db
+		.prepare(
+			`${ENTRY} WHERE (r.id IN (SELECT value FROM json_each(?2)) OR r.master_id IN (SELECT value FROM json_each(?3))) AND ${HELD}`
+		)
+		.bind(userId, JSON.stringify(ids), JSON.stringify(masters))
+		.all<LibraryRow>();
+	return results.map(toEntry);
 }
 
 const withStatus = (r: ReleaseSummary, library: LibraryEntry[]): ReleaseWithStatus => ({
@@ -127,28 +159,28 @@ const withStatus = (r: ReleaseSummary, library: LibraryEntry[]): ReleaseWithStat
 
 /** Up to 20 results of `/database/search`. Nothing is stored: results are not the user's records. */
 export async function searchReleases(
+	db: D1Database,
+	userId: number,
 	client: DiscogsClient,
-	params: SearchParams,
-	library: LibraryEntry[]
+	params: SearchParams
 ): Promise<ReleaseWithStatus[]> {
 	const data = await discogs<{ results?: unknown[] }>(client, '/database/search', {
 		type: 'release',
 		per_page: 20,
 		...params
 	});
-	return (data.results ?? [])
-		.map(toSearchSummary)
-		.filter((r): r is ReleaseSummary => r !== null)
-		.map((r) => withStatus(r, library));
+	const found = (data.results ?? []).map(toSearchSummary).filter((r): r is ReleaseSummary => r !== null);
+	const library = await getMatchEntries(db, userId, found);
+	return found.map((r) => withStatus(r, library));
 }
 
 /** At most 2 Discogs calls: the release (priced in the user's currency) and, with a master, its first versions. */
 export async function getReleaseDetail(
 	db: D1Database,
+	userId: number,
 	client: DiscogsClient,
 	currency: string,
-	id: number,
-	library: LibraryEntry[]
+	id: number
 ): Promise<ReleaseDetail> {
 	const data = await discogs<Record<string, unknown>>(client, `/releases/${id}`, { curr_abbr: currency });
 	const release: ReleaseSummary = {
@@ -166,18 +198,25 @@ export async function getReleaseDetail(
 		.bind(id, currency, lowestPrice, numForSale, new Date().toISOString())
 		.run();
 
-	let otherVersions: ReleaseWithStatus[] = [];
+	let versions: ReleaseSummary[] = [];
 	if (release.masterId !== null) {
 		const masterId = release.masterId;
 		try {
 			const v = await discogs<{ versions?: unknown[] }>(client, `/masters/${masterId}/versions`, { per_page: 5 });
-			otherVersions = (v.versions ?? [])
+			versions = (v.versions ?? [])
 				.map((x) => toVersionSummary(x, release.artist, masterId))
-				.filter((x): x is ReleaseSummary => x !== null && x.id !== id)
-				.map((x) => withStatus(x, library));
+				.filter((x): x is ReleaseSummary => x !== null && x.id !== id);
 		} catch {
 			// "Other versions" is a nice-to-have: the release itself still answers.
 		}
 	}
-	return { release, lowestPrice, numForSale, currency, status: matchRelease(release, library), otherVersions };
+	const library = await getMatchEntries(db, userId, [release, ...versions]);
+	return {
+		release,
+		lowestPrice,
+		numForSale,
+		currency,
+		status: matchRelease(release, library),
+		otherVersions: versions.map((x) => withStatus(x, library))
+	};
 }
