@@ -110,3 +110,11 @@ test('viewport meta opts into safe-area insets', async ({ page }) => {
 	await page.goto('/disclens/dashboard');
 	await expect(page.locator('meta[name="viewport"]')).toHaveAttribute('content', /viewport-fit=cover/);
 });
+
+test('the dev user is only honored for a localhost request', async ({ request }) => {
+	const local = await request.get('/disclens/dashboard', { maxRedirects: 0 });
+	expect(local.status()).toBe(200);
+	const spoofed = await request.get('/disclens/dashboard', { maxRedirects: 0, headers: { host: 'toolcraftweb.com' } });
+	expect(spoofed.status()).toBe(303);
+	expect(spoofed.headers()['location']).toBe('/disclens');
+});

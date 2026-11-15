@@ -4,6 +4,7 @@ import { getUserWithToken } from '../../../../lib/server/db/users';
 import { clientFor } from '../../../../lib/server/discogs/client';
 import { forcedMockFail, forcedMockStatus } from '../../../../lib/server/discogs/mock';
 import { isSameOrigin } from '../../../../lib/server/origin';
+import { discogsEnv } from '../../../../lib/server/discogs-env';
 import { destroySession } from '../../../../lib/server/session';
 import { runSyncStep, SyncBusyError } from '../../../../lib/server/sync';
 import { apiUser } from '../../../../lib/server/require-user';
@@ -18,9 +19,10 @@ export const POST: RequestHandler = async ({ locals, cookies, request, url }) =>
 	// Dev-fallback users (seed data) have no Discogs token to sync with.
 	if (!row?.tokenEnc) return json({ error: 'no_token' }, { status: 409 });
 	// Test-only failure injection; only honored in mock mode (DISCOGS_MOCK=1).
-	const mockFail = forcedMockFail(env.DISCOGS_MOCK, request.headers.get('x-mock-discogs-fail'));
-	const mockStatus = forcedMockStatus(env.DISCOGS_MOCK, request.headers.get('x-mock-discogs-status'));
-	const client = await clientFor(env, { tokenEnc: row.tokenEnc }, { mockFail, mockStatus });
+	const denv = discogsEnv(url);
+	const mockFail = forcedMockFail(denv.DISCOGS_MOCK, request.headers.get('x-mock-discogs-fail'));
+	const mockStatus = forcedMockStatus(denv.DISCOGS_MOCK, request.headers.get('x-mock-discogs-status'));
+	const client = await clientFor(denv, { tokenEnc: row.tokenEnc }, { mockFail, mockStatus });
 	try {
 		const progress = await runSyncStep(env.DB, client, user);
 		if (progress.error === 'unauthorized') {

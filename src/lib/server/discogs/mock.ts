@@ -11,6 +11,20 @@ import releaseFixtures from './fixtures/releases.json';
 import masterVersions from './fixtures/master-versions.json';
 import { normalizeText } from '../../text';
 
+/** Hosts where the dev/test fakes (mock Discogs, dev user) may be honored: a developer's own machine only. */
+export function isLocalHost(hostname: string): boolean {
+	return hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
+/**
+ * Mock mode needs two things, so a stray DISCOGS_MOCK in a deployed environment does nothing: the flag itself and
+ * ALLOW_MOCK=1. The app Worker derives ALLOW_MOCK from the request host (see discogsEnv); the cron Worker has no
+ * request, so it only has the variable (tests set it, wrangler.jsonc never does).
+ */
+export function mockActive(env: { DISCOGS_MOCK?: string; ALLOW_MOCK?: string }): boolean {
+	return env.DISCOGS_MOCK === '1' && env.ALLOW_MOCK === '1';
+}
+
 export const MOCK_REQUEST_TOKEN = { key: 'mock-request-token', secret: 'mock-request-secret' };
 export const MOCK_ACCESS_TOKEN = { key: 'mock-access-token', secret: 'mock-access-secret' };
 export const MOCK_VERIFIER = 'mock-verifier';

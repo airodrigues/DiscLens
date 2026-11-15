@@ -628,7 +628,7 @@ describe('mock mode', () => {
 		}
 		await addRelease(999999999); // not a fixture and outside the generated range: 404, still marked
 		await owns(1, 999999999);
-		const mockEnv = { ...tickEnv, DISCOGS_MOCK: '1' };
+		const mockEnv = { ...tickEnv, DISCOGS_MOCK: '1', ALLOW_MOCK: '1' };
 		const r = await runTick(mockEnv, NOW);
 		expect(r).toEqual({ enriched: 4, priced: 3, stoppedBy: 'empty' });
 		const rows = await db.prepare('SELECT release_id, lowest_price, num_for_sale FROM release_prices ORDER BY release_id').all();

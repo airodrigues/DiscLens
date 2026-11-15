@@ -178,7 +178,8 @@ describe('mock mode', () => {
 		DISCOGS_CONSUMER_KEY: CK,
 		DISCOGS_CONSUMER_SECRET: CS,
 		TOKEN_ENC_KEY: TEST_KEY_B64,
-		DISCOGS_MOCK: '1'
+		DISCOGS_MOCK: '1',
+		ALLOW_MOCK: '1'
 	};
 
 	it('serves identity and user fixtures and 404s unknown paths', async () => {

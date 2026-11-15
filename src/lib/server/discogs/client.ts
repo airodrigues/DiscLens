@@ -1,7 +1,7 @@
 // The only module that talks to api.discogs.com. Relative imports only: a separate cron Worker
 // imports this folder, so bindings arrive as parameters, never via $app/* or cloudflare:workers.
 import { decrypt } from '../crypto';
-import { MOCK_VERIFIER, createMockFetch, type MockFail } from './mock';
+import { MOCK_VERIFIER, createMockFetch, mockActive, type MockFail } from './mock';
 
 export const USER_AGENT = 'DiscLens/1.0 +https://toolcraftweb.com/disclens';
 const BASE = 'https://api.discogs.com';
@@ -14,6 +14,8 @@ export interface DiscogsEnv {
 	DISCOGS_CONSUMER_SECRET: string;
 	TOKEN_ENC_KEY: string;
 	DISCOGS_MOCK?: string;
+	/** Mock mode also needs this to be '1' (see mockActive). */
+	ALLOW_MOCK?: string;
 }
 
 export class DiscogsError extends Error {
@@ -138,7 +140,7 @@ export async function clientFor(
 	user?: { tokenEnc: string },
 	opts: ClientOptions = {}
 ): Promise<DiscogsClient> {
-	const mock = env.DISCOGS_MOCK === '1';
+	const mock = mockActive(env);
 	const token = user ? (JSON.parse(await decrypt(user.tokenEnc, env.TOKEN_ENC_KEY, 'user-token')) as TokenPair) : undefined;
 	return createDiscogsClient({
 		consumerKey: env.DISCOGS_CONSUMER_KEY,
@@ -158,7 +160,7 @@ function parseTokenResponse(text: string): TokenPair {
 }
 
 function transportFor(env: DiscogsEnv, opts: Transport): Transport {
-	return env.DISCOGS_MOCK === '1' ? { ...opts, fetch: createMockFetch() } : opts;
+	return mockActive(env) ? { ...opts, fetch: createMockFetch() } : opts;
 }
 
 export async function requestToken(
@@ -172,7 +174,7 @@ export async function requestToken(
 		});
 	const res = await send('/oauth/request_token', undefined, auth, transportFor(env, opts));
 	const token = parseTokenResponse(await res.text());
-	if (env.DISCOGS_MOCK === '1') {
+	if (mockActive(env)) {
 		// Skip Discogs: bounce straight back to our own callback with a fake verifier.
 		const back = new URL(callbackUrl);
 		back.searchParams.set('oauth_token', token.key);

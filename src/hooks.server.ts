@@ -5,16 +5,15 @@ import { basePath } from '#lib/i18n.js';
 import { paraglideMiddleware } from '#lib/paraglide/server.js';
 import { LOCALE_COOKIE } from '#lib/locale-cookie.js';
 import { getUserById } from './lib/server/db/users';
+import { devUserId } from './lib/server/dev-user';
 import { readSession } from './lib/server/session';
 
-// Real session first. Only without one, the dev-only fallback: honored only when DEV_USER_ID is set;
-// the cookie dl_dev_user=<id> overrides it, 0 means logged out.
+// Real session first. Only without one, the dev-only fallback (see devUserId): needs DEV_USER_ID and a localhost host.
 const authHandle: Handle = async ({ event, resolve }) => {
 	event.locals.user = await readSession(env.DB, event.cookies);
-	if (!event.locals.user && env.DEV_USER_ID) {
-		const raw = event.cookies.get('dl_dev_user') ?? env.DEV_USER_ID;
-		const id = Number(raw);
-		if (Number.isInteger(id) && id > 0) event.locals.user = await getUserById(env.DB, id);
+	if (!event.locals.user) {
+		const id = devUserId(env, event.cookies, event.url);
+		if (id !== null) event.locals.user = await getUserById(env.DB, id);
 	}
 	return resolve(event);
 };

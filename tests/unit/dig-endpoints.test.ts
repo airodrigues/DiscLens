@@ -17,7 +17,7 @@ const base = 'http://localhost:4173/disclens/api';
 // User 5001 has a (fake) token and the currency EUR; 5002 has no token.
 const withToken = { id: 5001, username: 'tok', currency: 'EUR', locale: 'pt' as const };
 const noToken = { id: 5002, username: 'plain', currency: 'BRL', locale: 'pt' as const };
-const saved = { mock: e.DISCOGS_MOCK, key: e.TOKEN_ENC_KEY };
+const saved = { mock: e.DISCOGS_MOCK, allow: e.ALLOW_MOCK, key: e.TOKEN_ENC_KEY };
 
 type User = typeof withToken | null;
 
@@ -53,6 +53,7 @@ beforeAll(async () => {
 	await migrate(db);
 	e.TOKEN_ENC_KEY = TEST_KEY_B64;
 	e.DISCOGS_MOCK = '1';
+	e.ALLOW_MOCK = '1'; // direct calls of digClientFor; the routes derive it from the request host
 	const tokenEnc = await encrypt(JSON.stringify({ key: 'k', secret: 's' }), TEST_KEY_B64, 'user-token');
 	await db.batch([
 		db
@@ -67,6 +68,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
 	e.DISCOGS_MOCK = saved.mock;
+	e.ALLOW_MOCK = saved.allow;
 	e.TOKEN_ENC_KEY = saved.key;
 });
 

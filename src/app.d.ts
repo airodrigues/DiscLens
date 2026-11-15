@@ -16,6 +16,8 @@ declare global {
 			TOKEN_ENC_KEY: string;
 			DISCOGS_MOCK?: string;
 			DEV_USER_ID?: string;
+			/** Cron Worker only: mock mode needs this too (the app Worker derives it from the request host). */
+			ALLOW_MOCK?: string;
 		}
 	}
 }

@@ -10,7 +10,8 @@ const env = {
 	DISCOGS_CONSUMER_KEY: 'k',
 	DISCOGS_CONSUMER_SECRET: 's',
 	TOKEN_ENC_KEY: TEST_KEY_B64,
-	DISCOGS_MOCK: '1'
+	DISCOGS_MOCK: '1',
+	ALLOW_MOCK: '1'
 };
 const CALLBACK = 'http://localhost:4173/disclens/auth/callback';
 const jar = (init?: Record<string, string>) => fakeCookies(init);

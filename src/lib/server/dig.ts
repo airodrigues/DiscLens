@@ -6,7 +6,7 @@ import { getUserWithToken } from './db/users';
 import { digFailureLine } from './log';
 import { destroySession } from './session';
 import { clientFor, DiscogsError, type DiscogsClient, type DiscogsEnv } from './discogs/client';
-import { forcedMockFail, forcedMockStatus } from './discogs/mock';
+import { forcedMockFail, forcedMockStatus, mockActive } from './discogs/mock';
 import { toReleaseSummary } from './discogs/normalize';
 import { toSearchSummary, toVersionSummary, type SearchParams } from './discogs/search';
 
@@ -54,7 +54,7 @@ export async function digClientFor(
 	request: Request
 ): Promise<DiscogsClient> {
 	const row = await getUserWithToken(db, userId);
-	const mock = env.DISCOGS_MOCK === '1';
+	const mock = mockActive(env);
 	if (!row?.tokenEnc && !mock) throw new DigFailure(409, 'no_token');
 	// Test-only failure injection; only honored in mock mode.
 	const mockStatus = forcedMockStatus(env.DISCOGS_MOCK, request.headers.get('x-mock-discogs-status'));
