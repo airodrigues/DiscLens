@@ -4,5 +4,5 @@
 		"types": ["$app/types", "@cloudflare/workers-types"]
 	},
 	"include": ["src", "tests", "workers", "*.ts"],
-	"exclude": ["src/service-worker", "src/lib/paraglide"]
+	"exclude": ["src/service-worker", "src/service-worker.ts", "src/lib/paraglide"]
 }

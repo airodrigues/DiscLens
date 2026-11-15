@@ -26,7 +26,9 @@ export default defineConfig({
 		}),
 		sveltekit({
 			adapter: adapter(),
-			paths: { base: '/disclens', relative: false }
+			paths: { base: '/disclens', relative: false },
+			// Registered by hand in the root layout (production builds only), so dev never installs a stale worker.
+			serviceWorker: { register: false }
 		})
 	]
 });

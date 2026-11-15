@@ -9,6 +9,7 @@
 	import Button from '#lib/components/Button.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
 	import { intlLocale } from '#lib/format.js';
+	import { clearOfflineData, refreshLibrary } from '#lib/offline/client.js';
 	import { relativeTime } from '#lib/time.js';
 
 	let { data } = $props();
@@ -114,6 +115,8 @@
 				if (p.phase === 'done') {
 					// The sync is complete; failing to refresh the page data must not look like a sync error.
 					await invalidateAll().catch(() => {});
+					// Garimpo's offline copy follows every completed sync.
+					if (data.user) await refreshLibrary(data.user.id);
 					return;
 				}
 			}
@@ -169,11 +172,24 @@
 			if (!res.ok) throw new Error('delete failed');
 			// Only a successful delete ends the sync; a failed one leaves it running.
 			stopSync();
+			await clearOfflineData();
 			window.location.assign(href('/'));
 		} catch {
 			deleteFailed = true;
 			deleting = false;
 		}
+	}
+
+	// The page caches and the local library hold the user's data: they go before the session does.
+	let signingOut = false;
+	async function signOut(event: SubmitEvent) {
+		if (signingOut) return;
+		event.preventDefault();
+		signingOut = true;
+		stopSync();
+		const form = event.currentTarget as HTMLFormElement;
+		await clearOfflineData();
+		form.submit();
 	}
 
 	function switchTo(event: MouseEvent, locale: (typeof locales)[number]) {
@@ -267,7 +283,7 @@
 
 	<section data-testid="settings-session" aria-labelledby="settings-session-title" class={section}>
 		<h2 id="settings-session-title" class="m-0"><MonoLabel>{m.settings_session_label()}</MonoLabel></h2>
-		<form method="POST" action={href('/auth/logout')} onsubmit={stopSync}>
+		<form method="POST" action={href('/auth/logout')} onsubmit={signOut}>
 			<Button variant="outline" type="submit">{m.settings_sign_out()}</Button>
 		</form>
 	</section>

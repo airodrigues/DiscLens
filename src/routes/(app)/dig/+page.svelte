@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
 	import { formatPrice, mainPriceFontSize } from '#lib/format.js';
 	import { href } from '#lib/i18n.js';
+	import { loadLibrary, searchLocal } from '#lib/offline/library.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { ReleaseDetail, ReleaseWithStatus } from '#lib/types.js';
 	import BarcodeScanner from '#lib/components/BarcodeScanner.svelte';
@@ -22,11 +24,14 @@
 
 	const PRICE_SIZE = { 32: 'text-[32px]', 26: 'text-[26px]', 22: 'text-[22px]' } as const;
 
-	type Phase = 'idle' | 'loading' | 'ready' | 'none' | 'error';
+	type Phase = 'idle' | 'loading' | 'ready' | 'none' | 'error' | 'offline';
+	// What the offline screen shows: matches from the local copy, no copy yet, no match, or a barcode (needs the network).
+	type OfflineKind = 'results' | 'empty' | 'none' | 'barcode';
 
 	let query = $state('');
 	let phase = $state<Phase>('idle');
 	let errorCode = $state('');
+	let offlineKind = $state<OfflineKind>('none');
 	let results = $state<ReleaseWithStatus[]>([]);
 	let selectedId = $state<number | null>(null);
 	let detail = $state<ReleaseDetail | null>(null);
@@ -44,7 +49,9 @@
 	let detailSeq = 0;
 	let lastSearch = '';
 
+	const offline = $derived(phase === 'offline');
 	const others = $derived(results.filter((r) => r.id !== selectedId));
+	const localMain = $derived(offline ? (results.find((r) => r.id === selectedId) ?? null) : null);
 	const errorText = $derived(
 		errorCode === 'rate_limited'
 			? m.dig_error_rate_limited()
@@ -142,9 +149,42 @@
 			void loadDetail(body[0].id);
 		} catch {
 			if (seq !== searchSeq || abort.signal.aborted) return;
-			errorCode = 'discogs_unavailable';
-			phase = 'error';
+			// The request itself failed (no HTTP answer at all): that is "offline". Server errors never get here.
+			await showOffline(term, seq);
 		}
+	}
+
+	/** Answers from the local copy of the library when the server cannot be reached. */
+	async function showOffline(term: string, seq: number) {
+		errorCode = '';
+		if (isBarcode(term)) {
+			results = [];
+			selectedId = null;
+			offlineKind = 'barcode';
+			phase = 'offline';
+			return;
+		}
+		const entries = await loadLibrary(page.data.user?.id ?? -1);
+		if (seq !== searchSeq) return;
+		const matches = searchLocal(entries, term);
+		results = matches.map((e) => ({
+			id: e.releaseId,
+			masterId: e.masterId,
+			title: e.title,
+			artist: e.artist,
+			year: e.year,
+			country: null,
+			format: 'Other' as const,
+			formatText: '',
+			genres: [],
+			styles: [],
+			label: null,
+			thumb: e.thumb,
+			status: e.status
+		}));
+		selectedId = results[0]?.id ?? null;
+		offlineKind = entries.length === 0 ? 'empty' : matches.length === 0 ? 'none' : 'results';
+		phase = 'offline';
 	}
 
 	function reset() {
@@ -183,7 +223,8 @@
 
 	function select(id: number) {
 		window.scrollTo({ top: 0 });
-		void loadDetail(id);
+		if (offline) selectedId = id;
+		else void loadDetail(id);
 	}
 
 	function onScanned(code: string) {
@@ -281,6 +322,61 @@
 				<p class="m-0 text-[15px]">{errorText}</p>
 				<Button variant="outline" onclick={retry}>{m.dig_retry()}</Button>
 			</div>
+		{/if}
+	{:else if phase === 'offline'}
+		<div
+			data-testid="offline-notice"
+			role="status"
+			class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-y border-line py-3"
+		>
+			<p class="m-0 min-w-0 flex-1 basis-56 text-[14px]">{m.dig_offline_notice()}</p>
+			<Button variant="outline" onclick={retry}>{m.dig_retry()}</Button>
+		</div>
+		{#if offlineKind === 'barcode'}
+			<p data-testid="offline-barcode" class="m-0 max-w-prose text-[15px]">{m.dig_offline_barcode()}</p>
+		{:else if offlineKind === 'empty'}
+			<div data-testid="offline-empty">
+				<EmptyState title={m.dig_offline_empty_title()} body={m.dig_offline_empty_body()} />
+			</div>
+		{:else if offlineKind === 'none'}
+			<div data-testid="offline-none">
+				<EmptyState title={m.dig_offline_none_title()} body={m.dig_offline_none_body()} />
+			</div>
+		{:else if localMain}
+			<section data-testid="main-result" aria-label={m.dig_main_result()} class="flex flex-col gap-4">
+				<div data-testid="main-banner"><StatusBanner status={localMain.status} /></div>
+				<div class="flex gap-4">
+					<CoverThumb src={localMain.thumb} size={112} seed={localMain.id} />
+					<div class="flex min-w-0 flex-col gap-1">
+						<div class="text-[20px] leading-[1.15] font-extrabold tracking-[-0.01em] [overflow-wrap:anywhere]">
+							{localMain.title}
+						</div>
+						{#if localMain.artist}
+							<div class="text-[15px] [overflow-wrap:anywhere]">{localMain.artist}</div>
+						{/if}
+						{#if localMain.year}
+							<div class="mt-1 font-mono text-[12px] text-muted">{localMain.year}</div>
+						{/if}
+					</div>
+				</div>
+				<p data-testid="offline-price" class="m-0 border-y border-line py-3.5 text-[15px] text-muted">
+					{m.dig_offline_price()}
+				</p>
+			</section>
+			{#if others.length > 0}
+				<section aria-label={m.dig_results_label()}>
+					<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_more_results()}</h2>
+					<ul data-testid="result-list" class="m-0 flex list-none flex-col border-t border-line p-0">
+						{#each others as r (r.id)}
+							<li data-testid="result-item">
+								<button type="button" onclick={() => select(r.id)} class={ROW_BUTTON}>
+									<ReleaseRow release={r} badge={r.status} />
+								</button>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
 		{/if}
 	{:else}
 		<section data-testid="main-result" aria-label={m.dig_main_result()} class="flex flex-col gap-4">

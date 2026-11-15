@@ -11,12 +11,25 @@
 	import { basePath } from '#lib/i18n.js';
 	import AppShell from '#lib/components/AppShell.svelte';
 	import { deLocalizeHref } from '#lib/paraglide/runtime.js';
+	import { cacheDigPage, refreshLibraryIfStale, registerServiceWorker } from '#lib/offline/client.js';
 
 	let { data, children } = $props();
 
 	// Marks the document once client code is running; e2e tests wait for it before typing into SSR forms.
 	$effect(() => {
 		document.documentElement.dataset.hydrated = '';
+	});
+
+	// Installable app: the worker (production only) and, for a logged-in user, the local copy of the library that
+	// lets Garimpo answer offline. Both are best effort and silent.
+	$effect(() => {
+		registerServiceWorker();
+	});
+	$effect(() => {
+		const id = data.user?.id;
+		if (id === undefined) return;
+		void refreshLibraryIfStale(id);
+		void cacheDigPage();
 	});
 
 	// '/disclens/en/dashboard' -> 'dashboard'
