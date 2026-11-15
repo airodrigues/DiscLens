@@ -69,7 +69,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Tarefa 10 — Sincronização
 - [x] Tarefa 11 — Garimpo
 - [x] Checkpoint 2 — Garimpo e login (revisão visual feita; teste com conta real do dono fica para antes da publicação: `npm run db:migrate:real` + `npm run dev:real`, http://localhost:5180/disclens/)
-- [ ] Tarefa 12 — Tarefa agendada (enriquecimento e preços) — implementada; última rodada de revisão em andamento
+- [x] Tarefa 12 — Tarefa agendada (enriquecimento e preços)
 - [x] Tarefa 13 — PWA e Garimpo offline
 - [x] Tarefa 14 — Textos, estados, acessibilidade
 - [x] Checkpoint 3 — revisão final (visual e textos aprovados)
@@ -92,3 +92,4 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - Offline: só o Garimpo é guardado no aparelho; a página guardada só é usada quando a rede falha; cópia local e página expiram em 30 dias; tudo é apagado ao sair, ao apagar a conta ou quando a sessão some. Residual aceito e documentado no README: sessão encerrada com o aparelho offline.
 - Clone limpo: `npm ci` roda `prepare` (gera `src/lib/paraglide`, que fica fora do git). Na publicação, não instalar com `--omit=dev`.
 - Nunca rodar dois processos de `npm run e2e`/build ao mesmo tempo (porta e D1 local compartilhados).
+- Só planos gratuitos da Cloudflare (decisão do dono): nada pode exigir plano pago. Limites que mandam: 10 ms de CPU por execução (cron incluso), 50 chamadas externas, 50 consultas D1 por execução (um `db.batch()` conta como uma). A tarefa agendada usa as variáveis `TICK_BUDGET` (padrão 6) e `TICK_USERS` (padrão 3) em `workers/cron`; dá para subir sem mudar código. Medir CPU no painel da Cloudflare depois da publicação.
