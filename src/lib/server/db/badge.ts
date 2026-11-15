@@ -55,6 +55,24 @@ export function badgeUpdateStatement(
 	return db.prepare(sql).bind(userId, ...(guardSql?.binds ?? []));
 }
 
+/** A `users` row as read by the pages: the badge columns, when the badge was computed (null = never) and the last sync. */
+export type BadgeStateRow = BadgeRow & { badge_at: string | null; last_sync_at: string | null };
+
+/**
+ * Users whose badge was never computed (accounts from before the feature) get it once, lazily, from whatever page they
+ * open first, but only after a completed sync (during a first sync the collection is still partial) and with items in
+ * the collection. `badgeUpdateStatement` always writes badge_at, so this runs at most once per user. Returns the row to
+ * read the badge from: the given one, or the fresh one after the single 2-statement batch.
+ */
+export async function ensureBadge<R extends BadgeStateRow>(db: D1Database, userId: number, row: R, collectionCount: number): Promise<R> {
+	if (row.badge_at !== null || row.last_sync_at === null || collectionCount <= 0) return row;
+	const [, fresh] = await db.batch([
+		badgeUpdateStatement(db, userId),
+		db.prepare(`SELECT ${BADGE_COLUMNS}, badge_at FROM users WHERE id = ?`).bind(userId)
+	]);
+	return { ...row, ...((fresh.results[0] as Partial<R> | undefined) ?? {}) };
+}
+
 /** The badge of a `users` row; `badge: null` when none is computed (or below the minimum). */
 export function readBadge(row: BadgeRow): BadgeState {
 	const { badge_genre: genre, badge_count: count, badge_total: total } = row;

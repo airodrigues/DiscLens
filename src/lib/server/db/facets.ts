@@ -2,7 +2,6 @@
 // just to count it. Relative imports only.
 import type { CollectionValue } from '../../types';
 import { monthStart } from '../../stats';
-import type { BadgeRow } from './badge'; // type only: badge.ts imports GENRES/STYLES from here
 
 /** `releases.genres` as a JSON array, or '[]' when the column holds anything else (never throws on malformed JSON). */
 export const GENRES = `CASE WHEN json_valid(r.genres) THEN CASE WHEN json_type(r.genres) = 'array' THEN r.genres ELSE '[]' END ELSE '[]' END`;
@@ -102,8 +101,6 @@ export interface DashboardFacets {
 	artists: CountRow[];
 	labels: CountRow[];
 	value: CollectionValue | null;
-	/** The user's badge columns and when they were computed (null = never). */
-	badge: (BadgeRow & { badge_at: string | null; last_sync_at: string | null }) | null;
 }
 
 /** Everything the dashboard counts, plus the collection value, in one D1 round trip. */
@@ -114,7 +111,7 @@ export async function getDashboardFacets(
 	top: { genres: number; countries: number } = { genres: 6, countries: 250 }
 ): Promise<DashboardFacets> {
 	const s = statements(db, userId, top.genres, top.countries, monthStart(today, 23));
-	const [totals, decades, formats, countries, genres, styles, months, artists, labels, value, badge] = await db.batch([
+	const [totals, decades, formats, countries, genres, styles, months, artists, labels, value] = await db.batch([
 		s.totals,
 		s.decades,
 		s.formats,
@@ -124,8 +121,7 @@ export async function getDashboardFacets(
 		s.months,
 		s.artists,
 		s.labels,
-		db.prepare('SELECT minimum, median, maximum, fetched_at AS fetchedAt FROM collection_value WHERE user_id = ?').bind(userId),
-		db.prepare('SELECT badge_genre, badge_count, badge_total, badge_styles, badge_seen_genre, badge_at, last_sync_at FROM users WHERE id = ?').bind(userId)
+		db.prepare('SELECT minimum, median, maximum, fetched_at AS fetchedAt FROM collection_value WHERE user_id = ?').bind(userId)
 	]);
 	const t = totals.results[0] as { total: number; unknown_year: number; unknown_country: number; unknown_genre: number };
 	return {
@@ -141,8 +137,7 @@ export async function getDashboardFacets(
 		months: months.results as unknown as DashboardFacets['months'],
 		artists: artists.results as unknown as CountRow[],
 		labels: labels.results as unknown as CountRow[],
-		value: (value.results[0] as unknown as CollectionValue | undefined) ?? null,
-		badge: (badge.results[0] as unknown as DashboardFacets['badge'] | undefined) ?? null
+		value: (value.results[0] as unknown as CollectionValue | undefined) ?? null
 	};
 }
 

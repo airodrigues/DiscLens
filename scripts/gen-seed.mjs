@@ -88,7 +88,11 @@ for (let k = 0; k < 70; k++) releases.push(release(3001 + k, 60 + k, k < 12 ? { 
 const badgeSets = {
 	4: { base: 4001, genres: [...Array(8).fill(['Latin']), ['Rock'], ['Rock'], ['Pop'], ['Pop']], styles: ['MPB', 'Samba'] },
 	5: { base: 5001, genres: [...Array(8).fill(['Jazz']), ['Rock'], ['Rock'], ['Pop'], ['Funk / Soul']], styles: ['Bossa Nova', 'Cool Jazz'] },
-	6: { base: 6001, genres: [['Rock'], ['Rock'], ['Jazz'], ['Latin'], ['Pop']], styles: ['Indie Rock'] }
+	6: { base: 6001, genres: [['Rock'], ['Rock'], ['Jazz'], ['Latin'], ['Pop']], styles: ['Indie Rock'] },
+	// 31 and 32 ("lazy-a", "lazy-b"): qualifying users whose badge is never computed before their spec's first visit
+	// (the lazy-badge e2e opens /badge with one and /collection with the other, as the very first page).
+	31: { base: 8001, genres: [...Array(8).fill(['Latin']), ['Rock'], ['Rock'], ['Pop'], ['Pop']], styles: ['MPB', 'Samba'] },
+	32: { base: 8101, genres: [...Array(8).fill(['Jazz']), ['Rock'], ['Rock'], ['Pop'], ['Funk / Soul']], styles: ['Bossa Nova', 'Cool Jazz'] }
 };
 for (const [u, b] of Object.entries(badgeSets))
 	b.genres.forEach((g, k) => releases.push(release(b.base + k, 200 + Number(u) * 20 + k, { genres: g, styles: b.styles, title: `${ADJ[(k + Number(u)) % 13]} ${NOUN[(k * 5 + Number(u)) % 11]} (B${u})` })));
@@ -120,6 +124,8 @@ insert('users', USER_COLS, [5, 'calm', 'USD', 'en', null, raw(ago(30)), raw(agoH
 insert('users', USER_COLS, [6, 'tiny', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null]);
 // Its last sync (2 days) and its want's price (7 h) are older than six hours: the freshness e2e uses it.
 insert('users', USER_COLS, [7, 'stale', 'USD', 'pt', null, raw(ago(30)), raw(ago(2)), null]);
+insert('users', USER_COLS, [31, 'lazy-a', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null]);
+insert('users', USER_COLS, [32, 'lazy-b', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null]);
 
 for (const r of releases)
 	insert('releases', ['id', 'master_id', 'title', 'artist', 'year', 'country', 'format', 'format_text', 'genres', 'styles', 'label', 'thumb', 'enriched_at', 'search_text'], [
@@ -139,7 +145,8 @@ function collection(userId, releaseIds, folderNames) {
 }
 collection(1, ids1, ['Uncategorized', 'Favorites', 'To sell']);
 collection(3, ids3, ['Uncategorized', 'Listening', 'Archive']);
-for (const [u, b] of Object.entries(badgeSets)) collection(Number(u), b.genres.map((_, k) => b.base + k), ['Uncategorized']);
+
+for (const [u, b] of Object.entries(badgeSets)) collection(Number(u), b.genres.map((_, k) => b.base + k), ['Uncategorized']);
 
 for (let k = 0; k < 12; k++) insert('wants', ['user_id', 'release_id', 'date_added'], [1, 2001 + k, raw(ago(2 + k * 3))]);
 insert('wants', ['user_id', 'release_id', 'date_added'], [7, 2101, raw(ago(3))]);

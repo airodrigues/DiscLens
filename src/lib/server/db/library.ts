@@ -8,7 +8,7 @@ import type {
 	WantItem
 } from '../../types';
 import { normalizeText } from '../../text';
-import { BADGE_COLUMNS, readBadge, type BadgeRow } from './badge';
+import { BADGE_COLUMNS, ensureBadge, readBadge, type BadgeStateRow } from './badge';
 
 export const PAGE_SIZE = 60;
 
@@ -198,14 +198,16 @@ export async function getShell(
 		.prepare(
 			`SELECT (SELECT COUNT(*) FROM collection_items WHERE user_id = ?1) AS collection,
 				(SELECT COUNT(*) FROM wants WHERE user_id = ?1) AS wants,
-				u.last_sync_at, ${BADGE_COLUMNS.split(', ').map((c) => 'u.' + c).join(', ')}
+				u.last_sync_at, u.badge_at, ${BADGE_COLUMNS.split(', ').map((c) => 'u.' + c).join(', ')}
 			 FROM (SELECT 1) LEFT JOIN users u ON u.id = ?1`
 		)
 		.bind(userId)
-		.first<{ collection: number; wants: number; last_sync_at: string | null } & BadgeRow>();
+		.first<{ collection: number; wants: number } & BadgeStateRow>();
+	// An unknown user has last_sync_at null, so ensureBadge leaves it alone.
+	const ready = row ? await ensureBadge(db, userId, row, row.collection) : row;
 	return {
 		counts: { collection: row?.collection ?? 0, wants: row?.wants ?? 0 },
 		lastSyncAt: row?.last_sync_at ?? null,
-		badge: row ? readBadge(row) : { badge: null, seenGenre: null }
+		badge: ready ? readBadge(ready) : { badge: null, seenGenre: null }
 	};
 }

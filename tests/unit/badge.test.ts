@@ -3,7 +3,6 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import seed from '../../seed/dev.sql?raw';
 import { badgeUpdateStatement, BADGE_COLUMNS, BADGE_MIN, readBadge, type BadgeRow } from '../../src/lib/server/db/badge';
 import { getShell } from '../../src/lib/server/db/library';
-import { loadDashboard } from '../../src/lib/server/dashboard';
 import { upsertUser } from '../../src/lib/server/db/users';
 import { createDiscogsClient } from '../../src/lib/server/discogs/client';
 import { createMockFetch } from '../../src/lib/server/discogs/mock';
@@ -13,7 +12,6 @@ import { migrate } from './helpers';
 import { referenceBadgeFor } from './reference-badge';
 
 const db = env.DB;
-const today = new Date().toISOString().slice(0, 10);
 
 function statements(sql: string): string[] {
 	return sql
@@ -146,30 +144,30 @@ describe('shell data', () => {
 	});
 });
 
-describe('lazy compute in the dashboard', () => {
+describe('lazy compute in the shell (every page)', () => {
 	it('does not compute while the user has never completed a sync (partial collection)', async () => {
 		await db.prepare('UPDATE users SET badge_genre = NULL, badge_count = NULL, badge_total = NULL, badge_styles = NULL, badge_at = NULL, last_sync_at = NULL WHERE id = 5').run();
-		const d = await loadDashboard(db, { id: 5, currency: 'USD' }, today);
+		const d = await getShell(db, 5);
 		expect(d.badge.badge).toBeNull();
 		expect((await row(5)).badge_at).toBeNull();
 		await db.prepare("UPDATE users SET last_sync_at = '2026-01-01T00:00:00Z' WHERE id = 5").run();
-		expect((await loadDashboard(db, { id: 5, currency: 'USD' }, today)).badge.badge).toMatchObject({ genre: 'Jazz' });
+		expect((await getShell(db, 5)).badge.badge).toMatchObject({ genre: 'Jazz' });
 	});
 
 	it('computes once when badge_at is NULL and the collection is not empty, and not again', async () => {
 		await db
 			.prepare('UPDATE users SET badge_genre = NULL, badge_count = NULL, badge_total = NULL, badge_styles = NULL, badge_at = NULL, badge_seen_genre = NULL WHERE id = 3')
 			.run();
-		const first = await loadDashboard(db, { id: 3, currency: 'USD' }, today);
+		const first = await getShell(db, 3);
 		expect(first.badge.badge).toMatchObject({ genre: 'Rock', total: 130 });
 		expect((await row(3)).badge_at).not.toBeNull();
 		await db.prepare('UPDATE users SET badge_count = 1 WHERE id = 3').run(); // a recompute would overwrite this
-		expect((await loadDashboard(db, { id: 3, currency: 'USD' }, today)).badge.badge!.count).toBe(1);
+		expect((await getShell(db, 3)).badge.badge!.count).toBe(1);
 	});
 
 	it('does nothing for an empty collection (badge_at stays NULL)', async () => {
 		await db.prepare('UPDATE users SET badge_at = NULL WHERE id = 2').run(); // earlier tests computed it by hand
-		const d = await loadDashboard(db, { id: 2, currency: 'USD' }, today);
+		const d = await getShell(db, 2);
 		expect(d.badge).toEqual({ badge: null, seenGenre: null });
 		expect((await row(2)).badge_at).toBeNull();
 	});

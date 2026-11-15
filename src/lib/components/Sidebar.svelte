@@ -30,6 +30,7 @@
 	aria-label={m.nav_main()}
 	class="sticky top-0 flex h-screen h-dvh flex-col gap-10 overflow-y-auto px-7 py-8"
 >
+	<div class="flex flex-col gap-7">
 	<a href={href('/dashboard')} class="flex items-center gap-2.5 text-ink no-underline hover:text-ink">
 		<Logo />
 		<span class="text-[20px] font-extrabold tracking-[-0.02em]">DiscLens</span>
@@ -38,7 +39,7 @@
 		<a
 			href={href('/badge')}
 			data-testid="sidebar-badge"
-			class="-mt-3 flex min-h-14 items-center gap-3 border-y border-line py-1.5 text-ink no-underline hover:text-ink"
+			class="flex min-h-14 items-center gap-3 border-y border-line py-1.5 text-ink no-underline hover:text-ink"
 		>
 			<BadgeArt genre={badge.genre} size={48} />
 			<span class="flex min-w-0 flex-col gap-0.5">
@@ -47,6 +48,7 @@
 			</span>
 		</a>
 	{/if}
+	</div>
 	<div class="flex flex-col gap-1 text-[15px]">
 		{#each items as item, i (item.key)}
 			{@const active = current === item.key}
