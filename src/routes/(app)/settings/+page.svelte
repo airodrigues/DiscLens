@@ -7,6 +7,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Button from '#lib/components/Button.svelte';
+	import InstallHint from '#lib/components/InstallHint.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
 	import { intlLocale } from '#lib/format.js';
 	import { clearOfflineData, refreshLibrary } from '#lib/offline/client.js';
@@ -281,6 +282,11 @@
 				</a>
 			{/each}
 		</nav>
+	</section>
+
+	<section id="install" data-testid="settings-install" aria-labelledby="settings-install-title" class={section}>
+		<h2 id="settings-install-title" class="m-0"><MonoLabel>{m.install_title()}</MonoLabel></h2>
+		<InstallHint variant="settings" />
 	</section>
 
 	<section data-testid="settings-session" aria-labelledby="settings-session-title" class={section}>

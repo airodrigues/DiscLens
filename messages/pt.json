@@ -205,5 +205,18 @@
 	"dash_current_month": "mês atual",
 	"dash_growth_summary": "{name} (mês atual): {current}. Total em 12 meses: {total}. Pico:",
 	"dash_artists": "Artistas",
-	"dash_labels": "Selos"
+	"dash_labels": "Selos",
+	"install_title": "Instalar no celular",
+	"install_body": "Abra o DiscLens como um app, direto da tela inicial, e use o Garimpo mesmo com a internet fraca da loja.",
+	"install_action": "Instalar o DiscLens",
+	"install_done": "O DiscLens já está instalado neste aparelho.",
+	"install_ios_step1": "Toque em Compartilhar",
+	"install_ios_step2": "Escolha “Adicionar à Tela de Início”",
+	"install_ios_step3": "Toque em Adicionar",
+	"install_android_step1": "Abra o menu do navegador",
+	"install_android_step2": "Escolha “Instalar app” ou “Adicionar à tela inicial”",
+	"install_desktop": "Abra o DiscLens no celular para instalá-lo como app.",
+	"install_strip": "Use o Garimpo como app no celular.",
+	"install_how": "Como instalar",
+	"install_dismiss": "Dispensar"
 }

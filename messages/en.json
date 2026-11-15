@@ -205,5 +205,18 @@
 	"dash_current_month": "current month",
 	"dash_growth_summary": "{name} (current month): {current}. Total in 12 months: {total}. Peak:",
 	"dash_artists": "Artists",
-	"dash_labels": "Labels"
+	"dash_labels": "Labels",
+	"install_title": "Install on your phone",
+	"install_body": "Open DiscLens like an app from your home screen and use Digging even on a shop's weak connection.",
+	"install_action": "Install DiscLens",
+	"install_done": "DiscLens is already installed on this device.",
+	"install_ios_step1": "Tap Share",
+	"install_ios_step2": "Choose “Add to Home Screen”",
+	"install_ios_step3": "Tap Add",
+	"install_android_step1": "Open the browser menu",
+	"install_android_step2": "Choose “Install app” or “Add to Home screen”",
+	"install_desktop": "Open DiscLens on your phone to install it as an app.",
+	"install_strip": "Use Digging as an app on your phone.",
+	"install_how": "How to install",
+	"install_dismiss": "Dismiss"
 }
