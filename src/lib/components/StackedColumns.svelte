@@ -34,7 +34,7 @@
 			</li>
 		{/each}
 	</ul>
-	<div role="img" aria-label={summary} class="mt-5 flex items-end gap-3" style="height: {PLOT + 42}px">
+	<div role="img" aria-label={summary} class="mt-5 flex items-end gap-3">
 		{#each stacks as stack (stack.label)}
 			<div
 				title={tip(stack)}
