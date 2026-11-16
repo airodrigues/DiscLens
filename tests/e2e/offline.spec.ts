@@ -257,7 +257,7 @@ test('logout wipes the local library and the cached pages (mock user, not seed u
 		await workerReady(page);
 		await expect
 			.poll(async () => ((await readLibrary(page)).meta as { userId: number } | null)?.userId, { timeout: 15_000 })
-			.toBe(9001);
+			.toBeGreaterThan(3);
 		await page.goto('/disclens/dig');
 		await expect(page.getByTestId('dig-input')).toBeVisible();
 		await expect.poll(() => cachedUrls(page), { timeout: 15_000 }).toContain('/disclens/dig');
@@ -331,7 +331,7 @@ test.describe('privacy and data minimisation', () => {
 			await workerReady(page);
 			await expect
 				.poll(async () => ((await readLibrary(page)).meta as { userId: number } | null)?.userId, { timeout: 15_000 })
-				.toBe(9001);
+				.toBeGreaterThan(3);
 			await page.goto('/disclens/dig');
 			await expect.poll(() => cachedUrls(page), { timeout: 15_000 }).toContain('/disclens/dig');
 			const out = await page.request.post('/disclens/auth/logout', { headers: { origin: baseURL! } });

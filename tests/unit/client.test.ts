@@ -3,10 +3,8 @@ import { forcedMockStatus } from '../../src/lib/server/discogs/mock';
 import {
 	DiscogsError,
 	USER_AGENT,
-	accessToken,
 	clientFor,
-	createDiscogsClient,
-	requestToken
+	createDiscogsClient
 } from '../../src/lib/server/discogs/client';
 import { encrypt } from '../../src/lib/server/crypto';
 import { TEST_KEY_B64 } from './helpers';
@@ -138,40 +136,6 @@ describe('discogs client', () => {
 	});
 });
 
-describe('oauth helpers', () => {
-	const env = { DISCOGS_CONSUMER_KEY: CK, DISCOGS_CONSUMER_SECRET: CS, TOKEN_ENC_KEY: TEST_KEY_B64 };
-
-	it('requestToken parses the response and builds the authorize URL', async () => {
-		const { f, calls } = fakeFetch([
-			{ status: 200, body: 'oauth_token=rt&oauth_token_secret=rs&oauth_callback_confirmed=true' }
-		]);
-		const r = await requestToken(env, 'https://example.test/cb', { fetch: f });
-		expect(r).toEqual({
-			key: 'rt',
-			secret: 'rs',
-			authorizeUrl: 'https://www.discogs.com/oauth/authorize?oauth_token=rt'
-		});
-		const auth = headerOf(calls[0], 'authorization')!;
-		expect(auth).toContain('oauth_signature_method="PLAINTEXT"');
-		expect(auth).toContain(`oauth_signature="${CS}&"`);
-		expect(auth).toContain(`oauth_callback="${encodeURIComponent('https://example.test/cb')}"`);
-	});
-
-	it('accessToken sends the verifier and request token', async () => {
-		const { f, calls } = fakeFetch([{ status: 200, body: 'oauth_token=at&oauth_token_secret=as' }]);
-		const r = await accessToken(env, { key: 'rt', secret: 'rs' }, 'ver', { fetch: f });
-		expect(r).toEqual({ key: 'at', secret: 'as' });
-		const auth = headerOf(calls[0], 'authorization')!;
-		expect(auth).toContain('oauth_token="rt"');
-		expect(auth).toContain('oauth_verifier="ver"');
-		expect(auth).toContain(`oauth_signature="${CS}&rs"`);
-	});
-
-	it('requestToken failure throws DiscogsError', async () => {
-		const { f } = fakeFetch([{ status: 401, body: 'nope' }]);
-		await expect(requestToken(env, 'https://example.test/cb', { fetch: f })).rejects.toBeInstanceOf(DiscogsError);
-	});
-});
 
 describe('mock mode', () => {
 	const env = {
@@ -197,14 +161,6 @@ describe('mock mode', () => {
 	it('forced status makes calls fail', async () => {
 		const client = await clientFor(env, undefined, { mockStatus: 401 });
 		await expect(client.get('/oauth/identity')).rejects.toMatchObject({ status: 401 });
-	});
-
-	it('oauth flow points back at the callback', async () => {
-		const rt = await requestToken(env, 'http://localhost:4173/disclens/auth/callback');
-		expect(rt.authorizeUrl.startsWith('http://localhost:4173/disclens/auth/callback?')).toBe(true);
-		expect(new URL(rt.authorizeUrl).searchParams.get('oauth_token')).toBe(rt.key);
-		const at = await accessToken(env, rt, 'whatever');
-		expect(at.key).toBeTruthy();
 	});
 });
 

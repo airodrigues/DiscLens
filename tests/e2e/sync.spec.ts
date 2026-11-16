@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // Mock mode: the sync reads the fixture collection of "mockuser" (150 items over 2 pages of 100, a wantlist
-// of 12). Playwright runs one spec file at a time (workers: 1), so user 9001 is never deleted by the auth
+// of 12). Playwright runs one spec file at a time (workers: 1), so the mock account is never deleted by the auth
 // specs while a sync spec is using it; every test removes the account again when it is done.
 test.describe.configure({ mode: 'serial' });
 
@@ -113,6 +113,7 @@ test('a user without a token sees a hint instead of a progress bar', async ({ pa
 test('a 401 from Discogs during sync ends the session and answers 401 JSON', async ({ page, context }) => {
 	await mockLogin(page);
 	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 15_000 });
+	const id = ((await (await page.request.get('/disclens/api/library')).json()) as { userId: number }).userId;
 	const res = await page.request.post('/disclens/api/sync/step', {
 		headers: { origin: 'http://localhost:4173', 'x-mock-discogs-status': '401' }
 	});
@@ -120,7 +121,7 @@ test('a 401 from Discogs during sync ends the session and answers 401 JSON', asy
 	expect(await res.json()).toEqual({ error: 'unauthorized' });
 	// The session is gone: the next call is anonymous.
 	expect((await page.request.get('/disclens/api/me')).status()).toBe(401);
-	await context.addCookies([{ name: 'dl_dev_user', value: '9001', domain: 'localhost', path: '/' }]);
+	await context.addCookies([{ name: 'dl_dev_user', value: String(id), domain: 'localhost', path: '/' }]);
 	expect((await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } })).status()).toBe(204);
 });
 

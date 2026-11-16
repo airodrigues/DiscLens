@@ -38,6 +38,14 @@ export async function upsertUser(
 	]);
 }
 
+/** Sets the user's currency; a changed one also deletes the user's prices (they are always in the current currency). */
+export async function setCurrency(db: D1Database, id: number, currency: string): Promise<void> {
+	const before = await db.prepare('SELECT currency FROM users WHERE id = ?').bind(id).first<{ currency: string }>();
+	if (!before) return;
+	const clear = before.currency !== currency ? clearUserPrices(db, id) : [];
+	await db.batch([...clear, db.prepare('UPDATE users SET currency = ? WHERE id = ?').bind(currency, id)]);
+}
+
 /** For server code that must call Discogs on the user's behalf. Never pass the result to a client. */
 export async function getUserWithToken(
 	db: D1Database,

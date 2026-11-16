@@ -141,6 +141,7 @@
 	"settings_danger_action": "Delete permanently",
 	"auth_error": "Couldn't connect to Discogs. Try again.",
 	"auth_expired": "Your Discogs connection expired. Reconnect your account.",
+	"login_connecting": "Connecting to Discogs…",
 	"settings_danger_error": "Couldn't delete your data. Try again.",
 	"status_want_other": "Other pressing on wantlist",
 	"dig_search_label": "Search by artist, title or barcode",

@@ -141,6 +141,7 @@
 	"settings_danger_action": "Apagar definitivamente",
 	"auth_error": "Não foi possível conectar ao Discogs. Tente de novo.",
 	"auth_expired": "Sua conexão com o Discogs expirou. Reconecte sua conta.",
+	"login_connecting": "Conectando ao Discogs…",
 	"settings_danger_error": "Não foi possível apagar seus dados. Tente de novo.",
 	"status_want_other": "Outra edição na wantlist",
 	"dig_search_label": "Buscar por artista, título ou código de barras",

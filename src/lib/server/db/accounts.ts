@@ -35,20 +35,47 @@ export async function findOrCreateAccount(
 
 	const tokenEnc = await encrypt(JSON.stringify({ key: t.key, secret: t.secret }), encKey, 'user-token');
 	if (current && claimedDiscogsId !== null && current.discogsId === claimedDiscogsId) {
-		await db
-			.prepare('UPDATE users SET token_enc = ?, token_hash = ? WHERE id = ?')
-			.bind(tokenEnc, hash, current.userId)
-			.run();
-		return { userId: current.userId, created: false };
+		try {
+			const swap = await db
+				.prepare('UPDATE users SET token_enc = ?, token_hash = ? WHERE id = ?')
+				.bind(tokenEnc, hash, current.userId)
+				.run();
+			// 0 changes: the account vanished (deleted in another tab); fall through to a new account.
+			if (swap.meta.changes === 1) return { userId: current.userId, created: false };
+		} catch (err) {
+			// A parallel login stored this very token first: that account is the answer.
+			const raced = await db.prepare('SELECT id FROM users WHERE token_hash = ?').bind(hash).first<{ id: number }>();
+			if (raced) return { userId: raced.id, created: false };
+			throw err;
+		}
 	}
 
-	const res = await db
-		.prepare(
-			`INSERT INTO users (username, currency, token_enc, token_hash, discogs_id, created_at) VALUES ('', 'USD', ?, ?, ?, ?)`
-		)
-		.bind(tokenEnc, hash, claimedDiscogsId, new Date().toISOString())
-		.run();
-	return { userId: res.meta.last_row_id as number, created: true };
+	try {
+		const res = await db
+			.prepare(
+				`INSERT INTO users (username, currency, token_enc, token_hash, discogs_id, created_at) VALUES ('', 'USD', ?, ?, ?, ?)`
+			)
+			.bind(tokenEnc, hash, claimedDiscogsId, new Date().toISOString())
+			.run();
+		return { userId: res.meta.last_row_id as number, created: true };
+	} catch (err) {
+		// Two completes of the same token raced: the UNIQUE token_hash let one in, the other joins it.
+		const raced = await db.prepare('SELECT id FROM users WHERE token_hash = ?').bind(hash).first<{ id: number }>();
+		if (raced) return { userId: raced.id, created: false };
+		throw err;
+	}
+}
+
+/** Labels the account with the Discogs identity and clears its scheduled-job state (a fresh login starts clean). */
+export async function setAccountIdentity(
+	db: D1Database,
+	userId: number,
+	identity: { id: number; username: string }
+): Promise<void> {
+	await db.batch([
+		db.prepare('UPDATE users SET username = ?, discogs_id = ? WHERE id = ?').bind(identity.username, identity.id, userId),
+		db.prepare('DELETE FROM job_state WHERE user_id = ?').bind(userId)
+	]);
 }
 
 /** Uniform 6-digit code (rejection sampling keeps the modulo unbiased). */
@@ -87,11 +114,11 @@ export async function redeemDeviceCode(
 ): Promise<number | 'invalid' | 'rate_limited'> {
 	// Failures are counted globally per 10-minute window (the ISO string up to the tens-of-minutes digit).
 	const window = now.toISOString().slice(0, 15);
-	const failures = await db
+	const spent = await db
 		.prepare('SELECT count FROM device_code_failures WHERE window = ?')
 		.bind(window)
 		.first<{ count: number }>();
-	if ((failures?.count ?? 0) >= MAX_FAILURES) return 'rate_limited';
+	if ((spent?.count ?? 0) >= MAX_FAILURES) return 'rate_limited';
 
 	const row = /^\d{6}$/.test(code)
 		? await db
@@ -101,11 +128,13 @@ export async function redeemDeviceCode(
 		: null;
 	if (row) return row.user_id;
 
-	await db
+	// The counter moves in one statement and the answer comes from its result, so parallel guesses cannot all
+	// pass the check above and then fail: the 31st failure and later ones are rate-limited.
+	const counted = await db
 		.prepare(
-			'INSERT INTO device_code_failures (window, count) VALUES (?, 1) ON CONFLICT(window) DO UPDATE SET count = count + 1'
+			'INSERT INTO device_code_failures (window, count) VALUES (?, 1) ON CONFLICT(window) DO UPDATE SET count = count + 1 RETURNING count'
 		)
 		.bind(window)
-		.run();
-	return 'invalid';
+		.first<{ count: number }>();
+	return (counted?.count ?? 1) > MAX_FAILURES ? 'rate_limited' : 'invalid';
 }

@@ -70,6 +70,25 @@ describe('findOrCreateAccount', () => {
 	});
 });
 
+describe('findOrCreateAccount races', () => {
+	it('two parallel completes of one token end in one account', async () => {
+		const [a, b] = await Promise.all([
+			findOrCreateAccount(db, TEST_KEY_B64, tokA, null, 4242),
+			findOrCreateAccount(db, TEST_KEY_B64, tokA, null, 4242)
+		]);
+		expect(a.userId).toBe(b.userId);
+		const n = await db.prepare('SELECT COUNT(*) AS n FROM users WHERE token_hash = ?').bind(await tokenHash(tokA)).first<{ n: number }>();
+		expect(n!.n).toBe(1);
+	});
+
+	it('a token swap onto an account that no longer exists creates a new account', async () => {
+		const r = await findOrCreateAccount(db, TEST_KEY_B64, tokB, { userId: 987654, discogsId: 4242 }, 4242);
+		expect(r.created).toBe(true);
+		expect(r.userId).not.toBe(987654);
+		expect((await userRow(r.userId))!.token_hash).toBe(await tokenHash(tokB));
+	});
+});
+
 describe('device codes', () => {
 	let userId: number;
 	beforeEach(async () => {
@@ -115,4 +134,13 @@ describe('device codes', () => {
 		// The next 10-minute window starts clean (the code itself has expired by then, so it is just invalid).
 		expect(await redeemDeviceCode(db, wrong, new Date('2030-01-01T10:10:00Z'))).toBe('invalid');
 	});
+
+
+	it('parallel bad guesses cannot exceed the 30 failure limit', async () => {
+		const now = new Date('2030-02-02T10:03:00Z');
+		const results = await Promise.all(Array.from({ length: 40 }, () => redeemDeviceCode(db, '000000', now)));
+		expect(results.filter((r) => r !== 'rate_limited').length).toBeLessThanOrEqual(30);
+		expect(results.filter((r) => r === 'rate_limited').length).toBeGreaterThanOrEqual(10);
+	});
 });
+

@@ -1,5 +1,6 @@
 // OAuth 1.0a HMAC-SHA1 URL signing (RFC 5849). The Worker only signs; the browser makes the Discogs calls.
 import { mockActive } from './mock';
+import { parseSearchParams } from './search';
 
 export type DiscogsQuery = Record<string, string | number>;
 
@@ -55,7 +56,10 @@ export async function signUrl(
 	nonce: () => string = randomNonce
 ): Promise<string> {
 	const params: Record<string, string> = {};
-	for (const [k, v] of Object.entries(query)) params[k] = String(v);
+	for (const [k, v] of Object.entries(query)) {
+		if (k.toLowerCase().startsWith('oauth_')) throw new Error('oauth_* keys are not allowed in the query');
+		params[k] = String(v);
+	}
 	params.oauth_consumer_key = env.DISCOGS_CONSUMER_KEY;
 	params.oauth_nonce = nonce();
 	params.oauth_signature_method = 'HMAC-SHA1';
@@ -120,7 +124,11 @@ export function allowedRequest(
 		if (!keys.every((k) => SEARCH_KEYS.has(k))) return false;
 		if ('type' in query && query.type !== 'release') return false;
 		if ('per_page' in query && String(query.per_page) !== '20') return false;
-		return 'q' in query || 'barcode' in query;
+		if ('q' in query && 'barcode' in query) return false;
+		const sp = new URLSearchParams();
+		if ('q' in query) sp.set('q', String(query.q));
+		if ('barcode' in query) sp.set('barcode', String(query.barcode));
+		return ('q' in query || 'barcode' in query) && parseSearchParams(sp) !== null;
 	}
 	return false;
 }

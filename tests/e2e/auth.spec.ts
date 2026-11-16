@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // The webServer runs with DISCOGS_MOCK=1 and DEV_USER_ID=1. Every test uses a throwaway mock user
-// (id 9001, "mockuser") and the dl_dev_user=0 cookie so the dev fallback never logs seed user 1 in.
+// ("mockuser", whose account id is assigned at login) and the dl_dev_user=0 cookie so the dev fallback never logs seed user 1 in.
 test.describe.configure({ mode: 'serial' });
 
 test.beforeEach(async ({ context }) => {
@@ -39,15 +39,47 @@ test('no response carries tokens, token secrets or the session id', async ({ pag
 	}
 });
 
+/** The internal account id of the signed-in mock user (the library answer carries it). */
+async function accountId(page: Page): Promise<number> {
+	return ((await (await page.request.get('/disclens/api/library')).json()) as { userId: number }).userId;
+}
+
+const json = { 'content-type': 'application/json', origin: 'http://localhost:4173' };
+
 test('callback with a mismatched oauth_token redirects to landing with an error', async ({ page, context }) => {
-	// Start a real login so a dl_oauth cookie exists, then come back with a token that is not ours.
-	const start = await page.request.get('/disclens/auth/login', { maxRedirects: 0 });
-	expect(start.status()).toBe(303);
+	// Seal a request token in dl_oauth the way the login does, then come back with a token that is not ours.
+	const start = await page.request.post('/disclens/api/auth/request-done', {
+		headers: json,
+		data: { key: 'mock-request-token', secret: 'mock-request-secret' }
+	});
+	expect(start.status()).toBe(200);
 	expect((await context.cookies()).find((c) => c.name === 'dl_oauth')).toBeDefined();
 	await page.goto('/disclens/auth/callback?oauth_token=attacker&oauth_verifier=x');
 	await expect(page).toHaveURL(/\/disclens\/?\?auth=error$/);
 	await expect(page.getByTestId('auth-notice')).toHaveText('Não foi possível conectar ao Discogs. Tente de novo.');
 	expect((await context.cookies()).find((c) => c.name === 'dl_session')).toBeUndefined();
+});
+
+test('complete from another Origin is refused and opens no session', async ({ page, context }) => {
+	await page.request.post('/disclens/api/auth/request-done', {
+		headers: json,
+		data: { key: 'mock-request-token', secret: 'mock-request-secret' }
+	});
+	const body = { key: 'k', secret: 's', identity: { id: 4242, username: 'someone' } };
+	const foreign = await page.request.post('/disclens/api/auth/complete', {
+		headers: { ...json, origin: 'https://evil.example' },
+		data: body
+	});
+	expect(foreign.status()).toBe(403);
+	expect((await context.cookies()).find((c) => c.name === 'dl_session')).toBeUndefined();
+});
+
+test('a failing request_token call ends at the landing page with the error banner', async ({ page }) => {
+	await page.route('**/__mock/discogs/oauth/request_token*', (route) => route.abort());
+	await page.goto('/disclens');
+	await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
+	await expect(page).toHaveURL(/\/disclens\/?\?auth=error$/);
+	await expect(page.getByTestId('auth-notice')).toHaveText('Não foi possível conectar ao Discogs. Tente de novo.');
 });
 
 test('logout returns to landing and protected pages then redirect there', async ({ page }) => {
@@ -125,11 +157,12 @@ test('a 401 from Discogs ends the session and asks to reconnect', async ({ page 
 
 test('account deletion needs a same-origin Origin header', async ({ page, context }) => {
 	await mockLogin(page);
+	const id = await accountId(page);
 	expect((await page.request.delete('/disclens/api/account')).status()).toBe(403);
 	const foreign = await page.request.delete('/disclens/api/account', { headers: { origin: 'https://evil.example' } });
 	expect(foreign.status()).toBe(403);
 	// The user still exists: the dev fallback resolves it by id.
-	await context.addCookies([{ name: 'dl_dev_user', value: '9001', domain: 'localhost', path: '/' }]);
+	await context.addCookies([{ name: 'dl_dev_user', value: String(id), domain: 'localhost', path: '/' }]);
 	await page.goto('/disclens/settings');
 	await expect(page.getByTestId('settings-account')).toContainText('mockuser');
 	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
@@ -140,6 +173,7 @@ test('account deletion needs a same-origin Origin header', async ({ page, contex
 test('deleting the account removes the user and the session', async ({ page, context }) => {
 	await mockLogin(page);
 	await page.waitForLoadState('networkidle');
+	const id = await accountId(page);
 	await page.getByTestId('settings-danger').locator('summary').click();
 	await page.getByTestId('delete-account').click();
 	await expect(page).toHaveURL(/\/disclens\/?$/);
@@ -147,8 +181,8 @@ test('deleting the account removes the user and the session', async ({ page, con
 	const me = await page.request.get('/disclens/api/me');
 	expect(me.status()).toBe(401);
 	// Prove the row itself is gone: the dev fallback resolves users by id, so a surviving row would
-	// make /settings render for user 9001. A deleted one resolves to null and redirects to landing.
-	await context.addCookies([{ name: 'dl_dev_user', value: '9001', domain: 'localhost', path: '/' }]);
+	// make /settings render for that account. A deleted one resolves to null and redirects to landing.
+	await context.addCookies([{ name: 'dl_dev_user', value: String(id), domain: 'localhost', path: '/' }]);
 	await page.goto('/disclens/settings');
 	await expect(page).toHaveURL(/\/disclens\/?$/);
 	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);

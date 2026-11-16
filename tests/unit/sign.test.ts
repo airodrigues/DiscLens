@@ -108,7 +108,7 @@ describe('allowedRequest', () => {
 		['/releases/12', { foo: 'x' }, me, false],
 		['/masters/5/versions', { per_page: 5 }, me, true],
 		['/masters/5/versions', { per_page: 6 }, me, false],
-		['/database/search', { q: 'x', type: 'release', per_page: 20 }, me, true],
+		['/database/search', { q: 'xx', type: 'release', per_page: 20 }, me, true],
 		['/database/search', { q: 'x', type: 'artist' }, me, false],
 		['/oauth/identity', {}, null, false],
 		['/oauth/identity', {}, me, true],
@@ -120,5 +120,52 @@ describe('allowedRequest', () => {
 	});
 	it('decodes the username segment', () => {
 		expect(allowedRequest('/users/a%20b/wants', {}, { username: 'a b', currency: 'USD' })).toBe(true);
+	});
+});
+
+describe('known answer (independent computation)', () => {
+	// Base string and signature computed once with a hand-written RFC 3986 encoder and Node's createHmac, not with sign.ts.
+	const kaEnv = { DISCOGS_CONSUMER_KEY: 'ckey', DISCOGS_CONSUMER_SECRET: "c'secret!" };
+	const query = { q: "Don't (stop)! *now*" };
+	it('matches the literal base string and signature, with !\'()* in the query', async () => {
+		const url = new URL(
+			await signUrl(kaEnv, 'http://x', '/database/search', query, { key: 'tkey', secret: 'tsec(*)' }, undefined, now, () => 'n0nce')
+		);
+		const { oauth_signature, ...rest } = Object.fromEntries(url.searchParams);
+		expect(baseString('GET', 'https://api.discogs.com/database/search', rest)).toBe(
+			'GET&https%3A%2F%2Fapi.discogs.com%2Fdatabase%2Fsearch&oauth_consumer_key%3Dckey%26oauth_nonce%3Dn0nce%26oauth_signature_method%3DHMAC-SHA1%26oauth_timestamp%3D1700000000%26oauth_token%3Dtkey%26oauth_version%3D1.0%26q%3DDon%2527t%2520%2528stop%2529%2521%2520%252Anow%252A'
+		);
+		expect(oauth_signature).toBe('r2xaasziHIq3xXVIYF270a4JJEc=');
+	});
+});
+
+describe('signUrl refuses oauth_* keys in the query', () => {
+	it('throws', async () => {
+		for (const k of ['oauth_token', 'oauth_signature', 'oauth_nonce']) {
+			await expect(signUrl(env, 'http://x', '/releases/1', { [k]: 'x' }, undefined, undefined, now, nonce)).rejects.toThrow();
+		}
+	});
+});
+
+describe('allowedRequest /database/search values', () => {
+	it.each([
+		[{ q: 'a', type: 'release', per_page: 20 }, false],
+		[{ q: 'ab', type: 'release', per_page: 20 }, true],
+		[{ q: 'x'.repeat(101) }, false],
+		[{ barcode: '12345' }, false],
+		[{ barcode: '0123456789012' }, true],
+		[{ barcode: '01234567890ab' }, false],
+		[{ q: 'abc', barcode: '0123456789012' }, false]
+	] as const)('%j -> %s', (query, ok) => {
+		expect(allowedRequest('/database/search', query, me)).toBe(ok);
+	});
+});
+
+describe('mock route', () => {
+	it('answers 404 for a non-localhost URL', async () => {
+		const { GET } = await import('../../src/routes/__mock/discogs/[...path]/+server');
+		const url = new URL('https://example.test/disclens/__mock/discogs/oauth/identity');
+		const res = await GET({ params: { path: 'oauth/identity' }, url } as unknown as Parameters<typeof GET>[0]);
+		expect(res.status).toBe(404);
 	});
 });
