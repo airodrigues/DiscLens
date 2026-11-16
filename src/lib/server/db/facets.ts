@@ -26,18 +26,20 @@ export interface CountRow {
 }
 
 /** Each statement counts one dimension; every result is bounded by the number of distinct values, not by the collection. */
-function statements(db: D1Database, userId: number, topGenres: number, topCountries: number, monthsFrom: string) {
+function statements(db: D1Database, userId: number, topGenres: number, topCountries: number, monthsFrom: string, nowIso: string) {
 	return {
+		// pending_country: the worker would still look it up; a release in an active backoff is skipped (1 to 24 h), so it is not pending.
 		totals: db
 			.prepare(
 				`SELECT COUNT(*) AS total,
 					COALESCE(SUM(CASE WHEN ${KNOWN_YEAR} THEN 0 ELSE 1 END), 0) AS unknown_year,
 					COALESCE(SUM(CASE WHEN r.country IS NULL OR r.country = '' THEN 1 ELSE 0 END), 0) AS unknown_country,
-					COALESCE(SUM(CASE WHEN (r.country IS NULL OR r.country = '') AND r.enriched_at IS NULL THEN 1 ELSE 0 END), 0) AS pending_country,
+					COALESCE(SUM(CASE WHEN (r.country IS NULL OR r.country = '') AND r.enriched_at IS NULL
+						AND NOT EXISTS (SELECT 1 FROM fetch_backoff b WHERE b.user_id = ?1 AND b.release_id = r.id AND b.retry_after > ?2) THEN 1 ELSE 0 END), 0) AS pending_country,
 					COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM json_each(${GENRES}) g WHERE g.type = 'text') THEN 0 ELSE 1 END), 0) AS unknown_genre
 				 ${OWNED}`
 			)
-			.bind(userId),
+			.bind(userId, nowIso),
 		// Decade x primary genre; a primary genre outside the top ones becomes NULL ("Outros").
 		decades: db
 			.prepare(
@@ -91,7 +93,7 @@ export interface DashboardFacets {
 	total: number;
 	unknownYear: number;
 	unknownCountry: number;
-	/** Instances whose release the background worker has not looked at yet (no country and never enriched). */
+	/** Instances whose release the background worker has not looked at yet (no country, never enriched, not in a backoff). */
 	pendingCountry: number;
 	unknownGenre: number;
 	/** Decade x primary genre (genre NULL = outside the top genres, or none). */
@@ -111,9 +113,10 @@ export async function getDashboardFacets(
 	db: D1Database,
 	userId: number,
 	today: string,
-	top: { genres: number; countries: number } = { genres: 6, countries: 250 }
+	top: { genres: number; countries: number } = { genres: 6, countries: 250 },
+	now: Date = new Date()
 ): Promise<DashboardFacets> {
-	const s = statements(db, userId, top.genres, top.countries, monthStart(today, 23));
+	const s = statements(db, userId, top.genres, top.countries, monthStart(today, 23), now.toISOString());
 	const [totals, decades, formats, countries, genres, styles, months, artists, labels, value] = await db.batch([
 		s.totals,
 		s.decades,

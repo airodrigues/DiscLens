@@ -14,8 +14,10 @@ const DRAWABLE = new Set<string>(mapIds);
  * trip, with the collection value), the deals from one aggregate (see loadDeals) and the pick from a single-row query.
  */
 export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'currency'>, today: string) {
+	// Taken before the read: a batch the browser worker stored at or after this instant may not be in the counts below.
+	const readAt = new Date();
 	const [facets, dealInfo, pick] = await Promise.all([
-		getDashboardFacets(db, user.id, today),
+		getDashboardFacets(db, user.id, today, undefined, readAt),
 		loadDeals(db, user, today, DEALS_PREVIEW),
 		getRandomItem(db, user.id)
 	]);
@@ -49,6 +51,8 @@ export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'cur
 		countryRows: countries.buckets,
 		// Items whose country the worker has not looked up yet; the progress line shows (total - pending) of total.
 		countriesPending: facets.pendingCountry,
+		// Server time (ms) of that read: live country answers the worker stored before it are already counted.
+		countriesAt: readAt.getTime(),
 		formats: formatShares(facets.formats, facets.total),
 		dealCount: dealInfo.dealCount,
 		deals: dealInfo.deals,

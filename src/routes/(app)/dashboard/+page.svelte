@@ -3,8 +3,8 @@
 	import { invalidate, invalidateAll } from '$app/navigation';
 	import { placeCountries } from '#lib/countries.js';
 	import mapIds from '#lib/geo/map-ids.json';
-	import { mergeCountryEvents } from '#lib/country-progress.js';
-	import { clearCountryEvents, workEvents } from '#lib/work-events.svelte.js';
+	import { eventsSince, mergeCountryEvents } from '#lib/country-progress.js';
+	import { pruneCountryEvents, watchCountryEvents, workEvents } from '#lib/work-events.svelte.js';
 	import { href } from '#lib/i18n.js';
 	import { shouldReveal } from '#lib/badge/reveal.js';
 	import BadgeReveal from '#lib/components/BadgeReveal.svelte';
@@ -59,31 +59,23 @@
 	}
 
 	// The pressing map fills live: the worker publishes each country it fetches (no server read), merged into the loaded counts.
-	// A fresh load (data.countryRows is a new array) already includes them, so the events are dropped then; the dashboard
-	// reloads once when the last country is in so every other chart is exact too.
+	// Only answers stored at or after the server time of the loaded data count (an older load already includes the rest, and a
+	// reload whose read predated a batch keeps that batch). When the last country is in, the page reloads once so every other
+	// chart is exact too. Answers are only collected while this page is mounted.
 	const DRAWABLE = new Set<string>(mapIds);
-	const live = $derived(mergeCountryEvents({ rows: data.countryRows, unknown: data.countriesUnknown, pending: data.countriesPending }, workEvents.events));
-	const liveMap = $derived(workEvents.events.length > 0 ? placeCountries(live.rows, DRAWABLE) : data.countryMap);
-	let loadedRows: unknown = null;
+	const liveEvents = $derived(eventsSince(workEvents.events, data.countriesAt));
+	const live = $derived(mergeCountryEvents({ rows: data.countryRows, unknown: data.countriesUnknown, pending: data.countriesPending }, liveEvents));
+	const liveMap = $derived(liveEvents.length > 0 ? placeCountries(live.rows, DRAWABLE) : data.countryMap);
+	// While Discogs has refused the token nothing is being looked up: no progress line.
+	const pending = $derived(data.reconnectNeeded ? 0 : live.pending);
+	onMount(() => watchCountryEvents());
 	$effect(() => {
-		const rows = data.countryRows;
-		untrack(() => {
-			if (rows !== loadedRows) {
-				loadedRows = rows;
-				clearCountryEvents();
-			}
-		});
-	});
-	$effect(() => {
-		workEvents.liveMap = live.pending > 0;
-	});
-	onMount(() => () => {
-		workEvents.liveMap = false;
-		clearCountryEvents();
+		const at = data.countriesAt;
+		untrack(() => pruneCountryEvents(at));
 	});
 	let finishing = false;
 	$effect(() => {
-		if (workEvents.events.length > 0 && live.pending === 0 && !finishing) {
+		if (liveEvents.length > 0 && live.pending === 0 && !finishing) {
 			finishing = true;
 			void invalidateAll()
 				.catch(() => {})
@@ -92,16 +84,16 @@
 	});
 	// The "loading countries · N of M" text on the map: the first value at once, later ones at most every four seconds
 	// (it is a polite live region), and it goes away the moment nothing is pending.
-	const mapDone = $derived(Math.max(0, data.total - live.pending));
+	const mapDone = $derived(Math.max(0, data.total - pending));
 	let shownDone = $state<number | null>(null);
 	let shownAt = 0;
 	let shownTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
 		const done = mapDone;
-		const pending = live.pending;
+		const left = pending;
 		untrack(() => {
 			clearTimeout(shownTimer);
-			if (pending === 0) return void (shownDone = null);
+			if (left === 0) return void (shownDone = null);
 			const wait = shownDone === null ? 0 : shownAt + 4000 - Date.now();
 			const show = () => {
 				shownDone = done;
@@ -113,7 +105,7 @@
 	});
 	onMount(() => () => clearTimeout(shownTimer));
 	const loadingText = $derived(
-		live.pending > 0 && shownDone !== null
+		pending > 0 && shownDone !== null
 			? m.dash_countries_progress({ done: shownDone.toLocaleString(intlLocale()), total: data.total.toLocaleString(intlLocale()) })
 			: null
 	);
@@ -195,7 +187,7 @@
 	</section>
 
 	<section class={section}>
-		<PressingMap map={liveMap} unknown={live.unknown} total={data.total} {loadingText} />
+		<PressingMap map={liveMap} unknown={live.unknown} pending={pending} total={data.total} {loadingText} doneText={m.dash_countries_done()} />
 	</section>
 
 	<div class={grid}>

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchDiscogs, resetAuthSuspicion } from '../../src/lib/discogs-fetch';
+import { discogsCallsInLastMinute, fetchDiscogs, resetAuthSuspicion, resetDiscogsCalls } from '../../src/lib/discogs-fetch';
 
 const reply = (status: number, body: string) => new Response(body, { status });
 const setOnline = (v: boolean) => vi.stubGlobal('navigator', { onLine: v });
@@ -23,7 +23,10 @@ describe('fetchDiscogs', () => {
 		const f = vi.fn(async () => reply(200, '{"id":1,"username":"x"}')) as unknown as typeof fetch;
 		expect(await fetchDiscogs('https://api.discogs.com/oauth/identity?x=1', { fetchImpl: f })).toEqual({ status: 200, body: { id: 1, username: 'x' } });
 	});
-	beforeEach(() => resetAuthSuspicion());
+	beforeEach(() => {
+		resetAuthSuspicion();
+		resetDiscogsCalls();
+	});
 	const failingCall = (seen: string[] = []) =>
 		(async (url: string) => {
 			seen.push(url);
@@ -38,11 +41,83 @@ describe('fetchDiscogs', () => {
 		expect(seen).toEqual(['https://api.discogs.com/releases/7?oauth_signature=s', 'https://api.discogs.com/']);
 		vi.unstubAllGlobals();
 	});
-	it('the same path failing a second time with a healthy probe is status 401; oauth params do not matter', async () => {
+	it('the same path failing again at least 60 s after the first suspicion is status 401; oauth params do not matter', async () => {
 		setOnline(true);
 		const f = failingCall();
-		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f })).status).toBe(0);
-		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=b&oauth_nonce=n', { fetchImpl: f })).status).toBe(401);
+		let t = 1_000_000;
+		const now = () => t;
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f, now })).status).toBe(0);
+		t += 60_000;
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=b&oauth_nonce=n', { fetchImpl: f, now })).status).toBe(401);
+		vi.unstubAllGlobals();
+	});
+	it('a second failure of the same path less than 60 s later is still only status 0 (and does not restart the clock)', async () => {
+		setOnline(true);
+		const f = failingCall();
+		let t = 1_000_000;
+		const now = () => t;
+		await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f, now });
+		t += 59_000;
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=b', { fetchImpl: f, now })).status).toBe(0);
+		t += 1_000; // 60 s after the FIRST suspicion
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=c', { fetchImpl: f, now })).status).toBe(401);
+		vi.unstubAllGlobals();
+	});
+	it('with strikes: 3 (the background worker) it takes three failures at least 60 s apart', async () => {
+		setOnline(true);
+		const f = failingCall();
+		let t = 1_000_000;
+		const now = () => t;
+		const go = () => fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f, now, strikes: 3 });
+		expect((await go()).status).toBe(0);
+		t += 61_000;
+		expect((await go()).status).toBe(0);
+		t += 10_000;
+		expect((await go()).status).toBe(0);
+		t += 51_000;
+		expect((await go()).status).toBe(401);
+		vi.unstubAllGlobals();
+	});
+	it('a suspicion older than five minutes is forgotten', async () => {
+		setOnline(true);
+		const f = failingCall();
+		let t = 1_000_000;
+		const now = () => t;
+		await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f, now });
+		t += 6 * 60_000;
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f, now })).status).toBe(0);
+		vi.unstubAllGlobals();
+	});
+	it('searches with different terms do not share a suspicion (the query counts, the oauth params do not)', async () => {
+		setOnline(true);
+		const f = failingCall();
+		let t = 1_000_000;
+		const now = () => t;
+		await fetchDiscogs('https://api.discogs.com/database/search?q=abba&oauth_signature=a', { fetchImpl: f, now });
+		t += 61_000;
+		expect((await fetchDiscogs('https://api.discogs.com/database/search?q=queen&oauth_signature=b', { fetchImpl: f, now })).status).toBe(0);
+		vi.unstubAllGlobals();
+	});
+	it('any success clears every suspicion', async () => {
+		setOnline(true);
+		const f = failingCall();
+		let t = 1_000_000;
+		const now = () => t;
+		await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f, now });
+		await fetchDiscogs('https://api.discogs.com/releases/9', { fetchImpl: (async () => reply(200, '{}')) as unknown as typeof fetch, now });
+		t += 61_000;
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f, now })).status).toBe(0);
+		vi.unstubAllGlobals();
+	});
+	it('logs every call, probes included, in a rolling 60 s window shared by the tab', async () => {
+		setOnline(true);
+		let t = 1_000_000;
+		const now = () => t;
+		await fetchDiscogs('https://api.discogs.com/releases/1', { fetchImpl: (async () => reply(200, '{}')) as unknown as typeof fetch, now });
+		await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: failingCall(), now }); // the call and its probe
+		expect(discogsCallsInLastMinute(t)).toBe(3);
+		t += 60_000;
+		expect(discogsCallsInLastMinute(t)).toBe(0);
 		vi.unstubAllGlobals();
 	});
 	it('a different path does not count as a second failure', async () => {

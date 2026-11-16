@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { asset } from '$app/paths';
 	import { m } from '#lib/paraglide/messages.js';
 	import { mapStep } from '#lib/countries.js';
@@ -16,10 +16,13 @@
 		order,
 		onpick,
 		onfocuschange,
-		loadingText = null
+		loadingText = null,
+		doneText = ''
 	}: {
 		/** The "loading countries · 12 of 33" text while records are still being looked up (null when everything is known). */
 		loadingText?: string | null;
+		/** Announced (politely) when the loading ends: "countries loaded". */
+		doneText?: string;
 		/** ISO numeric id -> number of records. */
 		counts: ReadonlyMap<string, number>;
 		/** ISO numeric id -> accessible label ("Brasil: 470 discos"), only for ids with data. */
@@ -76,6 +79,24 @@
 		return () => ctrl.abort();
 	});
 
+	// The polite status region stays in the DOM, empty when idle, so its first value is announced; when the loading ends it
+	// says "countries loaded" for a few seconds.
+	let justDone = $state(false);
+	let wasLoading = false;
+	let doneTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const loading = loadingText !== null;
+		untrack(() => {
+			if (wasLoading && !loading) {
+				justDone = true;
+				clearTimeout(doneTimer);
+				doneTimer = setTimeout(() => (justDone = false), 6000);
+			} else if (loading) justDone = false;
+			wasLoading = loading;
+		});
+	});
+	onMount(() => () => clearTimeout(doneTimer));
+
 	// A country that just got its first record flashes for about a second (only while loading, never under reduced motion).
 	let flashIds = $state<string[]>([]);
 	let seen: Set<string> | null = null;
@@ -102,6 +123,7 @@
 {#if failed}
 	<p class="m-0 font-mono text-[12px] text-muted">{m.dash_map_error()}</p>
 {:else}
+	<div class="relative w-full">
 	<div class="relative w-full" style="aspect-ratio: 960 / 470">
 		{#if shapes === null}
 			<div
@@ -167,15 +189,18 @@
 				{/if}
 			</svg>
 		{/if}
-		{#if loadingText}
-			<div
-				data-testid="map-progress"
-				role="status"
-				aria-live="polite"
-				class="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-2 rounded-[2px] bg-bg/80 px-2 py-1 font-mono text-[12px] text-ink sm:top-auto sm:bottom-1.5"
-			>
-				<span aria-hidden="true" class="dl-dot h-2 w-2 shrink-0 rounded-full bg-accent"></span>{loadingText}
-			</div>
-		{/if}
+	</div>
+	<!-- Always in the DOM (a live region must exist before its text changes). On narrow screens it sits below the map so it
+	     covers no country; from sm up it overlays the map's bottom-left corner on a semi-opaque page-colored background. -->
+	<div
+		role="status"
+		aria-live="polite"
+		data-testid={loadingText ? 'map-progress' : undefined}
+		class={loadingText
+			? 'pointer-events-none mt-2 flex items-center gap-2 rounded-[2px] font-mono text-[12px] text-ink sm:absolute sm:bottom-1.5 sm:left-1.5 sm:mt-0 sm:bg-bg/85 sm:px-2 sm:py-1'
+			: 'sr-only'}
+	>
+		{#if loadingText}<span aria-hidden="true" class="dl-dot h-2 w-2 shrink-0 rounded-full bg-accent"></span>{loadingText}{:else if justDone}{doneText}{/if}
+	</div>
 	</div>
 {/if}

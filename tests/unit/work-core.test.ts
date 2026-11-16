@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createWorker, slimBody, type WorkerTask } from '../../src/lib/work-core';
+import { createQuietGate, createWorker, MAX_TAB_CALLS_PER_MINUTE, QUIET_AFTER_SYNC_MS, slimBody, type WorkerTask } from '../../src/lib/work-core';
 
 /** A fake clock: sleeping advances it, nothing really waits. */
 function clock() {
@@ -12,7 +12,7 @@ function clock() {
 const task = (id: number): WorkerTask => ({ kind: 'price', releaseId: id, url: `https://x/${id}`, currency: 'BRL' });
 const good = (url: string) => ({ status: 200, body: { id: Number(url.split('/').pop()) } });
 
-function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: number) => { status: number; body: unknown }; canRun?: () => boolean; doneResult?: 'ok' | 'unauthorized' | 'reconnect' | 'error'; nextAtIso?: string }) {
+function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: number) => { status: number; body: unknown }; canRun?: () => boolean; doneResult?: 'ok' | 'unauthorized' | 'reconnect' | 'error'; nextAtIso?: string; external?: number[] }) {
 	const c = clock();
 	const fetches: number[] = [];
 	const urls: string[] = [];
@@ -41,6 +41,8 @@ function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: numb
 			return opts.doneResult ?? 'ok';
 		},
 		canRun: opts.canRun ?? (() => true),
+		// The tab's shared log: calls other parts of the tab made plus the worker's own.
+		tabCalls: () => [...(opts.external ?? []), ...fetches].filter((x) => x > c.now() - 60_000).length,
 		onUnauthorized: () => void unauthorized++,
 		onReconnect: () => void reconnect++,
 		onApplied: () => void applied++,
@@ -73,17 +75,30 @@ describe('createWorker', () => {
 		// ...and 150 calls cannot fit in under two minutes at 50 per minute.
 		expect(s.fetches[149] - s.fetches[0]).toBeGreaterThanOrEqual(120_000);
 	});
-	it('a network failure (status 0) pauses 60 s with no fetch, drops the unreported results, and asks again', async () => {
+	it('a network failure (status 0) pauses 60 s with no fetch, drops the unreported results, and skips the failed release afterwards', async () => {
 		let n = 0;
 		const s = setup({
-			batches: [[task(1), task(2), task(3)], [task(2)]],
+			batches: [[task(1), task(2), task(3)], [task(2), task(3)]],
 			fetchFn: (url) => (++n === 2 ? { status: 0, body: null } : good(url))
 		});
 		await s.worker.start();
-		// task 1 ok, task 2 failed (3 never fetched), then the retry batch fetches 2 again, no sooner than 60 s later.
-		expect(s.urls).toEqual(['https://x/1', 'https://x/2', 'https://x/2']);
+		// task 1 ok, task 2 failed (3 never fetched); the server hands 2 out first again, but it is skipped: only 3 is fetched, no sooner than 60 s later.
+		expect(s.urls).toEqual(['https://x/1', 'https://x/2', 'https://x/3']);
 		expect(s.fetches[2] - s.fetches[1]).toBeGreaterThanOrEqual(60_000);
 		expect(s.dones[0]).toEqual([{ kind: 'price', releaseId: 1, status: 200, body: { id: 1 }, currency: 'BRL' }]);
+	});
+	it('a batch of nothing but skipped releases waits 60 s instead of spinning', async () => {
+		let n = 0;
+		const s = setup({
+			batches: [[task(2)], [task(2)], [task(2)]],
+			fetchFn: (url) => (++n === 1 ? { status: 0, body: null } : good(url))
+		});
+		await s.worker.start();
+		expect(s.nextAt).toHaveLength(4);
+		expect(s.nextAt[1] - s.nextAt[0]).toBeGreaterThanOrEqual(60_000);
+		expect(s.nextAt[2] - s.nextAt[1]).toBeGreaterThanOrEqual(60_000);
+		// Both later asks fall inside the ten-minute skip: nothing is fetched again.
+		expect(s.urls).toEqual(['https://x/2']);
 	});
 	it('an empty next idles 5 minutes before asking again', async () => {
 		const c = clock();
@@ -170,6 +185,43 @@ describe('createWorker', () => {
 		const s = setup({ batches: [[task(1)], [task(1)]], doneResult: 'error' });
 		await s.worker.start();
 		expect(s.nextAt[1] - s.nextAt[0]).toBeGreaterThanOrEqual(60_000);
+	});
+});
+
+describe('the tab-wide budget', () => {
+	it('leaves room for calls the sync and the Garimpo made: with 20 logged in the last minute the worker issues at most 30 more in that minute', async () => {
+		const batches = Array.from({ length: 30 }, (_, b) => Array.from({ length: 5 }, (_, k) => task(b * 5 + k + 1)));
+		const c0 = 1_000_000; // the fake clock starts here
+		const external = Array.from({ length: 20 }, (_, i) => c0 - 1_000 + i * 10); // 20 calls just before the worker starts
+		const s = setup({ batches, external });
+		await s.worker.start();
+		expect(s.fetches.filter((t) => t < c0 - 1_000 + 60_000).length).toBeLessThanOrEqual(30);
+		for (const t of s.fetches) {
+			const total = [...external, ...s.fetches].filter((x) => x > t - 60_000 && x <= t).length;
+			expect(total).toBeLessThanOrEqual(MAX_TAB_CALLS_PER_MINUTE);
+		}
+		expect(s.fetches).toHaveLength(150);
+	});
+});
+
+describe('createQuietGate', () => {
+	it('stays closed for 60 s after a sync ends', () => {
+		let t = 5_000;
+		const gate = createQuietGate(() => t);
+		expect(gate.open()).toBe(true);
+		gate.syncEnded();
+		expect(gate.open()).toBe(false);
+		t += QUIET_AFTER_SYNC_MS - 1;
+		expect(gate.open()).toBe(false);
+		t += 1;
+		expect(gate.open()).toBe(true);
+	});
+	it('is closed while the Garimpo is the open screen and reopens when the person leaves it', () => {
+		const gate = createQuietGate(() => 0);
+		gate.setPaused(true);
+		expect(gate.open()).toBe(false);
+		gate.setPaused(false);
+		expect(gate.open()).toBe(true);
 	});
 });
 

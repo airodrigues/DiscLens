@@ -5,12 +5,13 @@ import { invalidate, invalidateAll } from '$app/navigation';
 import { page } from '$app/state';
 import { resolve } from '$app/paths';
 import { basePath, href } from '#lib/i18n.js';
-import { fetchDiscogs } from '#lib/discogs-fetch.js';
+import { discogsCallsInLastMinute, fetchDiscogs } from '#lib/discogs-fetch.js';
 import { isReconnectAnswer } from '#lib/reconnect.js';
 import { LOCK_KEY, LOCK_STALE_MS, syncLockReleased } from '#lib/sync-core.js';
 import { syncState, tabId } from '#lib/sync-driver.svelte.js';
-import { createWorker, type WorkerResult, type WorkerTask } from '#lib/work-core.js';
-import { publishCountries, workEvents } from '#lib/work-events.svelte.js';
+import { createQuietGate, createWorker, type WorkerResult, type WorkerTask } from '#lib/work-core.js';
+import { liveMapActive, publishCountries } from '#lib/work-events.svelte.js';
+import type { CountryEvent } from '#lib/country-progress.js';
 import { deLocalizeHref } from '#lib/paraglide/runtime.js';
 
 /** The page data (prices, countries) changes under these screens; elsewhere nothing needs reloading. */
@@ -63,8 +64,16 @@ function syncRunningElsewhere(): boolean {
 	return lock !== null && Date.now() - lock.at < LOCK_STALE_MS;
 }
 
+/** The first path segment under the app's base: 'dashboard', 'dig', ... */
+const currentScreen = () => deLocalizeHref(page.url.pathname).slice(basePath().length).split('/').filter(Boolean)[0] ?? '';
+
+// Quiet for a minute after a sync (in this tab, or in another one: see the storage event) and while the Garimpo is the
+// open screen: both need the Discogs calls (60 a minute per person) more than the background fill does.
+const gate = createQuietGate();
+
 const canRun = () => {
-	if (document.visibilityState !== 'visible' || !navigator.onLine || syncState.status === 'running' || syncRunningElsewhere()) {
+	gate.setPaused(currentScreen() === 'dig');
+	if (document.visibilityState !== 'visible' || !navigator.onLine || syncState.status === 'running' || syncRunningElsewhere() || !gate.open()) {
 		release();
 		return false;
 	}
@@ -75,9 +84,9 @@ const canRun = () => {
 let lastReload = 0;
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 function reloadSoon() {
-	const screen = deLocalizeHref(page.url.pathname).slice(basePath().length).split('/').filter(Boolean)[0] ?? '';
-	// The dashboard fills its pressing map live from what the worker publishes (and reloads once at the end): no timed reload then.
-	if (!LIVE_SCREENS.has(screen) || reloadTimer || (screen === 'dashboard' && workEvents.liveMap)) return;
+	const screen = currentScreen();
+	// The dashboard fills its pressing map live from what the worker publishes (and reloads once at the end): no timed reload while answers keep arriving.
+	if (!LIVE_SCREENS.has(screen) || reloadTimer || (screen === 'dashboard' && liveMapActive())) return;
 	const wait = Math.max(0, lastReload + RELOAD_MS - Date.now());
 	reloadTimer = setTimeout(() => {
 		reloadTimer = undefined;
@@ -85,6 +94,9 @@ function reloadSoon() {
 		void invalidateAll().catch(() => {});
 	}, wait);
 }
+
+/** Server time (ms) of the last /api/work/done answer: the live answers published after it carry it. */
+let lastDoneAt = Date.now();
 
 const worker = createWorker({
 	next: async () => {
@@ -96,7 +108,9 @@ const worker = createWorker({
 		if (!res.ok) throw new Error(String(res.status));
 		return (await res.json()) as { tasks: WorkerTask[]; nextAt?: string };
 	},
-	fetchDiscogs: (url) => fetchDiscogs(url),
+	// Three failures 60 s apart before a refused token is believed (and a failed release is skipped meanwhile, see work-core.ts).
+	fetchDiscogs: (url) => fetchDiscogs(url, { strikes: 3 }),
+	tabCalls: () => discogsCallsInLastMinute(),
 	done: async (results: WorkerResult[]) => {
 		try {
 			const res = await fetch(resolve('/api/work/done'), {
@@ -104,13 +118,17 @@ const worker = createWorker({
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ results })
 			});
+			if (res.ok) {
+				const at = ((await res.json().catch(() => null)) as { at?: unknown } | null)?.at;
+				lastDoneAt = typeof at === 'number' ? at : Date.now();
+			}
 			return res.status === 401 ? 'unauthorized' : res.status === 403 && (await isReconnectAnswer(res)) ? 'reconnect' : res.ok ? 'ok' : 'error';
 		} catch {
 			return 'error';
 		}
 	},
 	canRun,
-	onEnriched: publishCountries,
+	onEnriched: (events: CountryEvent[]) => publishCountries(events.map((e) => ({ ...e, at: lastDoneAt }))),
 	onApplied: reloadSoon,
 	onUnauthorized: () => window.location.assign(`${href('/')}?auth=expired`),
 	// The server flagged the account: reload the shell data so the reconnect line shows up.
@@ -126,13 +144,23 @@ export function startWork(): () => void {
 	window.addEventListener('online', wake);
 	// A sync that ended in another tab or window (the worker may be sleeping up to an hour) brought new releases: look again.
 	const onStorage = (e: StorageEvent) => {
-		if (syncLockReleased(e)) worker.wake();
+		if (syncLockReleased(e)) {
+			gate.syncEnded();
+			worker.wake();
+		}
 	};
 	window.addEventListener('storage', onStorage);
 	// A finished sync may have brought new releases while the worker was idling: look again at once.
 	const stopWatching = $effect.root(() => {
 		$effect(() => {
 			if (syncState.status === 'done') worker.wake();
+		});
+		// Any end of a sync run in this tab (done, error, stopped) starts the quiet minute.
+		let was = syncState.status;
+		$effect(() => {
+			const now = syncState.status;
+			if (was === 'running' && now !== 'running') gate.syncEnded();
+			was = now;
 		});
 	});
 	void worker.start();

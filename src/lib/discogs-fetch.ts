@@ -6,16 +6,35 @@
 // if it fails too, it is the network or the rate limit (status 0: callers pause 60 s).
 //
 // A 429 or a 5xx also lacks CORS headers while the anonymous probe (separate limit) still answers, so ONE such failure is
-// not proof of a bad token: the first time for a path it is reported as status 0 (callers pause). Only the same path
-// failing again, with the probe still healthy, is reported as 401. State is per tab, cleared by a success.
+// not proof of a bad token. The first failure of a call is only a suspicion (reported as status 0: callers pause); the
+// same call (path and query, OAuth params aside) failing again at least 60 s after the last counted failure, with the
+// probe still healthy, is another strike, and `strikes` of them (2 by default, 3 for the background worker) read as 401.
+// Any success clears every suspicion, and one not repeated within five minutes is forgotten. State is per tab.
+//
+// Every call made here (probes included) is also logged, so the sync, the Garimpo and the background worker of one tab
+// share a single budget under the Discogs limit of 60 calls a minute (see discogsCallsInLastMinute).
 
 export interface DiscogsAnswer {
 	status: number;
 	body: unknown;
 }
 
+export interface FetchDiscogsOptions {
+	signal?: AbortSignal;
+	fetchImpl?: typeof fetch;
+	probeUrl?: string;
+	/** Failures (at least 60 s apart) of one call that read as a revoked token. Default 2. */
+	strikes?: number;
+	now?: () => number;
+}
+
 const REAL_ROOT = 'https://api.discogs.com/';
 const MOCK_MARK = '/__mock/discogs/';
+const WINDOW_MS = 60_000;
+/** The least time between two counted failures of the same call. */
+const SUSPECT_GAP_MS = 60_000;
+/** A suspicion not repeated within this long is forgotten. */
+const SUSPECT_TTL_MS = 5 * 60_000;
 
 /** The public root to probe for a signed URL: the mock root for a local mock URL, the real API root otherwise. */
 export function probeUrlFor(url: string): string {
@@ -23,14 +42,32 @@ export function probeUrlFor(url: string): string {
 	return i >= 0 ? url.slice(0, i + MOCK_MARK.length) : REAL_ROOT;
 }
 
-const suspected = new Set<string>();
+const suspected = new Map<string, { count: number; at: number }>();
 /** Forgets every suspicion (tests, and the start of a new login). */
 export function resetAuthSuspicion() {
 	suspected.clear();
 }
+
+const calls: number[] = [];
+const prune = (t: number) => {
+	while (calls.length && calls[0] <= t - WINDOW_MS) calls.shift();
+};
+/** How many Discogs calls (probes included) this tab made in the last 60 s. */
+export function discogsCallsInLastMinute(t: number = Date.now()): number {
+	prune(t);
+	return calls.length;
+}
+/** Empties the call log (tests). */
+export function resetDiscogsCalls() {
+	calls.length = 0;
+}
+
+/** Path plus query without the OAuth parameters, so a repeated call is recognised but different searches never share a key. */
 const keyOf = (url: string) => {
 	try {
-		return new URL(url).pathname;
+		const u = new URL(url);
+		const params = [...u.searchParams].filter(([k]) => !k.startsWith('oauth_')).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+		return u.pathname + '?' + new URLSearchParams(params).toString();
 	} catch {
 		return url.split('?')[0];
 	}
@@ -39,11 +76,15 @@ const keyOf = (url: string) => {
 const isAbort = (err: unknown) => err instanceof DOMException && err.name === 'AbortError';
 const online = () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false);
 
-export async function fetchDiscogs(
-	url: string,
-	opts: { signal?: AbortSignal; fetchImpl?: typeof fetch; probeUrl?: string } = {}
-): Promise<DiscogsAnswer> {
-	const f = opts.fetchImpl ?? ((input, init) => fetch(input, init));
+export async function fetchDiscogs(url: string, opts: FetchDiscogsOptions = {}): Promise<DiscogsAnswer> {
+	const now = opts.now ?? Date.now;
+	const raw = opts.fetchImpl ?? ((input, init) => fetch(input, init));
+	const f: typeof fetch = (input, init) => {
+		const t = now();
+		prune(t);
+		calls.push(t);
+		return raw(input, init);
+	};
 	let res: Response;
 	try {
 		res = await f(url, { signal: opts.signal });
@@ -55,15 +96,25 @@ export async function fetchDiscogs(
 			await probe.body?.cancel().catch(() => {});
 			if (probe.status >= 200 && probe.status < 300) {
 				const key = keyOf(url);
-				if (suspected.delete(key)) return { status: 401, body: null };
-				suspected.add(key);
+				const t = now();
+				let s = suspected.get(key);
+				if (s && t - s.at > SUSPECT_TTL_MS) s = undefined;
+				if (!s) suspected.set(key, { count: 1, at: t });
+				else if (t - s.at >= SUSPECT_GAP_MS) {
+					s.count++;
+					s.at = t;
+					if (s.count >= (opts.strikes ?? 2)) {
+						suspected.delete(key);
+						return { status: 401, body: null };
+					}
+				}
 			}
 		} catch (e) {
 			if (isAbort(e)) throw e;
 		}
 		return { status: 0, body: null };
 	}
-	suspected.delete(keyOf(url));
+	suspected.clear();
 	let path = '';
 	try {
 		path = new URL(url).pathname;

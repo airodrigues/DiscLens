@@ -133,21 +133,28 @@ test.describe('a revoked token', () => {
 		await page.request.delete('/disclens/api/account', { headers: { origin: ORIGIN } });
 	});
 
-	test('a call that fails while the public root answers is first a pause; the SAME call failing again after the pause flags the account for reconnecting (the session stays)', async ({ page }) => {
-		// Discogs answers 401 without CORS headers, so the browser sees a failed call; the root probe still answers.
-		// One such failure alone could be a 429 (the root has its own limit), so the first one only pauses the worker.
+	test('a release call that fails while the public root answers never flags the account: the worker pauses and does not retry that release', async ({ page }) => {
+		// Discogs answers 401 or 429 without CORS headers, so the browser sees a failed call and the root probe still answers.
+		// The worker cannot tell them apart and never flags the account on its own: it pauses, skips the failed release for
+		// ten minutes and goes on (a refused token is found by the sync or the Garimpo, which are not guesses about one call).
 		await page.clock.install();
 		const calls = releaseCalls(page);
 		await page.route('**/__mock/discogs/releases/**', (route) => route.abort());
 		await page.goto('/disclens');
 		await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
-		await expect.poll(() => calls.length, { timeout: 30_000 }).toBeGreaterThan(0);
-		await expect(page).not.toHaveURL(/auth=expired/);
-		for (let i = 0; i < 20 && !(await page.getByTestId('reconnect-line').or(page.getByTestId('reconnect-notice')).isVisible().catch(() => false)); i++) {
+		// The sync after the login ends first and the worker keeps quiet for a minute after it: move the fake clock on until it calls.
+		for (let i = 0; i < 10 && calls.length === 0; i++) {
+			await page.clock.runFor(30_000);
+			await page.waitForTimeout(500);
+		}
+		expect(calls.length).toBeGreaterThan(0);
+		for (let i = 0; i < 6; i++) {
 			await page.clock.runFor(61_000);
 			await page.waitForTimeout(500);
 		}
-		await expect(page.getByTestId('reconnect-line').or(page.getByTestId('reconnect-notice'))).toBeVisible({ timeout: 30_000 });
 		await expect(page).not.toHaveURL(/auth=expired/);
+		await expect(page.getByTestId('reconnect-line').or(page.getByTestId('reconnect-notice'))).toHaveCount(0);
+		const ids = calls.map((u) => new URL(u).pathname.split("/").pop());
+		expect(new Set(ids).size).toBe(ids.length);
 	});
 });

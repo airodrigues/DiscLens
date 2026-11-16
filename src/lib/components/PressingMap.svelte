@@ -4,7 +4,16 @@
 	import { countryName, mapStep, type PlacedCountries } from '#lib/countries.js';
 	import WorldMap from '#lib/components/WorldMap.svelte';
 
-	let { map, unknown, total, loadingText = null }: { map: PlacedCountries; unknown: number; total: number; loadingText?: string | null } = $props();
+	let {
+		map,
+		unknown,
+		pending = 0,
+		total,
+		loadingText = null,
+		doneText = ''
+	}: { map: PlacedCountries; unknown: number; pending?: number; total: number; loadingText?: string | null; doneText?: string } = $props();
+	// Records still being looked up are not "without a country" yet.
+	const noCountry = $derived(Math.max(0, unknown - pending));
 
 	const locale = $derived(intlLocale());
 	const RAMP = ['bg-nodata', 'bg-map1', 'bg-map2', 'bg-map3', 'bg-map4', 'bg-map5'] as const;
@@ -80,7 +89,7 @@
 					<span class="text-[14px] text-muted">{m.dash_map_hint()}</span>
 				{/if}
 			</div>
-			<WorldMap {loadingText} {counts} {labels} {selected} {order} onfocuschange={(v) => (mapFocused = v)} onpick={(id) => (selected = id)} />
+			<WorldMap {loadingText} {doneText} {counts} {labels} {selected} {order} onfocuschange={(v) => (mapFocused = v)} onpick={(id) => (selected = id)} />
 			<div class="flex flex-wrap items-center gap-x-3.5 gap-y-2 font-mono text-[12px] text-muted">
 				<span>{m.dash_map_legend()}</span>
 				{#each legend as k (k.s)}
@@ -116,7 +125,7 @@
 					</details>
 				{/if}
 			</div>
-			{#if map.offMap.length > 0 || unknown > 0}
+			{#if map.offMap.length > 0 || noCountry > 0}
 				<div>
 					{#if map.offMap.length > 0}
 						<h3 class="m-0 {label}">{m.dash_map_off()}</h3>
@@ -135,8 +144,8 @@
 							{/each}
 						</ul>
 					{/if}
-					{#if unknown > 0}
-						<p class="m-0 mt-2.5 font-mono text-[12px] text-muted">{unknown === 1 ? m.dash_unknown_country_one() : m.dash_unknown_country({ count: fmt(unknown) })}</p>
+					{#if noCountry > 0}
+						<p class="m-0 mt-2.5 font-mono text-[12px] text-muted">{noCountry === 1 ? m.dash_unknown_country_one() : m.dash_unknown_country({ count: fmt(noCountry) })}</p>
 					{/if}
 				</div>
 			{/if}

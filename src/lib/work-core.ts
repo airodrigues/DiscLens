@@ -28,8 +28,10 @@ export interface WorkerDeps {
 	fetchDiscogs(url: string): Promise<{ status: number; body: unknown }>;
 	/** Posts the results: 'unauthorized' when there is no session any more, 'reconnect' when the server flagged the account (Discogs refused its token), 'error' when it could not store them. */
 	done(results: WorkerResult[]): Promise<'ok' | 'unauthorized' | 'reconnect' | 'error'>;
-	/** Visible, online, no sync running, and this tab holds the cross-tab lock. */
+	/** Visible, online, no sync running (nor one that just ended), not on the Garimpo, and this tab holds the cross-tab lock. */
 	canRun(): boolean;
+	/** Discogs calls this whole tab (sync, Garimpo, probes and this worker) made in the last 60 s. Without it, only the worker's own count. */
+	tabCalls?(): number;
 	onUnauthorized?(): void;
 	/** Discogs refused the token (a 401 the browser inferred): the worker stops; the app asks the person to reconnect. */
 	onReconnect?(): void;
@@ -44,6 +46,13 @@ export interface WorkerDeps {
 /** At most this many Discogs calls in any rolling minute. Discogs allows 60 per person (per address); the other 10 stay for
  * the Garimpo, the sync and the public probe, so a first fill of the map is fast without hitting the limit. */
 export const MAX_CALLS_PER_MINUTE = 50;
+/** The whole tab (sync, Garimpo, probes and worker together) stays at or under this in any rolling minute: the worker only
+ * calls while the tab's total is below it, so what the worker leaves for the others is whatever it has not used. */
+export const MAX_TAB_CALLS_PER_MINUTE = 50;
+/** The worker keeps quiet this long after a sync ends, and a release it failed on is left alone this long. */
+export const QUIET_AFTER_SYNC_MS = 60_000;
+export const SKIP_FAILED_MS = 10 * 60_000;
+const TAB_RECHECK_MS = 1_000;
 export const PAUSE_MS = 60_000;
 /** The shortest and longest idle wait when the server says nothing is due (the server caps `nextAt` at an hour as well). */
 export const IDLE_MS = 5 * 60_000;
@@ -75,12 +84,29 @@ export function countryEvent(task: WorkerTask, result: WorkerResult): CountryEve
 	return result.status === 404 || result.status === 410 ? { releaseId: task.releaseId, country: null, copies: task.copies } : null;
 }
 
+/** When the worker may run beyond visibility and the lock: quiet for a minute after a sync, and off while the Garimpo is open. */
+export function createQuietGate(now: () => number = Date.now) {
+	let quietUntil = 0;
+	let paused = false;
+	return {
+		syncEnded() {
+			quietUntil = now() + QUIET_AFTER_SYNC_MS;
+		},
+		setPaused(v: boolean) {
+			paused = v;
+		},
+		open: () => !paused && now() >= quietUntil
+	};
+}
+
 export function createWorker(deps: WorkerDeps) {
 	const now = deps.now ?? Date.now;
 	const rawSleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 	let stopped = false;
 	let wakeUp: (() => void) | undefined;
 	const calls: number[] = [];
+	/** Releases whose call failed: not tried again for a while, even when the server hands them out first once more. */
+	const skipUntil = new Map<number, number>();
 	let running: Promise<void> | null = null;
 
 	/** Sleeps, but `wake()` or `stop()` cut it short (the tab became visible again, the page is closing). */
@@ -99,18 +125,21 @@ export function createWorker(deps: WorkerDeps) {
 		for (;;) {
 			const t = now();
 			while (calls.length && calls[0] <= t - WINDOW_MS) calls.shift();
-			if (calls.length < MAX_CALLS_PER_MINUTE) {
+			const own = calls.length < MAX_CALLS_PER_MINUTE;
+			if (own && (deps.tabCalls ? deps.tabCalls() : calls.length) < MAX_TAB_CALLS_PER_MINUTE) {
 				calls.push(t);
 				return;
 			}
-			await sleep(calls[0] + WINDOW_MS - t);
+			await sleep(own ? TAB_RECHECK_MS : calls[0] + WINDOW_MS - t);
 			if (stopped) return;
 		}
 	}
 
 	async function round(): Promise<void> {
-		const { tasks, nextAt } = await deps.next();
+		const { tasks: offered, nextAt } = await deps.next();
 		if (stopped) return;
+		const tasks = offered.filter((t) => (skipUntil.get(t.releaseId) ?? 0) <= now());
+		if (offered.length > 0 && tasks.length === 0) return void (await sleep(PAUSE_MS)); // all of them failed lately
 		if (tasks.length === 0) {
 			// Sleep until the server says something can be due (never under 5 minutes, never over an hour).
 			const until = nextAt ? Date.parse(nextAt) - now() : IDLE_MS;
@@ -128,6 +157,7 @@ export function createWorker(deps: WorkerDeps) {
 			if (r.status === 0) {
 				// Network failure or a Discogs 429 (no CORS headers): nothing is reported, wait a minute.
 				pause = true;
+				skipUntil.set(task.releaseId, now() + SKIP_FAILED_MS);
 				break;
 			}
 			const result = { kind: task.kind, releaseId: task.releaseId, status: r.status, body: slimBody(r.body), currency: task.currency };

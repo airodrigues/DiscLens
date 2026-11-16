@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { getDashboardFacets } from '../../src/lib/server/db/facets';
 import { applyWork, nextWork as nextWorkFull, MAX_IDLE_MS, STALE_PRICE_DAYS, WANT_DUE_MS, type WorkResult } from '../../src/lib/server/work';
 import type { User } from '../../src/lib/types';
 import { migrate } from './helpers';
@@ -70,6 +71,19 @@ beforeEach(async () => {
 	await db.batch(['users', 'releases', 'release_prices', 'price_snapshots', 'collection_items', 'wants', 'fetch_backoff'].map((t) => db.prepare(`DELETE FROM ${t}`)));
 	await addUser(U1);
 	await addUser(U2);
+});
+
+describe('the pending countries of the dashboard', () => {
+	it('does not count releases in an active backoff (the worker skips them, so they would stick the progress line), but counts them again once due', async () => {
+		await own(1, 1, null);
+		await own(1, 2, null);
+		await own(1, 3, null);
+		await backoff(1, 2, iso(HOUR));
+		await backoff(1, 3, iso(-HOUR)); // over: due again
+		const f = await getDashboardFacets(db, 1, TODAY, undefined, NOW);
+		expect(f.unknownCountry).toBe(3);
+		expect(f.pendingCountry).toBe(2);
+	});
 });
 
 describe('nextWork', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeCountryEvents } from '../../src/lib/country-progress';
+import { eventsSince, mergeCountryEvents } from '../../src/lib/country-progress';
 import { countryEvent, type WorkerResult, type WorkerTask } from '../../src/lib/work-core';
 
 const base = { rows: [{ label: 'UK', count: 2 }], unknown: 5, pending: 4 };
@@ -30,6 +30,16 @@ describe('mergeCountryEvents', () => {
 		expect(mergeCountryEvents(base, [{ releaseId: 4, country: 'US', copies: 0 }])).toEqual(base);
 		const out = mergeCountryEvents({ rows: [], unknown: 1, pending: 1 }, [{ releaseId: 5, country: 'US', copies: 3 }]);
 		expect(out).toMatchObject({ unknown: 0, pending: 0 });
+	});
+});
+
+describe('eventsSince', () => {
+	const e = (releaseId: number, at?: number) => ({ releaseId, country: 'UK', copies: 1, at });
+	it('drops what a read at that server time already includes and keeps what came at or after it', () => {
+		expect(eventsSince([e(1, 99), e(2, 100), e(3, 101)], 100).map((x) => x.releaseId)).toEqual([2, 3]);
+	});
+	it('keeps an event without a time', () => {
+		expect(eventsSince([e(1)], 100)).toHaveLength(1);
 	});
 });
 

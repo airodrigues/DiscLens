@@ -7,6 +7,13 @@ export interface CountryEvent {
 	releaseId: number;
 	country: string | null;
 	copies: number;
+	/** Server time (ms) after the batch that settled it was stored (the `at` of /api/work/done). */
+	at?: number;
+}
+
+/** The events a read taken at server time `readAt` cannot include yet: stored at or after it. Events without a time are kept. */
+export function eventsSince(events: readonly CountryEvent[], readAt: number): CountryEvent[] {
+	return events.filter((e) => e.at === undefined || e.at >= readAt);
 }
 
 export interface CountryState {

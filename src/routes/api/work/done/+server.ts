@@ -30,5 +30,7 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
 		await flagReconnect(env.DB, user.id);
 		return json(RECONNECT_BODY, { status: 403 });
 	}
-	return json(await applyWork(env.DB, user, results), noStore);
+	const applied = await applyWork(env.DB, user, results);
+	// `at`: server time after the write, so the dashboard can tell which live answers its next read already includes.
+	return json({ ...applied, at: Date.now() }, noStore);
 };
