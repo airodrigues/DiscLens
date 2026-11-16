@@ -161,7 +161,7 @@ test.describe('reduced motion', () => {
 	});
 
 	test('the Garimpo loading skeleton does not pulse', async ({ page }) => {
-		await page.route('**/disclens/api/search*', async (route) => {
+		await page.route('**/disclens/api/search/match', async (route) => {
 			await new Promise((r) => setTimeout(r, 1500));
 			await route.continue();
 		});

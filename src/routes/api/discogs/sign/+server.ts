@@ -3,6 +3,7 @@ import { json } from '@sveltejs/kit';
 import { decrypt } from '../../../../lib/server/crypto';
 import { getUserWithToken } from '../../../../lib/server/db/users';
 import { discogsEnv } from '../../../../lib/server/discogs-env';
+import { mockActive } from '../../../../lib/server/discogs/mock';
 import { allowedRequest, signUrl, type DiscogsQuery } from '../../../../lib/server/discogs/sign';
 import { guardedBody, noStore } from '../../../../lib/server/post-guard';
 import { apiUser } from '../../../../lib/server/require-user';
@@ -27,7 +28,11 @@ export const POST: RequestHandler = async ({ request, url, locals }) => {
 	}
 	if (!allowedRequest(b.path, query, { username: user.username, currency: user.currency })) return notAllowed();
 	const row = await getUserWithToken(env.DB, user.id);
-	if (!row?.tokenEnc) return notAllowed();
-	const token = JSON.parse(await decrypt(row.tokenEnc, env.TOKEN_ENC_KEY, 'user-token')) as { key: string; secret: string };
-	return json({ url: await signUrl(discogsEnv(url), url.origin, b.path, query, token) }, noStore);
+	const denv = discogsEnv(url);
+	// Mock mode only (localhost + DISCOGS_MOCK): seed users have no token, and the fixture route needs none.
+	if (!row?.tokenEnc && !mockActive(denv)) return notAllowed();
+	const token = row?.tokenEnc
+		? (JSON.parse(await decrypt(row.tokenEnc, env.TOKEN_ENC_KEY, 'user-token')) as { key: string; secret: string })
+		: undefined;
+	return json({ url: await signUrl(denv, url.origin, b.path, query, token) }, noStore);
 };

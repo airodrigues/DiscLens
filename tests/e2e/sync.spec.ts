@@ -144,7 +144,7 @@ test('a 401 from Discogs during sync ends the session and answers 401 JSON', asy
 	expect(res.status()).toBe(401);
 	expect(await res.json()).toEqual({ error: 'unauthorized' });
 	// The session is gone: the next call is anonymous.
-	expect((await page.request.get('/disclens/api/me')).status()).toBe(401);
+	expect((await page.request.get('/disclens/api/library')).status()).toBe(401);
 	await context.addCookies([{ name: 'dl_dev_user', value: String(id), domain: 'localhost', path: '/' }]);
 	expect((await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } })).status()).toBe(204);
 });

@@ -411,7 +411,7 @@ test.describe('privacy and data minimisation', () => {
 	test('a server 5xx on search is an error, not "offline"', async ({ browser, baseURL }) => {
 		const { context, page } = await primed(browser, baseURL);
 		try {
-			await page.route('**/disclens/api/search*', (route) =>
+			await page.route('**/disclens/api/search/match', (route) =>
 				route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"discogs_unavailable"}' })
 			);
 			await search(page, 'golden orchestra');

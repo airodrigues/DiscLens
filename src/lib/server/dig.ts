@@ -1,19 +1,17 @@
 // Server logic for the Garimpo (crate digging) endpoints. Relative imports only.
 import type { Cookies } from '@sveltejs/kit';
 import { matchRelease, type LibraryEntry } from '../match';
-import type { ReleaseDetail, ReleaseSummary, ReleaseWithStatus } from '../types';
-import { getUserWithToken } from './db/users';
+import type { ReleaseDetail, ReleaseSummary, ReleaseWithStatus, User } from '../types';
 import { digFailureLine } from './log';
 import { destroySession } from './session';
-import { clientFor, DiscogsError, type DiscogsClient, type DiscogsEnv } from './discogs/client';
-import { forcedMockFail, forcedMockStatus, mockActive } from './discogs/mock';
+import { DiscogsError } from './discogs/client';
 import { toReleaseSummary } from './discogs/normalize';
-import { toSearchSummary, toVersionSummary, type SearchParams } from './discogs/search';
+import { toSearchSummary, toVersionSummary } from './discogs/search';
 
 /** A failed Discogs call reduced to the short code and HTTP status the endpoints answer with. */
 export class DigFailure extends Error {
 	status: number;
-	code: 'rate_limited' | 'discogs_unavailable' | 'unauthorized' | 'not_found' | 'no_token';
+	code: 'rate_limited' | 'discogs_unavailable' | 'unauthorized' | 'not_found' | 'no_token' | 'invalid';
 	constructor(status: number, code: DigFailure['code']) {
 		super(code);
 		this.name = 'DigFailure';
@@ -31,35 +29,6 @@ export function toFailure(err: unknown): DigFailure {
 		if (err.status === 429) return new DigFailure(503, 'rate_limited');
 	}
 	return new DigFailure(503, 'discogs_unavailable');
-}
-
-async function discogs<T>(client: DiscogsClient, path: string, query?: Record<string, string | number>): Promise<T> {
-	try {
-		return (await client.get<T>(path, query)).data;
-	} catch (err) {
-		throw toFailure(err);
-	}
-}
-
-/**
- * The Discogs client for the logged-in user. Price and search calls must use the user's own token (under
- * app-key auth Discogs ignores `curr_abbr`). A user without a stored token (the dev-fallback seed users) gets
- * `no_token`, except in mock mode (DISCOGS_MOCK=1): there the fixture-backed client needs no token, which
- * lets e2e run Garimpo against seed user 1's collection and wantlist.
- */
-export async function digClientFor(
-	env: DiscogsEnv,
-	db: D1Database,
-	userId: number,
-	request: Request
-): Promise<DiscogsClient> {
-	const row = await getUserWithToken(db, userId);
-	const mock = mockActive(env);
-	if (!row?.tokenEnc && !mock) throw new DigFailure(409, 'no_token');
-	// Test-only failure injection; only honored in mock mode.
-	const mockStatus = forcedMockStatus(env.DISCOGS_MOCK, request.headers.get('x-mock-discogs-status'));
-	const mockFail = forcedMockFail(env.DISCOGS_MOCK, request.headers.get('x-mock-discogs-fail'));
-	return clientFor(env, row?.tokenEnc ? { tokenEnc: row.tokenEnc } : undefined, { mockStatus, mockFail });
 }
 
 /**
@@ -157,66 +126,68 @@ const withStatus = (r: ReleaseSummary, library: LibraryEntry[]): ReleaseWithStat
 	status: matchRelease(r, library)
 });
 
-/** Up to 20 results of `/database/search`. Nothing is stored: results are not the user's records. */
-export async function searchReleases(
-	db: D1Database,
-	userId: number,
-	client: DiscogsClient,
-	params: SearchParams
-): Promise<ReleaseWithStatus[]> {
-	const data = await discogs<{ results?: unknown[] }>(client, '/database/search', {
-		type: 'release',
-		per_page: 20,
-		...params
-	});
-	const found = (data.results ?? []).map(toSearchSummary).filter((r): r is ReleaseSummary => r !== null);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Up to 20 results of a `/database/search` body the browser fetched (one record per result, invalid ones dropped),
+ * matched against the user's library. Nothing is stored: results are not the user's records.
+ */
+export async function matchSearch(db: D1Database, userId: number, body: unknown): Promise<ReleaseWithStatus[]> {
+	if (!isRecord(body)) throw new DigFailure(400, 'invalid');
+	const results = Array.isArray(body.results) ? body.results.slice(0, 20) : [];
+	const found = results.map(toSearchSummary).filter((r): r is ReleaseSummary => r !== null);
 	const library = await getMatchEntries(db, userId, found);
 	return found.map((r) => withStatus(r, library));
 }
 
-/** At most 2 Discogs calls: the release (priced in the user's currency) and, with a master, its first versions. */
-export async function getReleaseDetail(
+/**
+ * The detail of one release from the `/releases/{id}` body (and, with a master, the `/masters/{id}/versions` body) the
+ * browser fetched. The price is stored for the user only while their currency is still the one the browser signed
+ * `curr_abbr` with; otherwise the detail is answered without a price (the page shows "updating…").
+ */
+export async function matchReleaseDetail(
 	db: D1Database,
-	userId: number,
-	client: DiscogsClient,
-	currency: string,
-	id: number
+	user: User,
+	id: number,
+	releaseBody: unknown,
+	versionsBody: unknown | null,
+	currency: unknown
 ): Promise<ReleaseDetail> {
-	const data = await discogs<Record<string, unknown>>(client, `/releases/${id}`, { curr_abbr: currency });
+	if (!isRecord(releaseBody) || releaseBody.id !== id || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency))
+		throw new DigFailure(400, 'invalid');
 	const release: ReleaseSummary = {
-		...toReleaseSummary({ ...data, id }),
-		country: typeof data.country === 'string' && data.country ? data.country : null
+		...toReleaseSummary({ ...releaseBody, id }),
+		country: typeof releaseBody.country === 'string' && releaseBody.country ? releaseBody.country : null
 	};
-	const lowestPrice = typeof data.lowest_price === 'number' ? data.lowest_price : null;
-	const numForSale = typeof data.num_for_sale === 'number' ? data.num_for_sale : 0;
-	await db
+	const price = typeof releaseBody.lowest_price === 'number' && Number.isFinite(releaseBody.lowest_price) ? releaseBody.lowest_price : null;
+	const numForSale = typeof releaseBody.num_for_sale === 'number' && Number.isInteger(releaseBody.num_for_sale) && releaseBody.num_for_sale >= 0 ? releaseBody.num_for_sale : 0;
+	const stored = await db
 		.prepare(
-			`INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (?, ?, ?, ?, ?)
+			`INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at)
+			 SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1 AND currency = ?6)
 			 ON CONFLICT(user_id, release_id) DO UPDATE SET lowest_price = excluded.lowest_price,
 			   num_for_sale = excluded.num_for_sale, checked_at = excluded.checked_at`
 		)
-		.bind(userId, id, lowestPrice, numForSale, new Date().toISOString())
+		.bind(user.id, id, price, numForSale, new Date().toISOString(), currency)
 		.run();
+	const kept = stored.meta.changes > 0;
 
 	let versions: ReleaseSummary[] = [];
-	if (release.masterId !== null) {
+	if (release.masterId !== null && isRecord(versionsBody) && Array.isArray(versionsBody.versions)) {
 		const masterId = release.masterId;
-		try {
-			const v = await discogs<{ versions?: unknown[] }>(client, `/masters/${masterId}/versions`, { per_page: 5 });
-			versions = (v.versions ?? [])
-				.map((x) => toVersionSummary(x, release.artist, masterId))
-				.filter((x): x is ReleaseSummary => x !== null && x.id !== id);
-		} catch {
-			// "Other versions" is a nice-to-have: the release itself still answers.
-		}
+		versions = versionsBody.versions
+			.slice(0, 5)
+			.map((x) => toVersionSummary(x, release.artist, masterId))
+			.filter((x): x is ReleaseSummary => x !== null && x.id !== id);
 	}
-	const library = await getMatchEntries(db, userId, [release, ...versions]);
+	const library = await getMatchEntries(db, user.id, [release, ...versions]);
 	return {
 		release,
-		lowestPrice,
-		numForSale,
+		lowestPrice: kept ? price : null,
+		numForSale: kept ? numForSale : 0,
 		currency,
 		status: matchRelease(release, library),
-		otherVersions: versions.map((x) => withStatus(x, library))
+		otherVersions: versions.map((x) => withStatus(x, library)),
+		...(kept ? {} : { priceUpdating: true })
 	};
 }

@@ -98,36 +98,33 @@ test('(e) a barcode query', async ({ page }) => {
 });
 
 test('an injected 500 shows the error and "Tentar de novo" repeats the request', async ({ page }) => {
-	await page.route('**/api/search*', (route) =>
-		route.continue({ headers: { ...route.request().headers(), 'x-mock-discogs-status': '500' } })
-	);
+	// The browser calls Discogs itself (here the local mock path): fail that call.
+	await page.route('**/__mock/discogs/database/search*', (route) => route.fulfill({ status: 500, body: '{}' }));
 	await open(page);
 	await search(page, 'golden orchestra');
 	await expect(page.getByTestId('dig-error')).toContainText('Discogs não respondeu. Tente de novo.');
 	const retry = page.getByRole('button', { name: 'Tentar de novo' });
 	await expect(retry).toBeVisible();
 	expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-	await page.unroute('**/api/search*');
+	await page.unroute('**/__mock/discogs/database/search*');
 	await retry.click();
 	await expect(page.getByTestId('main-banner')).toContainText('Já tenho');
 	await expect(page.getByTestId('dig-error')).toHaveCount(0);
 });
 
 test('a failing release call keeps the result list and offers a retry', async ({ page }) => {
-	await page.route('**/api/release/**', (route) =>
-		route.continue({ headers: { ...route.request().headers(), 'x-mock-discogs-fail': 'release:1:500' } })
-	);
+	await page.route('**/__mock/discogs/releases/*', (route) => route.fulfill({ status: 500, body: '{}' }));
 	await open(page);
 	await search(page, 'kilo kane');
 	await expect(page.getByTestId('dig-release-error')).toBeVisible();
 	await expect(page.getByTestId('result-item')).toHaveCount(2);
-	await page.unroute('**/api/release/**');
+	await page.unroute('**/__mock/discogs/releases/*');
 	await page.getByRole('button', { name: 'Tentar de novo' }).click();
 	await expect(page.getByTestId('main-banner')).toContainText('Está na sua wantlist');
 });
 
 test('a slow older response never overwrites a newer search', async ({ page }) => {
-	await page.route('**/api/search*', async (route) => {
+	await page.route('**/__mock/discogs/database/search*', async (route) => {
 		if (route.request().url().includes('kilo')) await new Promise((r) => setTimeout(r, 1500));
 		await route.continue();
 	});
@@ -295,7 +292,7 @@ test('a release left open for six hours swaps its price for "atualizando…" and
 	await page.clock.install({ time: new Date() });
 	let blockRefresh = true;
 	let releaseCalls = 0;
-	await page.route('**/api/release/*', async (route) => {
+	await page.route('**/__mock/discogs/releases/*', async (route) => {
 		releaseCalls++;
 		if (releaseCalls > 1 && blockRefresh) return route.abort();
 		await route.continue();
@@ -322,4 +319,36 @@ test('the stale detail is fetched again and shows the new price when the network
 	await page.clock.fastForward('06:05:00');
 	await expect(page.getByTestId('main-price')).toHaveText('R$ 82,00');
 	await expect(page.getByTestId('price-updating')).toHaveCount(0);
+});
+
+test('an aborted Discogs release call shows the rate-limited message and keeps the result list', async ({ page }) => {
+	// A Discogs 429 arrives without CORS headers, so the browser sees a network error: an abort is the same thing.
+	await page.route('**/__mock/discogs/releases/*', (route) => route.abort());
+	await open(page);
+	await search(page, 'kilo kane');
+	await expect(page.getByTestId('dig-release-error')).toContainText('O Discogs está limitando as chamadas');
+	await expect(page.getByTestId('result-item')).toHaveCount(2);
+});
+
+test('an aborted Discogs search shows the rate-limited message', async ({ page }) => {
+	await page.route('**/__mock/discogs/database/search*', (route) => route.abort());
+	await open(page);
+	await search(page, 'golden orchestra');
+	await expect(page.getByTestId('dig-error')).toContainText('O Discogs está limitando as chamadas');
+});
+
+test('the browser, not the server, fetches from Discogs: search and release go to the mock path and the match is posted', async ({ page }) => {
+	const seen: string[] = [];
+	page.on('request', (r) => {
+		const u = new URL(r.url());
+		if (/__mock\/discogs|api\/(discogs\/sign|search\/match|release\/\d+\/match)/.test(u.pathname)) seen.push(`${r.method()} ${u.pathname.replace('/disclens', '')}`);
+	});
+	await open(page);
+	await search(page, 'golden orchestra');
+	await expect(page.getByTestId('main-price')).toHaveText('R$ 210,00');
+	expect(seen).toContain('GET /__mock/discogs/database/search');
+	expect(seen).toContain('POST /api/search/match');
+	expect(seen.filter((x) => x === 'POST /api/discogs/sign').length).toBeGreaterThanOrEqual(3);
+	expect(seen.some((x) => /^POST \/api\/release\/\d+\/match$/.test(x))).toBe(true);
+	expect(seen.some((x) => /^GET \/__mock\/discogs\/releases\/\d+$/.test(x))).toBe(true);
 });

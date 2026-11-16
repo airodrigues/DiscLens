@@ -8,7 +8,8 @@ import { load as deals } from '../../src/routes/(app)/deals/+page.server';
 import { load as wantlist } from '../../src/routes/(app)/wantlist/+page.server';
 import { GET as library } from '../../src/routes/api/library/+server';
 import { GET as random } from '../../src/routes/api/random/+server';
-import { GET as search } from '../../src/routes/api/search/+server';
+import { POST as releaseMatch } from '../../src/routes/api/release/[id]/match/+server';
+import { POST as searchMatch } from '../../src/routes/api/search/match/+server';
 
 void env;
 const signedOut = { user: null } as App.Locals;
@@ -47,10 +48,10 @@ describe('API routes, signed out', () => {
 		const r = apiUser(signedOut) as Response;
 		expect([r.status, await r.json()]).toEqual([401, { error: 'unauthorized' }]);
 	});
-	for (const [name, handler] of Object.entries({ library, random, search })) {
+	for (const [name, handler] of Object.entries({ library, random, searchMatch, releaseMatch })) {
 		it(`${name} answers 401`, async () => {
 			const url = new URL('http://localhost/disclens/api/x?q=abc');
-			const res = (await asLoad(handler)({ locals: signedOut, cookies: {}, request: new Request(url), url })) as Response;
+			const res = (await asLoad(handler)({ locals: signedOut, cookies: {}, request: new Request(url, { method: 'POST', headers: { origin: url.origin }, body: '{}' }), params: { id: '1' }, url })) as Response;
 			expect(res.status).toBe(401);
 		});
 	}

@@ -34,10 +34,9 @@ test('no response carries tokens, token secrets or the session id', async ({ pag
 	await mockLogin(page);
 	const sessionId = (await context.cookies()).find((c) => c.name === 'dl_session')!.value;
 	const html = await page.content();
-	const me = await page.request.get('/disclens/api/me');
-	expect(me.status()).toBe(200);
-	expect(await me.json()).toEqual({ username: 'mockuser' });
-	const bodies = [html, await me.text()];
+	const lib = await page.request.get('/disclens/api/library');
+	expect(lib.status()).toBe(200);
+	const bodies = [html, await lib.text()];
 	for (const body of bodies) {
 		for (const secret of ['mock-access-token', 'mock-access-secret', 'mock-request', 'e2e-dummy', sessionId]) {
 			expect(body).not.toContain(secret);
@@ -146,13 +145,17 @@ test('GET on the logout route is refused and keeps the session', async ({ page }
 	await mockLogin(page);
 	const res = await page.request.get('/disclens/auth/logout', { maxRedirects: 0 });
 	expect(res.status()).toBe(405);
-	expect((await page.request.get('/disclens/api/me')).status()).toBe(200);
+	expect((await page.request.get('/disclens/api/library')).status()).toBe(200);
 });
 
 test('a 401 from Discogs ends the session and asks to reconnect', async ({ page }) => {
 	await mockLogin(page);
-	const res = await page.request.get('/disclens/api/me', { headers: { 'x-mock-discogs-status': '401' } });
-	expect(res.url()).toMatch(/\/disclens\/?\?auth=expired$/);
+	// Discogs (here the local mock path) answers the browser's Garimpo call with 401: the page reports it and leaves.
+	await page.route('**/__mock/discogs/database/search*', (route) => route.fulfill({ status: 401, body: '{}' }));
+	await page.goto('/disclens/dig');
+	await page.getByTestId('dig-input').fill('golden orchestra');
+	await expect(page).toHaveURL(/\/disclens\/?\?auth=expired$/);
+	await page.unroute('**/__mock/discogs/database/search*');
 	await page.goto('/disclens/settings');
 	await expect(page).toHaveURL(/\/disclens\/?$/);
 	await page.goto('/disclens?auth=expired');
@@ -184,7 +187,7 @@ test('deleting the account removes the user and the session', async ({ page, con
 	await page.getByTestId('delete-account').click();
 	await expect(page).toHaveURL(/\/disclens\/?$/);
 	await expect(page.getByRole('link', { name: 'Conectar com Discogs' })).toBeVisible();
-	const me = await page.request.get('/disclens/api/me');
+	const me = await page.request.get('/disclens/api/library');
 	expect(me.status()).toBe(401);
 	// Prove the row itself is gone: the dev fallback resolves users by id, so a surviving row would
 	// make /settings render for that account. A deleted one resolves to null and redirects to landing.

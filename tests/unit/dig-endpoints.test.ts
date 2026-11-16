@@ -1,14 +1,15 @@
 import { env } from 'cloudflare:workers';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { encrypt } from '../../src/lib/server/crypto';
-import { DigFailure, digClientFor, digErrorResponse, getMatchEntries, getReleaseDetail, searchReleases } from '../../src/lib/server/dig';
+import { DigFailure, digErrorResponse, getMatchEntries, matchReleaseDetail, matchSearch } from '../../src/lib/server/dig';
+import { answerMockUrl } from '../../src/lib/server/discogs/mock';
 import { searchLocal } from '../../src/lib/offline/library';
 import { countingDb } from './counting-db';
 import { DiscogsError } from '../../src/lib/server/discogs/client';
 import { createSession, SESSION_COOKIE } from '../../src/lib/server/session';
 import { GET as getLibrary } from '../../src/routes/api/library/+server';
-import { GET as getRelease } from '../../src/routes/api/release/[id]/+server';
-import { GET as getSearch } from '../../src/routes/api/search/+server';
+import { POST as postRelease } from '../../src/routes/api/release/[id]/match/+server';
+import { POST as postSearch } from '../../src/routes/api/search/match/+server';
 import { fakeCookies, migrate, TEST_KEY_B64 } from './helpers';
 
 const db = env.DB;
@@ -21,24 +22,37 @@ const saved = { mock: e.DISCOGS_MOCK, allow: e.ALLOW_MOCK, key: e.TOKEN_ENC_KEY 
 
 type User = typeof withToken | null;
 
-async function search(user: User, qs: string, h: Record<string, string> = {}, cookies = fakeCookies()) {
-	const url = new URL(`${base}/search?${qs}`);
-	return await getSearch({
-		locals: { user },
-		cookies,
-		request: new Request(url, { headers: new Headers(h) }),
-		url
-	} as unknown as Parameters<typeof getSearch>[0]);
+const origin = 'http://localhost:4173';
+const jsonHeaders = { 'content-type': 'application/json', origin };
+
+/** What the browser gets back from the (mock) Discogs for one signed URL. */
+async function discogsAnswer(path: string, query: Record<string, string | number> = {}): Promise<{ status: number; body: unknown }> {
+	const u = new URL(`https://api.discogs.com${path}`);
+	for (const [k, v] of Object.entries(query)) u.searchParams.set(k, String(v));
+	const res = await answerMockUrl(u);
+	return { status: res.status, body: res.status === 200 ? await res.json() : null };
 }
-async function release(user: User, id: string, h: Record<string, string> = {}, cookies = fakeCookies()) {
-	const url = new URL(`${base}/release/${id}`);
-	return await getRelease({
-		locals: { user },
-		cookies,
-		params: { id },
-		request: new Request(url, { headers: new Headers(h) }),
-		url
-	} as unknown as Parameters<typeof getRelease>[0]);
+
+async function postMatch(user: User, route: 'search' | 'release', id: string, payload: unknown, cookies = fakeCookies(), headers: Record<string, string> = jsonHeaders) {
+	const url = new URL(`${base}/${route === 'search' ? 'search/match' : `release/${id}/match`}`);
+	const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
+	const event = { locals: { user }, cookies, params: { id }, request: new Request(url, { method: 'POST', headers, body: text }), url };
+	return route === 'search'
+		? await postSearch(event as unknown as Parameters<typeof postSearch>[0])
+		: await postRelease(event as unknown as Parameters<typeof postRelease>[0]);
+}
+
+/** The browser's whole Garimpo search: Discogs answer, then the match post. */
+async function search(user: User, term: { q?: string; barcode?: string }, cookies = fakeCookies()) {
+	const answer = await discogsAnswer('/database/search', { type: 'release', per_page: 20, ...term });
+	return postMatch(user, 'search', '', answer, cookies);
+}
+/** The browser's whole detail: release, versions (when it has a master), then the match post. */
+async function release(user: User, id: string, extra: Record<string, unknown> = {}, currency = user?.currency ?? 'BRL') {
+	const rel = await discogsAnswer(`/releases/${id}`, { curr_abbr: currency });
+	const masterId = (rel.body as { master_id?: number } | null)?.master_id;
+	const versions = masterId ? (await discogsAnswer(`/masters/${masterId}/versions`, { per_page: 5 })).body : null;
+	return postMatch(user, 'release', id, { release: rel.body, versions, currency, ...extra });
 }
 const library = (user: User) => getLibrary({ locals: { user } } as unknown as Parameters<typeof getLibrary>[0]);
 
@@ -72,15 +86,6 @@ afterAll(() => {
 	e.TOKEN_ENC_KEY = saved.key;
 });
 
-async function withoutMock<T>(fn: () => Promise<T>): Promise<T> {
-	e.DISCOGS_MOCK = '';
-	try {
-		return await fn();
-	} finally {
-		e.DISCOGS_MOCK = '1';
-	}
-}
-
 describe('GET /api/library', () => {
 	it('401 without a user', async () => {
 		expect((await library(null)).status).toBe(401);
@@ -100,15 +105,24 @@ describe('GET /api/library', () => {
 	});
 });
 
-describe('GET /api/search', () => {
+describe('POST /api/search/match', () => {
 	it('401 without a user', async () => {
-		expect((await search(null, 'q=golden')).status).toBe(401);
+		expect((await search(null, { q: 'golden' })).status).toBe(401);
 	});
-	it('400 for invalid input', async () => {
-		for (const qs of ['', 'q=a', 'barcode=123', 'barcode=12ab5678']) expect((await search(withToken, qs)).status).toBe(400);
+	it('403 for another origin and 413 for a body over 1 MB, before anything is parsed', async () => {
+		const foreign = await postMatch(withToken, 'search', '', { status: 200, body: {} }, fakeCookies(), { ...jsonHeaders, origin: 'https://evil.example' });
+		expect(foreign.status).toBe(403);
+		const big = await postMatch(withToken, 'search', '', 'x'.repeat(1024 * 1024 + 1));
+		expect([big.status, await big.json()]).toEqual([413, { error: 'too_large' }]);
+	});
+	it('400 invalid for a body that is not a Discogs answer', async () => {
+		for (const payload of ['not json', {}, { status: 200 }, { status: 200, body: [] }, { status: 200, body: 'x' }, { status: 500, body: null }]) {
+			const res = await postMatch(withToken, 'search', '', payload);
+			expect([res.status, await res.json()], JSON.stringify(payload)).toEqual([400, { error: 'invalid' }]);
+		}
 	});
 	it('matches results against the library', async () => {
-		const res = await search(withToken, 'q=Golden%20Orchestra');
+		const res = await search(withToken, { q: 'Golden Orchestra' });
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as Array<{ id: number; status: string; artist: string; title: string }>;
 		expect(body.map((r) => [r.id, r.status])).toEqual([
@@ -119,30 +133,29 @@ describe('GET /api/search', () => {
 		expect(body[0]).toMatchObject({ artist: 'Elektra Quartet', title: 'Golden Orchestra' });
 	});
 	it('finds by barcode and returns [] when nothing matches', async () => {
-		expect(((await (await search(withToken, 'barcode=7891234567895')).json()) as unknown[]).length).toBe(1);
-		expect(await (await search(withToken, 'q=zzzz%20nothing')).json()).toEqual([]);
+		expect(((await (await search(withToken, { barcode: '7891234567895' })).json()) as unknown[]).length).toBe(1);
+		expect(await (await search(withToken, { q: 'zzzz nothing' })).json()).toEqual([]);
+	});
+	it('keeps at most 20 results and drops the ones without a release id', async () => {
+		const results = [{ title: 'No id' }, ...Array.from({ length: 30 }, (_, i) => ({ id: 700000 + i, title: `A - B${i}` }))];
+		const res = await postMatch(withToken, 'search', '', { status: 200, body: { results } });
+		const body = (await res.json()) as unknown[];
+		expect(body.length).toBeLessThanOrEqual(20);
+		expect(body.length).toBeGreaterThan(0);
 	});
 	it('stores nothing from search results', async () => {
-		await search(withToken, 'q=kilo%20kane');
+		await search(withToken, { q: 'kilo kane' });
 		const n = await db.prepare('SELECT COUNT(*) AS n FROM releases WHERE id IN (910101, 910102)').first<{ n: number }>();
 		expect(n?.n).toBe(0);
 	});
-	it('a token-less user works in mock mode and gets 409 no_token otherwise', async () => {
-		expect((await search(noToken, 'q=golden%20orchestra')).status).toBe(200);
-		const res = await withoutMock(() => search(noToken, 'q=golden%20orchestra'));
-		expect([res.status, await res.json()]).toEqual([409, { error: 'no_token' }]);
+	it('a user without a token matches like anyone', async () => {
+		expect((await search(noToken, { q: 'golden orchestra' })).status).toBe(200);
 	});
-	it('maps Discogs failures to short codes', async () => {
-		const down = await search(withToken, 'q=golden%20orchestra', { 'x-mock-discogs-status': '500' });
-		expect([down.status, await down.json()]).toEqual([503, { error: 'discogs_unavailable' }]);
-		const failSearch = await search(withToken, 'q=golden%20orchestra', { 'x-mock-discogs-fail': 'search:1:502' });
-		expect(failSearch.status).toBe(503);
-	});
-	it('401 from Discogs destroys the session', async () => {
+	it('a Discogs 401 reported by the browser destroys the session', async () => {
 		const cookies = fakeCookies();
 		await createSession(db, 5001, cookies);
 		expect(cookies.jar.get(SESSION_COOKIE)).toBeTruthy();
-		const res = await search(withToken, 'q=golden%20orchestra', { 'x-mock-discogs-status': '401' }, cookies);
+		const res = await postMatch(withToken, 'search', '', { status: 401, body: null }, cookies);
 		expect([res.status, await res.json()]).toEqual([401, { error: 'unauthorized' }]);
 		expect(cookies.jar.has(SESSION_COOKIE)).toBe(false);
 		expect((await db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = 5001').first<{ n: number }>())?.n).toBe(0);
@@ -172,47 +185,78 @@ describe('error mapping', () => {
 	});
 });
 
-describe('GET /api/release/[id]', () => {
-	it('401 without a user and 400 for a non-numeric id', async () => {
+describe('POST /api/release/[id]/match', () => {
+	it('401 without a user, 403 for another origin, and 400 for a bad id', async () => {
 		expect((await release(null, '1002')).status).toBe(401);
-		for (const id of ['abc', '12x', '-1', '']) expect((await release(withToken, id)).status).toBe(400);
+		const foreign = await postMatch(withToken, 'release', '1002', {}, fakeCookies(), { ...jsonHeaders, origin: 'https://evil.example' });
+		expect(foreign.status).toBe(403);
+		for (const id of ['abc', '12x', '-1', '0']) expect((await release(withToken, id)).status).toBe(400);
 	});
-	it('returns the release with price, status and other versions, and stores the price in the user currency', async () => {
+	it('413 for a body over 1 MB', async () => {
+		expect((await postMatch(withToken, 'release', '1002', 'x'.repeat(1024 * 1024 + 1))).status).toBe(413);
+	});
+	it('returns the release with price, status and other versions, and stores the price for the user', async () => {
 		const res = await release(withToken, '1002');
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as any;
 		expect(body).toMatchObject({ lowestPrice: 210, numForSale: 5, currency: 'EUR', status: 'have' });
+		expect(body.priceUpdating).toBeUndefined();
 		expect(body.release).toMatchObject({ id: 1002, masterId: 50001, artist: 'Elektra Quartet', country: 'UK', format: 'LP' });
 		expect(body.otherVersions.map((v: any) => [v.id, v.status])).toEqual([
 			[910201, 'have-other'],
 			[910203, 'have-other']
 		]);
-		const row = await db
-			.prepare("SELECT lowest_price, num_for_sale FROM release_prices WHERE user_id = 5001 AND release_id = 1002")
-			.first();
+		const row = await db.prepare('SELECT lowest_price, num_for_sale FROM release_prices WHERE user_id = 5001 AND release_id = 1002').first();
 		expect(row).toEqual({ lowest_price: 210, num_for_sale: 5 });
 	});
 	it('a release without a master or price answers with null price and no versions', async () => {
 		const body = (await (await release(withToken, '910401')).json()) as any;
 		expect(body).toMatchObject({ lowestPrice: null, numForSale: 0, otherVersions: [], status: 'none' });
-		const row = await db
-			.prepare("SELECT lowest_price FROM release_prices WHERE user_id = 5001 AND release_id = 910401")
-			.first();
+		const row = await db.prepare('SELECT lowest_price FROM release_prices WHERE user_id = 5001 AND release_id = 910401').first();
 		expect(row).toEqual({ lowest_price: null });
 	});
-	it('a failing versions call still returns the release with otherVersions []', async () => {
-		const res = await release(withToken, '1002', { 'x-mock-discogs-fail': 'versions:1:500' });
+	it('without the versions body the release still answers, with otherVersions []', async () => {
+		const res = await release(withToken, '1002', { versions: null });
 		expect(res.status).toBe(200);
 		expect(((await res.json()) as any).otherVersions).toEqual([]);
 	});
-	it('a failing release call maps to a short code; unknown ids are 404', async () => {
-		const down = await release(withToken, '1002', { 'x-mock-discogs-status': '503' });
-		expect([down.status, await down.json()]).toEqual([503, { error: 'discogs_unavailable' }]);
-		expect((await release(withToken, '999999999')).status).toBe(404);
+	it('a release body whose id is not the requested one is invalid and stores nothing', async () => {
+		await db.prepare('DELETE FROM release_prices WHERE user_id = 5001 AND release_id IN (1002, 2001)').run();
+		const other = await discogsAnswer('/releases/1002', { curr_abbr: 'EUR' });
+		const res = await postMatch(withToken, 'release', '2001', { release: other.body, versions: null, currency: 'EUR' });
+		expect([res.status, await res.json()]).toEqual([400, { error: 'invalid' }]);
+		for (const forged of [null, 'x', [], { lowest_price: 1 }]) {
+			const r = await postMatch(withToken, 'release', '2001', { release: forged, versions: null, currency: 'EUR' });
+			expect(r.status).toBe(400);
+		}
+		expect((await db.prepare('SELECT COUNT(*) AS n FROM release_prices WHERE release_id IN (1002, 2001)').first<{ n: number }>())?.n).toBe(0);
 	});
-	it('409 no_token outside mock mode', async () => {
-		const res = await withoutMock(() => release(noToken, '1002'));
-		expect([res.status, await res.json()]).toEqual([409, { error: 'no_token' }]);
+	it('the price stored for one user is invisible to another', async () => {
+		await db.prepare('DELETE FROM release_prices WHERE release_id = 1002').run();
+		await release(withToken, '1002');
+		const mine = await db.prepare('SELECT COUNT(*) AS n FROM release_prices WHERE user_id = 5001 AND release_id = 1002').first<{ n: number }>();
+		const theirs = await db.prepare('SELECT COUNT(*) AS n FROM release_prices WHERE user_id = 5002 AND release_id = 1002').first<{ n: number }>();
+		expect([mine?.n, theirs?.n]).toEqual([1, 0]);
+	});
+	it('currency race: a price fetched in another currency than the user has now is not stored nor shown', async () => {
+		await db.prepare('DELETE FROM release_prices WHERE user_id = 5001 AND release_id = 1002').run();
+		const res = await release(withToken, '1002', {}, 'USD'); // the user is EUR in the database
+		const body = (await res.json()) as any;
+		expect(res.status).toBe(200);
+		expect(body).toMatchObject({ lowestPrice: null, priceUpdating: true, status: 'have' });
+		expect((await db.prepare('SELECT COUNT(*) AS n FROM release_prices WHERE user_id = 5001 AND release_id = 1002').first<{ n: number }>())?.n).toBe(0);
+	});
+	it('a currency that is not three capital letters is invalid', async () => {
+		const rel = await discogsAnswer('/releases/1002');
+		const res = await postMatch(withToken, 'release', '1002', { release: rel.body, versions: null, currency: 'euro' });
+		expect(res.status).toBe(400);
+	});
+	it('a Discogs 401 reported by the browser destroys the session', async () => {
+		const cookies = fakeCookies();
+		await createSession(db, 5001, cookies);
+		const res = await postMatch(withToken, 'release', '1002', { status: 401 }, cookies);
+		expect([res.status, await res.json()]).toEqual([401, { error: 'unauthorized' }]);
+		expect(cookies.jar.has(SESSION_COOKIE)).toBe(false);
 	});
 });
 
@@ -224,24 +268,22 @@ describe('offline and online agree for a release that is both owned and wanted (
 		expect(stored).toHaveLength(entries.length);
 		expect(stored.find((x) => x.releaseId === 1002)?.status).toBe('have');
 		expect(searchLocal(stored, 'golden orchestra').map((x) => [x.releaseId, x.status])).toEqual([[1002, 'have']]);
-		const online = (await (await search(withToken, 'q=Golden%20Orchestra')).json()) as Array<{ id: number; status: string }>;
+		const online = (await (await search(withToken, { q: 'Golden Orchestra' })).json()) as Array<{ id: number; status: string }>;
 		expect(online.find((r) => r.id === 1002)?.status).toBe('have');
 	});
 });
 
 describe('Garimpo queries stay small (F2)', () => {
-	const request = new Request('http://localhost/x');
 	it('a search matches in SQL: one D1 round trip for the match, three bound parameters, rows only for the results', async () => {
 		const c = countingDb(db);
-		const client = await digClientFor(env as never, c.db, 5001, request);
-		const before = c.stats.trips; // reading the user for the token
-		const found = await searchReleases(c.db, 5001, client, { q: 'Golden Orchestra' } as never);
+		const answer = await discogsAnswer('/database/search', { type: 'release', per_page: 20, q: 'Golden Orchestra' });
+		const found = await matchSearch(c.db, 5001, answer.body);
 		expect(found.map((r) => [r.id, r.status])).toEqual([
 			[1002, 'have'],
 			[910201, 'have-other'],
 			[910202, 'none']
 		]);
-		expect(c.stats.trips - before).toBe(1);
+		expect(c.stats.trips).toBe(1);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(3);
 		expect(c.stats.rows).toBeLessThanOrEqual(10);
 	});
@@ -254,11 +296,11 @@ describe('Garimpo queries stay small (F2)', () => {
 	});
 	it('a release detail: the D1 work is the price write and one match query', async () => {
 		const c = countingDb(db);
-		const client = await digClientFor(env as never, c.db, 5001, request);
-		const before = c.stats.trips;
-		const detail = await getReleaseDetail(c.db, 5001, client, 'EUR', 1002);
+		const rel = await discogsAnswer('/releases/1002', { curr_abbr: 'EUR' });
+		const versions = await discogsAnswer('/masters/50001/versions', { per_page: 5 });
+		const detail = await matchReleaseDetail(c.db, withToken as never, 1002, rel.body, versions.body, 'EUR');
 		expect(detail.status).toBe('have');
-		expect(c.stats.trips - before).toBe(2);
-		expect(c.stats.maxBinds).toBeLessThanOrEqual(5);
+		expect(c.stats.trips).toBe(2);
+		expect(c.stats.maxBinds).toBeLessThanOrEqual(6);
 	});
 });

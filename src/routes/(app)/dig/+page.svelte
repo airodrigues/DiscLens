@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
 	import { FRESH_MS, isFresh } from '#lib/freshness.js';
 	import { formatPrice, mainPriceFontSize } from '#lib/format.js';
+	import { GarimpoError, releaseDetail, searchDiscogs } from '#lib/garimpo-client.js';
 	import { href } from '#lib/i18n.js';
 	import { loadLibrary, searchLocal } from '#lib/offline/library.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -41,6 +41,7 @@
 	let clock = $state(Date.now());
 	let detailLoading = $state(false);
 	let detailFailed = $state(false);
+	let detailCode = $state('');
 	let scanning = $state(false);
 	let cameraButton = $state<HTMLButtonElement>();
 	let input = $state<HTMLInputElement>();
@@ -56,7 +57,9 @@
 	const offline = $derived(phase === 'offline');
 	// Discogs data may not stay on screen once it is more than six hours old: a detail left open that long swaps its
 	// price and copies for "updating…" and is fetched again in the background.
-	const detailStale = $derived(detail !== null && detailAt !== null && !isFresh(new Date(detailAt).toISOString(), clock));
+	const detailStale = $derived(
+		(detail !== null && detail.priceUpdating === true) || (detail !== null && detailAt !== null && !isFresh(new Date(detailAt).toISOString(), clock))
+	);
 	const others = $derived(results.filter((r) => r.id !== selectedId));
 	const localMain = $derived(offline ? (results.find((r) => r.id === selectedId) ?? null) : null);
 	const errorText = $derived(
@@ -101,14 +104,9 @@
 		});
 	});
 
-	/** Reads the JSON body of a failed answer; an expired Discogs token sends the user back to the landing page. */
-	async function failure(res: Response): Promise<string> {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		if (res.status === 401) {
-			window.location.assign(`${href('/')}?auth=expired`);
-			return 'unauthorized';
-		}
-		return body.error ?? 'unknown';
+	/** A revoked Discogs token (the server already ended the session) sends the user back to the landing page. */
+	function expired() {
+		window.location.assign(`${href('/')}?auth=expired`);
 	}
 
 	/** `quiet` re-fetches the detail on screen without clearing it (it already shows "updating…"). */
@@ -122,27 +120,25 @@
 			detailAt = null;
 		}
 		detailFailed = false;
+		detailCode = '';
 		detailLoading = true;
 		try {
-			const res = await fetch(resolve('/api/release/[id]', { id: String(id) }), { signal: abort.signal });
-			if (seq !== detailSeq) return;
-			if (!res.ok) {
-				const code = await failure(res);
-				if (seq !== detailSeq) return;
-				if (quiet) return;
-				if (code === 'no_token') {
-					errorCode = code;
-					phase = 'error';
-				} else detailFailed = true;
-				return;
-			}
-			const body = (await res.json()) as ReleaseDetail;
+			const body = await releaseDetail(id, page.data.user?.currency ?? '', abort.signal);
 			if (seq === detailSeq) {
 				detail = body;
 				detailAt = clock = Date.now();
 			}
-		} catch {
-			if (seq === detailSeq && !abort.signal.aborted && !quiet) detailFailed = true;
+		} catch (err) {
+			if (seq !== detailSeq || abort.signal.aborted) return;
+			if (err instanceof GarimpoError && err.code === 'unauthorized') return expired();
+			if (quiet) return;
+			if (err instanceof GarimpoError && err.code === 'no_token') {
+				errorCode = err.code;
+				phase = 'error';
+			} else {
+				detailCode = err instanceof GarimpoError ? err.code : '';
+				detailFailed = true;
+			}
 		} finally {
 			if (seq === detailSeq) detailLoading = false;
 		}
@@ -152,7 +148,6 @@
 		clearTimeout(timer);
 		const term = text.trim();
 		lastSearch = term;
-		const params = new URLSearchParams(isBarcode(term) ? { barcode: term } : { q: term });
 		searchAbort?.abort();
 		detailAbort?.abort();
 		detailSeq++;
@@ -163,16 +158,7 @@
 		detailLoading = false;
 		detailFailed = false;
 		try {
-			const res = await fetch(`${resolve('/api/search')}?${params}`, { signal: abort.signal });
-			if (seq !== searchSeq) return;
-			if (!res.ok) {
-				const code = await failure(res);
-				if (seq !== searchSeq) return;
-				errorCode = code;
-				phase = 'error';
-				return;
-			}
-			const body = (await res.json()) as ReleaseWithStatus[];
+			const body = await searchDiscogs(term, abort.signal);
 			if (seq !== searchSeq) return;
 			results = body;
 			selectedId = null;
@@ -182,9 +168,15 @@
 			}
 			phase = 'ready';
 			void loadDetail(body[0].id);
-		} catch {
+		} catch (err) {
 			if (seq !== searchSeq || abort.signal.aborted) return;
-			// The request itself failed (no HTTP answer at all): that is "offline". Server errors never get here.
+			if (err instanceof GarimpoError && err.code !== 'offline') {
+				if (err.code === 'unauthorized') return expired();
+				errorCode = err.code;
+				phase = 'error';
+				return;
+			}
+			// Our own server could not be reached (no HTTP answer at all): that is "offline". Server errors never get here.
 			await showOffline(term, seq);
 		}
 	}
@@ -475,7 +467,9 @@
 				{/if}
 			{:else if detailFailed}
 				<div data-testid="dig-release-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
-					<p class="m-0 text-[15px]">{m.dig_release_error()}</p>
+					<p class="m-0 text-[15px]">
+							{detailCode === 'rate_limited' ? m.dig_error_rate_limited() : m.dig_release_error()}
+						</p>
 					<Button variant="outline" onclick={() => selectedId !== null && loadDetail(selectedId)}>
 						{m.dig_retry()}
 					</Button>

@@ -102,7 +102,7 @@ export interface Deal {
 /** A search result or edition, with how it relates to the user's collection and wantlist. */
 export type ReleaseWithStatus = ReleaseSummary & { status: MatchStatus };
 
-/** Answer of GET /api/release/[id]: the price is in the user currency. */
+/** Answer of POST /api/release/[id]/match: the price is in the user currency. `priceUpdating`: the currency changed meanwhile, so no price is shown or stored. */
 export interface ReleaseDetail {
 	release: ReleaseSummary;
 	lowestPrice: number | null;
@@ -110,6 +110,7 @@ export interface ReleaseDetail {
 	currency: string;
 	status: MatchStatus;
 	otherVersions: ReleaseWithStatus[];
+	priceUpdating?: boolean;
 }
 
 /** The collection genre badge: the dominant genre, its share of the collection and its strongest styles. */
