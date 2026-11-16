@@ -316,6 +316,75 @@ describe('applyWork', () => {
 		expect(r.applied).toBe(5);
 		expect(await count('release_prices')).toBe(5);
 	});
+	describe('tracks', () => {
+		const tracksOf = (id: number) => db.prepare('SELECT tracks_text AS t, tracks_at AS a FROM releases WHERE user_id = 1 AND id = ?').bind(id).first();
+		it('enrich 200 with tracks stores text and tracks_at next to the country', async () => {
+			await want(1, 5, null);
+			await applyWork(db, U1, [result('enrich', 5, ok(5, { tracks: 'a\nb' }))], NOW);
+			expect(await tracksOf(5)).toEqual({ t: 'a\nb', a: NOW.toISOString() });
+			expect(await db.prepare('SELECT country FROM releases WHERE user_id = 1 AND id = 5').first()).toEqual({ country: 'Brazil' });
+		});
+		it('price 200 with tracks stores them; the same result again writes 0 rows to releases', async () => {
+			await want(1, 5);
+			await applyWork(db, U1, [result('price', 5, ok(5, { tracks: 'a\nb' }))], NOW);
+			expect(await tracksOf(5)).toEqual({ t: 'a\nb', a: NOW.toISOString() });
+			// rows written by the `UPDATE releases` of the second application: each batched statement's meta (prepare order = batch order)
+			const sqls: string[] = [];
+			let releasesWritten = -1;
+			const spy = new Proxy(db, {
+				get(t, p) {
+					const v = Reflect.get(t, p, t) as (...x: unknown[]) => unknown;
+					if (p === 'prepare') return (sql: string) => (sqls.push(sql), t.prepare(sql));
+					if (p === 'batch') {
+						return async (stmts: D1PreparedStatement[]) => {
+							const out = await t.batch(stmts);
+							releasesWritten = out.reduce((n, r, i) => n + (sqls[i]?.startsWith('UPDATE releases') ? ((r.meta as { rows_written?: number }).rows_written ?? 0) : 0), 0);
+							return out;
+						};
+					}
+					return typeof v === 'function' ? v.bind(t) : v;
+				}
+			}) as D1Database;
+			await applyWork(spy, U1, [result('price', 5, ok(5, { tracks: 'a\nb' }))], new Date(NOW.getTime() + HOUR));
+			expect(sqls.some((q) => q.startsWith('UPDATE releases'))).toBe(true);
+			expect(releasesWritten).toBe(0);
+			expect(await tracksOf(5)).toEqual({ t: 'a\nb', a: NOW.toISOString() });
+		});
+		it('a changed tracks text on a price result is rewritten', async () => {
+			await want(1, 5);
+			await applyWork(db, U1, [result('price', 5, ok(5, { tracks: 'a' }))], NOW);
+			await applyWork(db, U1, [result('price', 5, ok(5, { tracks: 'a\nb' }))], new Date(NOW.getTime() + HOUR));
+			expect(await tracksOf(5)).toEqual({ t: 'a\nb', a: new Date(NOW.getTime() + HOUR).toISOString() });
+		});
+		it('a 200 without tracks (or with a non-string) leaves tracks_at NULL', async () => {
+			await want(1, 5, null);
+			await want(1, 6);
+			await applyWork(db, U1, [result('enrich', 5, ok(5)), result('price', 6, ok(6)), result('price', 5, ok(5, { tracks: 42 }))], NOW);
+			expect(await tracksOf(5)).toEqual({ t: null, a: null });
+			expect(await tracksOf(6)).toEqual({ t: null, a: null });
+		});
+		it("tracks: '' is stored as an empty text with tracks_at set", async () => {
+			await want(1, 5);
+			await applyWork(db, U1, [result('price', 5, ok(5, { tracks: '' }))], NOW);
+			expect(await tracksOf(5)).toEqual({ t: '', a: NOW.toISOString() });
+		});
+		it('404 and 410 set an empty text only where tracks were NULL', async () => {
+			await want(1, 5);
+			await want(1, 6);
+			await want(1, 7);
+			await db.prepare("UPDATE releases SET tracks_text = 'kept', tracks_at = ? WHERE user_id = 1 AND id = 7").bind(iso(-HOUR)).run();
+			await applyWork(db, U1, [result('price', 5, null, 404), result('price', 6, null, 410), result('price', 7, null, 404)], NOW);
+			expect(await tracksOf(5)).toEqual({ t: '', a: NOW.toISOString() });
+			expect(await tracksOf(6)).toEqual({ t: '', a: NOW.toISOString() });
+			expect(await tracksOf(7)).toEqual({ t: 'kept', a: iso(-HOUR) });
+		});
+		it('still one db.batch with tracks', async () => {
+			await want(1, 1);
+			const c = counted();
+			await applyWork(c.db, U1, [result('price', 1, ok(1, { tracks: 'x' }))], NOW);
+			expect(c.tally).toEqual({ batches: 1, singles: 0 });
+		});
+	});
 	it('uses a single db.batch and no other query', async () => {
 		await want(1, 1);
 		await want(1, 2);
@@ -400,7 +469,39 @@ describe('nextWork on a large backlog (rows read)', () => {
 		expect(text).toContain('idx_releases_user_enriched');
 		expect(text).not.toMatch(/TEMP B-TREE/);
 	});
-	it('2,000 unenriched releases and 100 fresh wants: the first round reads at most 500 rows, every later one a handful', async () => {
+	it('PT plan uses the partial index; with 2,000 unenriched releases PT reads no rows', async () => {
+		const { PT_SQL } = await import('../../src/lib/server/work');
+		const plan = await db.prepare(`EXPLAIN QUERY PLAN ${PT_SQL}`).bind(1, iso(0), 5).all<{ detail: string }>();
+		expect(plan.results.map((r) => r.detail).join('\n')).toContain('idx_releases_tracks_todo');
+		await seedBacklog(2000, 0, null);
+		const m = measured();
+		const pt = await m.db.prepare(PT_SQL).bind(1, iso(0), 5).all();
+		expect(pt.results).toHaveLength(0);
+		expect(m.reads.n).toBeLessThanOrEqual(5);
+	});
+	it('2,000 enriched releases with NULL tracks: a PT round reads about limit rows', async () => {
+		const { PT_SQL } = await import('../../src/lib/server/work');
+		const ins: D1PreparedStatement[] = [];
+		for (let id = 1; id <= 2000; id++) {
+			ins.push(
+				db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text, enriched_at) VALUES (1, ?, 't', 'a', 'LP', 'LP', '[]', '[]', 'x', ?)").bind(id, iso(-HOUR)),
+				db.prepare('INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (1, ?, ?, 1, ?)').bind(id, id, iso(-HOUR)),
+				db.prepare('INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (1, ?, 1, 1, ?)').bind(id, iso(-HOUR))
+			);
+			if (ins.length >= 99) await db.batch(ins.splice(0));
+		}
+		await db.batch(ins.splice(0));
+		const m = measured();
+		const pt = await m.db.prepare(PT_SQL).bind(1, iso(0), 5).all();
+		expect(pt.results).toHaveLength(5);
+		expect(m.reads.n).toBeLessThanOrEqual(60);
+		const m2 = measured();
+		const out = await nextWorkFull(m2.db, U1, signer, 5, NOW, true);
+		expect(out.tasks).toHaveLength(5);
+		console.log('rows read, one PT round:', m2.reads.n);
+		expect(m2.reads.n).toBeLessThanOrEqual(120);
+	});
+	it('2,000 unenriched releases and 100 fresh wants:the first round reads at most 500 rows, every later one a handful', async () => {
 		await seedBacklog(2000, 100, iso(-HOUR));
 		const { reads } = await rounds(30);
 		console.log('rows read per round (backlog, fresh wants):', reads.join(','));
@@ -436,6 +537,52 @@ describe('nextWork on a large backlog (rows read)', () => {
 		expect(kinds[0]).toEqual(['price:1', 'price:2', 'price:3', 'price:4', 'price:5']);
 		expect(kinds[1][0]).toBe('price:6');
 		expect(Math.max(...reads)).toBeLessThanOrEqual(ROUND_BOUND);
+	});
+});
+
+describe('nextWork tracks (PT)', () => {
+	const run = async (withTracks: boolean, limit = 5) => (await nextWorkFull(db, U1, signer, limit, NOW, withTracks)).tasks.map((t) => `${t.kind}:${t.releaseId}`);
+	it('hands out an enriched release without tracks as a price task, after due wants and before never-priced ones', async () => {
+		await want(1, 1); // due want
+		await setPrice(1, 1, iso(-6 * HOUR));
+		await own(1, 2); // P3: never priced
+		await own(1, 3);
+		await setPrice(1, 3, iso(-HOUR));
+		await db.prepare('UPDATE releases SET tracks_at = ? WHERE user_id = 1 AND id IN (1, 2)').bind(iso(-HOUR)).run(); // only 3 needs tracks
+		expect(await run(true)).toEqual(['price:1', 'price:3', 'price:2']);
+		const t = (await nextWorkFull(db, U1, signer, 5, NOW, true)).tasks.find((x) => x.releaseId === 3)!;
+		expect(t.copies).toBeUndefined();
+	});
+	it('never displaces P1 enrich tasks', async () => {
+		for (let i = 1; i <= 5; i++) await own(1, i, null);
+		await own(1, 9);
+		expect(await run(true)).toEqual(['enrich:1', 'enrich:2', 'enrich:3', 'enrich:4', 'enrich:5']);
+	});
+	it('skips a release in active backoff and one whose tracks_at is set', async () => {
+		for (const id of [1, 2, 3]) {
+			await own(1, id);
+			await setPrice(1, id, iso(-HOUR));
+		}
+		await backoff(1, 1, iso(HOUR));
+		await db.prepare('UPDATE releases SET tracks_at = ? WHERE user_id = 1 AND id = 2').bind(iso(-HOUR)).run();
+		expect(await run(true)).toEqual(['price:3']);
+	});
+	it('runs even when work_scan_after is in the future', async () => {
+		await own(1, 1);
+		await setPrice(1, 1, iso(-HOUR));
+		await db.prepare('UPDATE users SET work_scan_after = ? WHERE id = 1').bind(iso(HOUR)).run();
+		expect(await run(true)).toEqual(['price:1']);
+	});
+	it('never hands out PT tasks when withTracks is false (an old client)', async () => {
+		await own(1, 1);
+		await setPrice(1, 1, iso(-HOUR));
+		expect(await run(false)).toEqual([]);
+		expect((await nextWorkFull(db, U1, signer, 5, NOW)).tasks).toEqual([]);
+	});
+	it('does not hand out the releases of another user', async () => {
+		await own(2, 1);
+		await setPrice(2, 1, iso(-HOUR));
+		expect(await run(true)).toEqual([]);
 	});
 });
 

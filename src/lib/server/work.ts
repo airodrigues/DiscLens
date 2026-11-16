@@ -2,6 +2,7 @@
 // picks what is due and signs one /releases/{id} URL per task; the browser fetches them; applyWork validates what comes
 // back and stores it. Every query is scoped to the user. applyWork makes one db.batch(); nextWork a few (see its comment).
 import { FRESH_MS } from '../freshness';
+import { cleanTracksText } from '../tracks';
 import type { User } from '../types';
 import type { DiscogsQuery } from './discogs/sign';
 
@@ -50,6 +51,17 @@ export const P1_SQL = `SELECT r.id AS release_id,
 	 LIMIT ?3`;
 
 /**
+ * PT: held releases already enriched whose track titles were never read (an older release, or one a client without track
+ * support answered). Mirrors P1: the partial index lists exactly these rows (the WHERE repeats its condition literally),
+ * no ORDER BY, so a round reads about `limit` rows. Joins the first batch only when the client asked for tracks.
+ */
+export const PT_SQL = `SELECT r.id AS release_id FROM releases r INDEXED BY idx_releases_tracks_todo
+	 WHERE r.user_id = ?1 AND r.tracks_at IS NULL AND r.enriched_at IS NOT NULL AND NOT ${backedOff('r.id')}
+	   AND (EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND c.release_id = r.id)
+	     OR EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = r.id))
+	 LIMIT ?3`;
+
+/**
  * P2: wants whose price is missing or older than the cutoff `?4`. Skipped (constant false, no scan) while
  * `users.work_p2_after` is in the future: nextWork sets it when no want is due, to the earliest instant one can be.
  */
@@ -87,7 +99,9 @@ export interface NextWork {
 
 /**
  * Up to `limit` due tasks (none when nothing is due), each with a signed `/releases/{id}` URL in the user's currency, and
- * the instant the browser should ask again. Priorities: P1 enrich, P2 want prices, P3 never priced, P4 stale prices.
+ * the instant the browser should ask again. Priorities: P1 enrich, P2 want prices, PT track titles (only when `withTracks`),
+ * P3 never priced, P4 stale prices. PT joins the first batch (no extra round trip) and ignores `work_scan_after`; a result
+ * that carries `tracks` settles the release, which is why an old client (`withTracks` false) is never handed PT tasks.
  * Reads are bounded so a long backlog (10,000 releases = ~2,000 rounds) never re-walks what it already handed out:
  * - P1 has no sort (see P1_SQL); P2 is skipped while `work_p2_after` says no want is due, and takes one slot even when P1
  *   alone could fill the batch, so wants stay fresh during a long first enrichment;
@@ -101,7 +115,8 @@ export async function nextWork(
 	user: User,
 	signer: (path: string, query: DiscogsQuery) => Promise<string>,
 	limit = MAX_RESULTS,
-	now: Date = new Date()
+	now: Date = new Date(),
+	withTracks = false
 ): Promise<NextWork> {
 	const at = now.toISOString();
 	const wantBefore = new Date(now.getTime() - WANT_DUE_MS).toISOString();
@@ -118,10 +133,11 @@ export async function nextWork(
 		return last;
 	};
 	let nextMs = now.getTime() + MAX_IDLE_MS;
-	const [p1, p2, gate] = await db.batch<{ release_id: number; v?: string | null; copies?: number }>([
+	const [p1, p2, gate, pt] = await db.batch<{ release_id: number; v?: string | null; copies?: number }>([
 		q(P1_SQL),
 		q(P2_SQL, wantBefore),
-		db.prepare('SELECT work_p2_after AS v FROM users WHERE id = ?').bind(user.id)
+		db.prepare('SELECT work_p2_after AS v FROM users WHERE id = ?').bind(user.id),
+		...(withTracks ? [q(PT_SQL)] : [])
 	]);
 	// One slot for a want that is due and that P1 would not hand out anyway, then P1, then the rest of P2.
 	const p1Ids = new Set(p1.results.map((r) => r.release_id));
@@ -132,6 +148,7 @@ export async function nextWork(
 	}
 	take(p1.results, 'enrich');
 	take(p2.results, 'price');
+	take(pt?.results ?? [], 'price');
 	const gateAfter = gate.results[0]?.v;
 	const wantGated = !!gateAfter && gateAfter > at;
 	const wantIdle = !wantGated && p2.results.length === 0;
@@ -248,14 +265,34 @@ export async function applyWork(db: D1Database, user: User, results: WorkResult[
 		if (r.status === 200 && isRecord(r.body) && r.body.id === r.releaseId && currency && num !== null) {
 			const country = typeof r.body.country === 'string' && r.body.country ? r.body.country.slice(0, 120) : null;
 			const price = typeof r.body.lowest_price === 'number' && Number.isFinite(r.body.lowest_price) && r.body.lowest_price >= 0 ? r.body.lowest_price : null;
+			// Track titles: only a string settles them (a result without one leaves both columns alone, so the release comes back).
+			const tracks = cleanTracksText(r.body.tracks);
 			if (r.kind === 'enrich') {
 				// A known country is kept when Discogs reports none.
-				out.push(db.prepare('UPDATE releases SET country = COALESCE(?3, country), enriched_at = ?4 WHERE user_id = ?1 AND id = ?2').bind(user.id, r.releaseId, country, at));
+				out.push(
+					tracks === null
+						? db.prepare('UPDATE releases SET country = COALESCE(?3, country), enriched_at = ?4 WHERE user_id = ?1 AND id = ?2').bind(user.id, r.releaseId, country, at)
+						: db
+								.prepare('UPDATE releases SET country = COALESCE(?3, country), enriched_at = ?4, tracks_text = ?5, tracks_at = ?4 WHERE user_id = ?1 AND id = ?2')
+								.bind(user.id, r.releaseId, country, at, tracks)
+				);
+			} else if (tracks !== null) {
+				// Written only when the text is new or changed, so repeating an answer writes no row.
+				out.push(
+					db
+						.prepare('UPDATE releases SET tracks_text = ?3, tracks_at = ?4 WHERE user_id = ?1 AND id = ?2 AND (tracks_at IS NULL OR tracks_text IS NOT ?3)')
+						.bind(user.id, r.releaseId, tracks, at)
+				);
 			}
 			putPrice(r.releaseId, currency, price, num);
 			applied++;
 		} else if ((r.status === 404 || r.status === 410) && currency) {
-			out.push(db.prepare('UPDATE releases SET enriched_at = COALESCE(enriched_at, ?3) WHERE user_id = ?1 AND id = ?2').bind(user.id, r.releaseId, at));
+			// No tracklist will ever come: settle the tracks (empty) where they were still unread.
+			out.push(
+				db
+					.prepare("UPDATE releases SET enriched_at = COALESCE(enriched_at, ?3), tracks_text = COALESCE(tracks_text, ''), tracks_at = COALESCE(tracks_at, ?3) WHERE user_id = ?1 AND id = ?2")
+					.bind(user.id, r.releaseId, at)
+			);
 			putPrice(r.releaseId, currency, null, 0);
 			applied++;
 		} else if (r.status !== 0 && r.status !== 401 && r.status !== 429) {

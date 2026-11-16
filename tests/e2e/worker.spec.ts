@@ -25,7 +25,7 @@ test('the pressing map shows a progress line and fills live, without a reload', 
 	// next. The second round is held back so the half-way state stays on screen long enough to look at.
 	await asWorker(context, 44);
 	let rounds = 0;
-	await page.route('**/api/work/next', async (route) => {
+	await page.route('**/api/work/next?*', async (route) => {
 		if (++rounds === 2) await new Promise((r) => setTimeout(r, 6000));
 		await route.continue();
 	});
@@ -57,7 +57,7 @@ test('with reduced motion the loading indicator keeps updating but nothing anima
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await asWorker(context, 45);
 	let rounds = 0;
-	await page.route('**/api/work/next', async (route) => {
+	await page.route('**/api/work/next?*', async (route) => {
 		if (++rounds === 1) await new Promise((r) => setTimeout(r, 2500));
 		await route.continue();
 	});

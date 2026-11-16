@@ -29,5 +29,7 @@ export const POST: RequestHandler = async ({ locals, cookies, request, url }) =>
 	const token = row?.tokenEnc
 		? (JSON.parse(await decrypt(row.tokenEnc, env.TOKEN_ENC_KEY, 'user-token')) as { key: string; secret: string })
 		: undefined;
-	return json(await nextWork(env.DB, user, (path, query) => signUrl(denv, url.origin, path, query, token)), noStore);
+	// A client that sends ?tracks=1 reads track titles; an older cached one would never settle them, so it is not offered that work.
+	const withTracks = url.searchParams.get('tracks') === '1';
+	return json(await nextWork(env.DB, user, (path, query) => signUrl(denv, url.origin, path, query, token), undefined, undefined, withTracks), noStore);
 };
