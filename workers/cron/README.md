@@ -11,8 +11,8 @@ It never calls Discogs. Countries and prices are fetched by the browser worker w
 **Secrets: none.** No `DISCOGS_CONSUMER_KEY`, no `DISCOGS_CONSUMER_SECRET`, no `TOKEN_ENC_KEY`, and no `TICK_*` variables
 (they used to size the Discogs calls). The only binding is `DB`.
 
-Before deploying: `database_id` in `workers/cron/wrangler.jsonc` and in the main `wrangler.jsonc` are placeholders
-(`00000000-0000-0000-0000-000000000000`); replace both with the real D1 id.
+Before deploying: check that `database_id` in `workers/cron/wrangler.jsonc` and in the main `wrangler.jsonc` is the
+production D1 id (`preview_database_id` stays all zeros for the local databases).
 
 Local run: `npm run cron:dev`, then request `http://localhost:8788/__scheduled`. `cron:dev` passes
 `--persist-to .wrangler/state`, the same local state the app uses (`npm run preview`, `db:migrate:local`,

@@ -1,5 +1,7 @@
 # Discogs API probe findings
 
+> Historical (2026-11-14). The server no longer calls Discogs: since the plan `2026-11-15-discogs-pelo-navegador` the browser makes every call and the cron Worker only cleans up, so the `TICK_*` sizing below no longer applies. See AGENTS.md, "Chamadas ao Discogs pelo navegador".
+
 Probe: `scripts/discogs-probe.mjs`, run 2026-11-14 against the real API (about 12 requests, all `GET`
 except one OAuth `request_token`). Credentials come from the git-ignored `.dev.vars`; nothing secret
 is recorded here. Requests used `Authorization: Discogs key=..., secret=...` and the project `User-Agent`.
