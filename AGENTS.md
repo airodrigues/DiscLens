@@ -78,7 +78,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Painel v2 — mapa de prensagem, paleta nova, gráficos coloridos (2026-11-15)
 - [x] Conformidade com os termos da API do Discogs e SEO da página de entrada (2026-11-15; revisão final aprovada após correções)
 - [x] Selo de gênero — selo na barra lateral e no Painel, tela "Seu selo", animação de comemoração e imagens para compartilhar (2026-11-15; revisão final aprovada após correções)
-- [x] Busca por música no Garimpo (2026-11-16)
+- [x] Busca por música no Garimpo (2026-11-16; publicada no mesmo dia a pedido do dono: PR #1 incorporado, migration 0017 aplicada no remoto antes do deploy, versão do Worker 69a916e4. Falta o dono testar no celular com a conta real)
 
 ## Decisões já tomadas fora do plano
 
