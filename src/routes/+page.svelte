@@ -5,12 +5,39 @@
 	import Logo from '#lib/components/Logo.svelte';
 	import Seo from '#lib/components/Seo.svelte';
 	import { m } from '#lib/paraglide/messages.js';
+	import { resolve } from '$app/paths';
 	import { href, switchLocale } from '#lib/i18n.js';
 	import { getLocale, localizeHref, locales } from '#lib/paraglide/runtime.js';
 
 	function switchTo(event: MouseEvent, locale: (typeof locales)[number]) {
 		event.preventDefault();
 		switchLocale(locale);
+	}
+
+	let codeOpen = $state(false);
+	let code = $state('');
+	let codeBusy = $state(false);
+	let codeError = $state<string | null>(null);
+
+	async function redeem(event: SubmitEvent) {
+		event.preventDefault();
+		codeBusy = true;
+		codeError = null;
+		try {
+			const res = await fetch(resolve('/api/device/redeem'), {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ code })
+			});
+			if (res.ok) {
+				window.location.assign(href('/dashboard'));
+				return;
+			}
+			codeError = res.status === 429 ? m.landing_code_rate_limited() : res.status === 400 ? m.landing_code_invalid() : m.landing_code_error();
+		} catch {
+			codeError = m.landing_code_error();
+		}
+		codeBusy = false;
 	}
 
 	const authNotice = $derived(
@@ -55,6 +82,37 @@
 		{/if}
 		<Button variant="primary" href={href('/auth/login')}>{m.landing_login()}</Button>
 		<p class="m-0 font-mono text-[12px] leading-normal text-muted">{m.landing_readonly()}</p>
+		{#if !codeOpen}
+			<button
+				type="button"
+				data-testid="have-code"
+				onclick={() => (codeOpen = true)}
+				class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 font-sans text-[15px] text-ink underline underline-offset-4"
+				>{m.landing_have_code()}</button
+			>
+		{:else}
+			<form data-testid="code-form" onsubmit={redeem} class="flex flex-col items-start gap-3 border-t border-line pt-4">
+				<label for="device-code" class="font-mono text-[12px] text-muted">{m.landing_code_label()}</label>
+				<div class="flex flex-wrap items-center gap-3">
+					<input
+						id="device-code"
+						name="code"
+						type="text"
+						inputmode="numeric"
+						pattern={'[0-9]{6}'}
+						maxlength="6"
+						autocomplete="one-time-code"
+						required
+						bind:value={code}
+						class="min-h-12 w-[10.5rem] rounded-[2px] border border-ink bg-transparent px-3 font-mono text-[22px] tracking-[0.3em] text-ink"
+					/>
+					<Button variant="primary" type="submit" disabled={codeBusy || code.length !== 6}>{m.landing_code_submit()}</Button>
+				</div>
+				{#if codeError}
+					<p role="alert" data-testid="code-error" class="m-0 border-l-2 border-accent pl-3 text-[15px]">{codeError}</p>
+				{/if}
+			</form>
+		{/if}
 	</div>
 	<ol data-testid="landing-features" class="m-0 flex list-none flex-col border-t border-line p-0">
 		{#each features as feature, i (i)}

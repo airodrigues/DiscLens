@@ -266,6 +266,7 @@ test('logout wipes the local library and the cached pages (mock user, not seed u
 		await expect(page.getByTestId('settings-session')).toBeVisible();
 		await expect(page.locator('html')).toHaveAttribute('data-hydrated', '');
 		await page.getByTestId('settings-session').getByRole('button', { name: 'Sair' }).click();
+		await page.getByTestId('settings-session').getByRole('button', { name: 'Confirmar saída' }).click();
 		await expect(page).toHaveURL(/\/disclens\/?$/);
 
 		expect(await readLibrary(page)).toMatchObject({ count: 0, meta: null });

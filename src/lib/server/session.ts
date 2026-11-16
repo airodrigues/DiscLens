@@ -4,7 +4,8 @@ import { getUserById } from './db/users';
 
 export const SESSION_COOKIE = 'dl_session';
 export const COOKIE_PATH = '/disclens';
-const SESSION_DAYS = 30;
+export const SESSION_DAYS = 365;
+const EXTEND_BELOW_DAYS = 300;
 
 /** Shared attributes for every auth cookie. Secure cookies work on http://localhost in Chromium. */
 export function cookieOptions(maxAge: number) {
@@ -43,6 +44,12 @@ export async function readSession(db: D1Database, cookies: Cookies): Promise<Use
 	if (new Date(row.expires_at).getTime() <= Date.now()) {
 		await db.prepare('DELETE FROM sessions WHERE id = ?').bind(key).run();
 		return null;
+	}
+	// A used session slides: back to a full year once fewer than 300 days remain (one write every ~65 days at most).
+	if (new Date(row.expires_at).getTime() - Date.now() < EXTEND_BELOW_DAYS * 86400_000) {
+		const expires = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString();
+		await db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(expires, key).run();
+		cookies.set(SESSION_COOKIE, id, cookieOptions(SESSION_DAYS * 86400));
 	}
 	return getUserById(db, row.user_id);
 }

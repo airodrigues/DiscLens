@@ -70,6 +70,25 @@
 		}
 	});
 
+	let deviceCode = $state<string | null>(null);
+	let deviceBusy = $state(false);
+	let deviceFailed = $state(false);
+
+	async function generateCode() {
+		deviceBusy = true;
+		deviceFailed = false;
+		try {
+			const res = await fetch(resolve('/api/device/code'), { method: 'POST' });
+			if (!res.ok) throw new Error('code failed');
+			deviceCode = ((await res.json()) as { code: string }).code;
+		} catch {
+			deviceFailed = true;
+		}
+		deviceBusy = false;
+	}
+
+	let confirmingSignOut = $state(false);
+
 	let deleting = $state(false);
 	let deleteFailed = $state(false);
 
@@ -204,11 +223,45 @@
 		<InstallHint variant="settings" />
 	</section>
 
+	<section data-testid="settings-device" aria-labelledby="settings-device-title" class={section}>
+		<h2 id="settings-device-title" class="m-0"><MonoLabel>{m.device_title()}</MonoLabel></h2>
+		<p class="m-0 text-[15px] text-muted">{m.device_hint()}</p>
+		<div>
+			<Button
+				variant="outline"
+				type="button"
+				data-testid="device-generate"
+				disabled={deviceBusy || !mounted}
+				onclick={generateCode}>{m.device_generate()}</Button
+			>
+		</div>
+		{#if deviceCode}
+			<div class="flex flex-col gap-1" aria-live="polite">
+				<MonoLabel>{m.device_code_label()}</MonoLabel>
+				<p data-testid="device-code" class="m-0 font-mono text-[40px] leading-none font-medium tracking-[0.2em] text-ink">
+					{deviceCode}
+				</p>
+				<p class="m-0 font-mono text-[12px] text-muted">{m.device_valid()}</p>
+			</div>
+		{/if}
+		{#if deviceFailed}
+			<p role="alert" data-testid="device-error" class="m-0 text-[15px] text-accent">{m.device_error()}</p>
+		{/if}
+	</section>
+
 	<section data-testid="settings-session" aria-labelledby="settings-session-title" class={section}>
 		<h2 id="settings-session-title" class="m-0"><MonoLabel>{m.settings_session_label()}</MonoLabel></h2>
-		<form method="POST" action={href('/auth/logout')} onsubmit={signOut}>
-			<Button variant="outline" type="submit">{m.settings_sign_out()}</Button>
-		</form>
+		{#if !confirmingSignOut}
+			<div>
+				<Button variant="outline" type="button" onclick={() => (confirmingSignOut = true)}>{m.settings_sign_out()}</Button>
+			</div>
+		{:else}
+			<p data-testid="signout-confirm" class="m-0 text-[15px]">{m.signout_confirm_text()}</p>
+			<form method="POST" action={href('/auth/logout')} onsubmit={signOut} class="flex flex-wrap gap-3">
+				<Button variant="outline" type="submit">{m.signout_confirm_action()}</Button>
+				<Button variant="outline" type="button" onclick={() => (confirmingSignOut = false)}>{m.signout_cancel()}</Button>
+			</form>
+		{/if}
 	</section>
 
 	<section data-testid="settings-danger" aria-labelledby="settings-danger-title" class={section}>

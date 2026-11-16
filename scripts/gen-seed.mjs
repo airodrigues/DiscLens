@@ -115,17 +115,17 @@ function dominantGenre(ids) {
 const ids1 = Array.from({ length: 60 }, (_, i) => 1001 + i);
 const ids3 = [...ids1, ...Array.from({ length: 70 }, (_, k) => 3001 + k)];
 // Users 1 and 3 have already seen their badge reveal, so no existing flow is covered by the overlay.
-const USER_COLS = ['id', 'username', 'currency', 'locale', 'token_enc', 'created_at', 'last_sync_at', 'badge_seen_genre'];
-insert('users', USER_COLS, [1, 'demo', 'BRL', 'pt', null, raw(ago(90)), raw(agoH(1)), dominantGenre(ids1)]);
-insert('users', USER_COLS, [2, 'empty', 'USD', 'en', null, raw(ago(10)), null, null]);
-insert('users', USER_COLS, [3, 'big', 'USD', 'en', null, raw(ago(200)), raw(agoH(1)), dominantGenre(ids3)]);
-insert('users', USER_COLS, [4, 'reveal', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null]);
-insert('users', USER_COLS, [5, 'calm', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null]);
-insert('users', USER_COLS, [6, 'tiny', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null]);
+const USER_COLS = ['id', 'username', 'currency', 'locale', 'token_enc', 'created_at', 'last_sync_at', 'badge_seen_genre', 'discogs_id'];
+insert('users', USER_COLS, [1, 'demo', 'BRL', 'pt', null, raw(ago(90)), raw(agoH(1)), dominantGenre(ids1), 1]);
+insert('users', USER_COLS, [2, 'empty', 'USD', 'en', null, raw(ago(10)), null, null, 2]);
+insert('users', USER_COLS, [3, 'big', 'USD', 'en', null, raw(ago(200)), raw(agoH(1)), dominantGenre(ids3), 3]);
+insert('users', USER_COLS, [4, 'reveal', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null, 4]);
+insert('users', USER_COLS, [5, 'calm', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null, 5]);
+insert('users', USER_COLS, [6, 'tiny', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null, 6]);
 // Its last sync (2 days) and its want's price (7 h) are older than six hours: the freshness e2e uses it.
-insert('users', USER_COLS, [7, 'stale', 'USD', 'pt', null, raw(ago(30)), raw(ago(2)), null]);
-insert('users', USER_COLS, [31, 'lazy-a', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null]);
-insert('users', USER_COLS, [32, 'lazy-b', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null]);
+insert('users', USER_COLS, [7, 'stale', 'USD', 'pt', null, raw(ago(30)), raw(ago(2)), null, 7]);
+insert('users', USER_COLS, [31, 'lazy-a', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null, 31]);
+insert('users', USER_COLS, [32, 'lazy-b', 'USD', 'en', null, raw(ago(30)), raw(agoH(1)), null, 32]);
 
 // Every release row belongs to one user (Discogs data is kept per user): each user gets a row for every release it
 // holds in the collection or on the wantlist.

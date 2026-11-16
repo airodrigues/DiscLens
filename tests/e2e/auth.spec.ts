@@ -53,6 +53,7 @@ test('callback with a mismatched oauth_token redirects to landing with an error'
 test('logout returns to landing and protected pages then redirect there', async ({ page }) => {
 	await mockLogin(page);
 	await page.getByTestId('settings-session').getByRole('button', { name: 'Sair' }).click();
+	await page.getByTestId('settings-session').getByRole('button', { name: 'Confirmar saída' }).click();
 	await expect(page).toHaveURL(/\/disclens\/?$/);
 	await page.goto('/disclens/dashboard');
 	await expect(page).toHaveURL(/\/disclens\/?$/);
@@ -77,6 +78,7 @@ test('logging out while a sync step is in flight never ends at ?auth=expired', a
 	await mockLogin(page);
 	await expect.poll(() => step).toBeGreaterThan(0);
 	await page.getByTestId('settings-session').getByRole('button', { name: 'Sair' }).click();
+	await page.getByTestId('settings-session').getByRole('button', { name: 'Confirmar saída' }).click();
 	await expect(page).toHaveURL(/\/disclens\/?$/, { timeout: 10_000 });
 	await page.waitForTimeout(1000);
 	await expect(page).toHaveURL(/\/disclens\/?$/);

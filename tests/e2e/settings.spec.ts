@@ -24,10 +24,12 @@ test('profile link points to the Discogs profile of the user', async ({ page }) 
 
 test('sign out is a POST form to the logout route under the base path', async ({ page }) => {
 	await page.goto('/disclens/settings');
+	await expect(page.locator('html')).toHaveAttribute('data-hydrated', '');
+	await page.getByTestId('settings-session').getByRole('button', { name: 'Sair' }).click();
 	const form = page.getByTestId('settings-session').locator('form');
 	await expect(form).toHaveAttribute('action', /\/disclens\/auth\/logout$/);
 	await expect(form).toHaveAttribute('method', /post/i);
-	await expect(form.getByRole('button', { name: 'Sair' })).toBeVisible();
+	await expect(form.getByRole('button', { name: 'Confirmar saída' })).toBeVisible();
 });
 
 test('switching to English changes the URL and the page title', async ({ page }) => {

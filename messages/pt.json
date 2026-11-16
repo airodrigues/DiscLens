@@ -237,8 +237,7 @@
 	"attribution_data": "Dados fornecidos pelo Discogs",
 	"view_on_discogs": "Ver no Discogs",
 	"notice_discogs": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
-	"notice_discogs_translation": "Este aplicativo usa a API do Discogs, mas não é afiliado, patrocinado nem endossado pelo Discogs. ‘Discogs’ é uma marca registrada da Zink Media, LLC."
-,
+	"notice_discogs_translation": "Este aplicativo usa a API do Discogs, mas não é afiliado, patrocinado nem endossado pelo Discogs. ‘Discogs’ é uma marca registrada da Zink Media, LLC.",
 	"badge_aria": "Selo {genre}",
 	"badge_title": "Seu selo",
 	"badge_intro": "O gênero com mais discos na sua coleção do Discogs. Muda quando outro gênero passar à frente.",
@@ -260,5 +259,20 @@
 	"share_download": "Baixar imagem",
 	"share_note": "A imagem é criada no seu aparelho. Nada é enviado ao DiscLens.",
 	"share_preview_alt": "Prévia da imagem do selo",
-	"share_failed": "Não foi possível criar a imagem."
+	"share_failed": "Não foi possível criar a imagem.",
+	"device_title": "Conectar outro aparelho",
+	"device_generate": "Gerar código",
+	"device_code_label": "Código para o outro aparelho",
+	"device_valid": "Válido por 10 minutos",
+	"device_hint": "No outro aparelho, abra o DiscLens e toque em \"Tenho um código\".",
+	"device_error": "Não foi possível gerar o código. Tente de novo.",
+	"landing_have_code": "Tenho um código",
+	"landing_code_label": "Código de 6 dígitos",
+	"landing_code_submit": "Entrar",
+	"landing_code_invalid": "Código inválido ou expirado.",
+	"landing_code_rate_limited": "Muitas tentativas. Tente de novo em alguns minutos.",
+	"landing_code_error": "Não foi possível entrar. Tente de novo.",
+	"signout_confirm_text": "Seu histórico fica nesta conta; para entrar em outro aparelho, use \"Conectar outro aparelho\" antes de sair.",
+	"signout_confirm_action": "Confirmar saída",
+	"signout_cancel": "Cancelar"
 }

@@ -237,8 +237,7 @@
 	"attribution_data": "Data provided by Discogs",
 	"view_on_discogs": "View on Discogs",
 	"notice_discogs": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
-	"notice_discogs_translation": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC."
-,
+	"notice_discogs_translation": "This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.",
 	"badge_aria": "{genre} badge",
 	"badge_title": "Your badge",
 	"badge_intro": "The genre with the most records in your Discogs collection. It changes when another genre moves ahead.",
@@ -260,5 +259,20 @@
 	"share_download": "Download image",
 	"share_note": "The image is created on your device. Nothing is sent to DiscLens.",
 	"share_preview_alt": "Preview of the badge image",
-	"share_failed": "Could not create the image."
+	"share_failed": "Could not create the image.",
+	"device_title": "Connect another device",
+	"device_generate": "Generate code",
+	"device_code_label": "Code for the other device",
+	"device_valid": "Valid for 10 minutes",
+	"device_hint": "On the other device, open DiscLens and tap \"I have a code\".",
+	"device_error": "Could not generate the code. Try again.",
+	"landing_have_code": "I have a code",
+	"landing_code_label": "6-digit code",
+	"landing_code_submit": "Sign in",
+	"landing_code_invalid": "Invalid or expired code.",
+	"landing_code_rate_limited": "Too many attempts. Try again in a few minutes.",
+	"landing_code_error": "Could not sign in. Try again.",
+	"signout_confirm_text": "Your history stays with this account; to sign in on another device, use \"Connect another device\" before signing out.",
+	"signout_confirm_action": "Confirm sign out",
+	"signout_cancel": "Cancel"
 }

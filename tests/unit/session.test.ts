@@ -24,7 +24,7 @@ describe('session', () => {
 			httpOnly: true,
 			secure: true,
 			sameSite: 'lax',
-			maxAge: 30 * 86400
+			maxAge: 365 * 86400
 		});
 		expect(set.value).toMatch(/^[0-9a-f]{64}$/);
 		expect((await readSession(db, cookies))?.username).toBe('sess-user');
@@ -53,6 +53,34 @@ describe('session', () => {
 		expect(cookies.jar.has('dl_session')).toBe(false);
 		const n = await db.prepare('SELECT COUNT(*) AS n FROM sessions').first<{ n: number }>();
 		expect(n?.n).toBe(0);
+	});
+});
+
+describe('session lifetime', () => {
+	const daysLeft = async () => {
+		const row = await db.prepare('SELECT expires_at FROM sessions WHERE user_id = 500').first<{ expires_at: string }>();
+		return (new Date(row!.expires_at).getTime() - Date.now()) / 86400_000;
+	};
+	const setLeft = (days: number) =>
+		db.prepare('UPDATE sessions SET expires_at = ?').bind(new Date(Date.now() + days * 86400_000).toISOString()).run();
+
+	it('lasts 365 days', async () => {
+		await createSession(db, 500, jar());
+		expect(await daysLeft()).toBeGreaterThan(364.9);
+	});
+
+	it('extends to 365 days (row and cookie) only when fewer than 300 remain', async () => {
+		const cookies = jar();
+		await createSession(db, 500, cookies);
+		delete cookies.sets['dl_session'];
+		await setLeft(330);
+		await readSession(db, cookies);
+		expect(await daysLeft()).toBeLessThan(331);
+		expect(cookies.sets['dl_session']).toBeUndefined();
+		await setLeft(250);
+		expect((await readSession(db, cookies))?.username).toBe('sess-user');
+		expect(await daysLeft()).toBeGreaterThan(364.9);
+		expect(cookies.sets['dl_session'].opts).toMatchObject({ maxAge: 365 * 86400, path: '/disclens' });
 	});
 });
 
