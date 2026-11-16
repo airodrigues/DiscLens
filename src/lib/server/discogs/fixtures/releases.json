@@ -36,7 +36,24 @@
 		],
 		"lowest_price": 210,
 		"num_for_sale": 5,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Golden Orchestra"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Golden Orchestra"
+			}
+		]
 	},
 	"1004": {
 		"id": 1004,
@@ -75,7 +92,24 @@
 		],
 		"lowest_price": 140,
 		"num_for_sale": 2,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Electric Harbor"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Electric Harbor"
+			}
+		]
 	},
 	"2001": {
 		"id": 2001,
@@ -114,7 +148,24 @@
 		],
 		"lowest_price": 82,
 		"num_for_sale": 5,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Broken Garden (Want)"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Broken Garden (Want)"
+			}
+		]
 	},
 	"910101": {
 		"id": 910101,
@@ -153,7 +204,24 @@
 		],
 		"lowest_price": 75,
 		"num_for_sale": 4,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Neon Parade"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Neon Parade"
+			}
+		]
 	},
 	"910102": {
 		"id": 910102,
@@ -191,7 +259,24 @@
 		],
 		"lowest_price": 30,
 		"num_for_sale": 9,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Paper Season"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Paper Season"
+			}
+		]
 	},
 	"910201": {
 		"id": 910201,
@@ -229,7 +314,24 @@
 		],
 		"lowest_price": 45,
 		"num_for_sale": 7,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Golden Orchestra"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Golden Orchestra"
+			}
+		]
 	},
 	"910202": {
 		"id": 910202,
@@ -268,7 +370,24 @@
 		],
 		"lowest_price": 120,
 		"num_for_sale": 2,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Golden Orchestra Live"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Golden Orchestra Live"
+			}
+		]
 	},
 	"910203": {
 		"id": 910203,
@@ -307,7 +426,24 @@
 		],
 		"lowest_price": 390,
 		"num_for_sale": 1,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Golden Orchestra"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Golden Orchestra"
+			}
+		]
 	},
 	"910301": {
 		"id": 910301,
@@ -346,7 +482,24 @@
 		],
 		"lowest_price": 95,
 		"num_for_sale": 3,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Electric Harbor"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Electric Harbor"
+			}
+		]
 	},
 	"910302": {
 		"id": 910302,
@@ -384,7 +537,24 @@
 		],
 		"lowest_price": 25,
 		"num_for_sale": 6,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Electric Harbor"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Electric Harbor"
+			}
+		]
 	},
 	"910401": {
 		"id": 910401,
@@ -423,7 +593,24 @@
 		],
 		"lowest_price": null,
 		"num_for_sale": 0,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Paper Letters"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Paper Letters"
+			}
+		]
 	},
 	"910501": {
 		"id": 910501,
@@ -462,7 +649,24 @@
 		],
 		"lowest_price": 1234.5,
 		"num_for_sale": 1,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Rare Pressing"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Rare Pressing"
+			}
+		]
 	},
 	"910601": {
 		"id": 910601,
@@ -501,7 +705,24 @@
 		],
 		"lowest_price": 60,
 		"num_for_sale": 3,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Distant Horizon"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Distant Horizon"
+			}
+		]
 	},
 	"910701": {
 		"id": 910701,
@@ -540,6 +761,23 @@
 		],
 		"lowest_price": 12345,
 		"num_for_sale": 1,
-		"blocked_from_sale": false
+		"blocked_from_sale": false,
+		"tracklist": [
+			{
+				"type_": "track",
+				"position": "A1",
+				"title": "Side One Grail Pressing"
+			},
+			{
+				"type_": "heading",
+				"position": "",
+				"title": "Side B"
+			},
+			{
+				"type_": "track",
+				"position": "B1",
+				"title": "Side Two Grail Pressing"
+			}
+		]
 	}
 }

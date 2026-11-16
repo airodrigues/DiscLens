@@ -99,7 +99,11 @@ function generatedRelease(id: number) {
 		title: `Mock release ${id}`,
 		country: MOCK_COUNTRIES[id % MOCK_COUNTRIES.length],
 		lowest_price: ((id * 37) % 9000) / 10 + 5,
-		num_for_sale: id % 17
+		num_for_sale: id % 17,
+		tracklist: [
+			{ type_: 'track', position: 'A', title: `Track ${id} A` },
+			{ type_: 'track', position: 'B', title: `Track ${id} B` }
+		]
 	};
 }
 

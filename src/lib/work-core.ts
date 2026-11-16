@@ -3,6 +3,7 @@
 // at most 50 calls per rolling minute, and reports the answers back.
 
 import type { CountryEvent } from './country-progress';
+import { tracksText } from './tracks';
 
 export interface WorkerTask {
 	kind: 'enrich' | 'price';
@@ -72,7 +73,7 @@ const WINDOW_MS = 60_000;
 export function slimBody(body: unknown): unknown {
 	if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
 	const b = body as Record<string, unknown>;
-	return { id: b.id, country: b.country, lowest_price: b.lowest_price, num_for_sale: b.num_for_sale };
+	return { id: b.id, country: b.country, lowest_price: b.lowest_price, num_for_sale: b.num_for_sale, tracks: tracksText(b.tracklist) };
 }
 
 /**

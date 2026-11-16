@@ -61,8 +61,8 @@ describe('createWorker', () => {
 		expect(s.urls).toEqual(['https://x/1', 'https://x/2']);
 		expect(s.dones).toHaveLength(1);
 		expect(s.dones[0]).toEqual([
-			{ kind: 'price', releaseId: 1, status: 200, body: { id: 1 }, currency: 'BRL' },
-			{ kind: 'price', releaseId: 2, status: 200, body: { id: 2 }, currency: 'BRL' }
+			{ kind: 'price', releaseId: 1, status: 200, body: { id: 1, tracks: '' }, currency: 'BRL' },
+			{ kind: 'price', releaseId: 2, status: 200, body: { id: 2, tracks: '' }, currency: 'BRL' }
 		]);
 		expect(s.state().applied).toBe(1);
 	});
@@ -87,7 +87,7 @@ describe('createWorker', () => {
 		// task 1 ok, task 2 failed (3 never fetched); the server hands 2 out first again, but it is skipped: only 3 is fetched, no sooner than 60 s later.
 		expect(s.urls).toEqual(['https://x/1', 'https://x/2', 'https://x/3']);
 		expect(s.fetches[2] - s.fetches[1]).toBeGreaterThanOrEqual(60_000);
-		expect(s.dones[0]).toEqual([{ kind: 'price', releaseId: 1, status: 200, body: { id: 1 }, currency: 'BRL' }]);
+		expect(s.dones[0]).toEqual([{ kind: 'price', releaseId: 1, status: 200, body: { id: 1, tracks: '' }, currency: 'BRL' }]);
 	});
 	it('a batch of nothing but skipped releases waits 60 s instead of spinning', async () => {
 		let n = 0;
@@ -266,10 +266,17 @@ describe('createQuietGate', () => {
 describe('slimBody', () => {
 	it('keeps only the fields the server stores, and nulls anything that is not an object', () => {
 		const big = { id: 7, country: 'Brazil', lowest_price: 3.5, num_for_sale: 2, tracklist: new Array(500).fill('x'), notes: 'y'.repeat(50_000) };
-		expect(slimBody(big)).toEqual({ id: 7, country: 'Brazil', lowest_price: 3.5, num_for_sale: 2 });
-		expect(Object.keys(slimBody(big) as object).sort()).toEqual(['country', 'id', 'lowest_price', 'num_for_sale']);
+		expect(slimBody(big)).toEqual({ id: 7, country: 'Brazil', lowest_price: 3.5, num_for_sale: 2, tracks: '' });
+		expect(Object.keys(slimBody(big) as object).sort()).toEqual(['country', 'id', 'lowest_price', 'num_for_sale', 'tracks']);
 		expect(slimBody('html')).toBeNull();
 		expect(slimBody(null)).toBeNull();
 		expect(slimBody([1])).toBeNull();
+	});
+	it('always carries tracks as a string, never the tracklist', () => {
+		const withList = slimBody({ id: 1, tracklist: [{ type_: 'track', title: 'Águas' }] }) as Record<string, unknown>;
+		expect(withList.tracks).toBe('aguas');
+		expect('tracklist' in withList).toBe(false);
+		expect((slimBody({ id: 1 }) as Record<string, unknown>).tracks).toBe('');
+		expect((slimBody({ id: 1, tracklist: 'x' }) as Record<string, unknown>).tracks).toBe('');
 	});
 });

@@ -100,7 +100,7 @@ let lastDoneAt = Date.now();
 
 const worker = createWorker({
 	next: async () => {
-		const res = await fetch(resolve('/api/work/next'), { method: 'POST' });
+		const res = await fetch(resolve('/api/work/next') + '?tracks=1', { method: 'POST' });
 		if (res.status === 401) {
 			window.location.assign(`${href('/')}?auth=expired`);
 			return { tasks: [] };
