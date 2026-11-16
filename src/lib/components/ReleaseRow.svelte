@@ -7,6 +7,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import type { MatchStatus } from '#lib/match.js';
 	import type { ReleaseSummary } from '#lib/types.js';
+	import CoverMark from './CoverMark.svelte';
 	import CoverThumb from './CoverThumb.svelte';
 	import StatusBanner from './StatusBanner.svelte';
 
@@ -18,7 +19,8 @@
 		currency = 'USD',
 		badge,
 		tag,
-		discogsLink = true
+		discogsLink = true,
+		coverMark = false
 	}: {
 		release: ReleaseSummary;
 		/** undefined hides the price column; null shows a dash (not looked up yet). */
@@ -32,6 +34,8 @@
 		tag?: string;
 		/** False where the whole row is already a button (a link inside it would be invalid). */
 		discogsLink?: boolean;
+		/** Overlays a check (have) or heart (want) seal on the cover when `badge` is set; the text tag stays. */
+		coverMark?: boolean;
 	} = $props();
 
 	const meta = $derived(
@@ -46,7 +50,14 @@
 <div
 	class="grid min-h-[76px] grid-cols-[52px_minmax(0,1fr)_auto_auto] items-center gap-x-3.5 border-b border-line py-3 sm:gap-x-4"
 >
-	<CoverThumb src={release.thumb} size={52} seed={release.id} />
+	{#if coverMark && badge && badge !== 'none'}
+		<div class="relative size-[52px]">
+			<CoverThumb src={release.thumb} size={52} seed={release.id} />
+			<CoverMark status={badge} />
+		</div>
+	{:else}
+		<CoverThumb src={release.thumb} size={52} seed={release.id} />
+	{/if}
 	<div class="min-w-0">
 		<div class="line-clamp-2 text-[16px] leading-[1.25] font-semibold [overflow-wrap:anywhere]">
 			{release.title}

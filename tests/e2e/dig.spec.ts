@@ -28,7 +28,7 @@ test('idle screen: hint, 52px search field and camera button, no horizontal scro
 	await open(page);
 	await expect(page.getByRole('heading', { level: 1, name: 'Garimpo' })).toBeVisible();
 	await expect(page.getByTestId('dig-hint')).toHaveText(
-		'Busque um disco ou leia o código de barras para saber se você já tem.'
+		'Busque um disco, uma música ou leia o código de barras para saber se você já tem.'
 	);
 	const field = await page.getByTestId('dig-input').locator('xpath=ancestor::label').boundingBox();
 	const camera = await page.getByRole('button', { name: 'Ler código de barras com a câmera' }).boundingBox();

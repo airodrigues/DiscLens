@@ -135,13 +135,27 @@ const holdings = new Map([
 	[7, [2101]],
 	...Object.entries(badgeSets).map(([u, b]) => [Number(u), b.genres.map((_, k) => b.base + k)])
 ]);
+// Stored track titles (song search). User 1 has read every release; releases 1001 and 2001 carry "Lua de Março".
+// User 3 is half read (even positions) and half not yet (tracks_at NULL); none of its releases has that song.
+// Other users keep both columns NULL.
+const SONGS = ['Estrada Azul', 'Casa de Vidro', 'Tarde em Copacabana', 'Chuva de Verao', 'Samba do Mar', 'Noite Clara', 'Rio de Janeiro', 'Cancao da Serra'];
+const trackTitles = (userId, id, n) => {
+	const own = [SONGS[n % SONGS.length], SONGS[(n * 3 + 1) % SONGS.length], normalizeText(`Faixa ${n + 1}`)];
+	if (userId === 1 && (id === 1001 || id === 2001)) own.splice(1, 0, normalizeText('Lua de Março'));
+	// Titles are joined with SQL char(10) so the generated file keeps one statement per line.
+	return raw(own.map((t) => q(normalizeText(t))).join('||char(10)||'));
+};
+const trackAt = raw("strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 days')");
 for (const [userId, ids] of holdings)
-	for (const id of ids) {
+	for (const [n, id] of ids.entries()) {
 		const r = byId.get(id);
-		insert('releases', ['user_id', 'id', 'master_id', 'title', 'artist', 'year', 'country', 'format', 'format_text', 'genres', 'styles', 'label', 'thumb', 'enriched_at', 'search_text'], [
+		const read = userId === 1 || (userId === 3 && n % 2 === 0);
+		insert('releases', ['user_id', 'id', 'master_id', 'title', 'artist', 'year', 'country', 'format', 'format_text', 'genres', 'styles', 'label', 'thumb', 'enriched_at', 'search_text', 'tracks_text', 'tracks_at'], [
 		userId, r.id, r.masterId, r.title, r.artist, r.year, r.country, r.format, FORMAT_TEXT[r.format],
 		JSON.stringify(r.genres), JSON.stringify(r.styles), r.label, r.thumb, raw(ago(5)),
-		normalizeText(`${r.title} ${r.artist}`)
+		normalizeText(`${r.title} ${r.artist}`),
+		read ? trackTitles(userId, id, n) : null,
+		read ? trackAt : null
 	]);
 	}
 

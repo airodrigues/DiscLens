@@ -10,8 +10,9 @@
 		release,
 		badge,
 		onselect,
-		testid
-	}: { release: ReleaseSummary; badge?: MatchStatus; onselect: () => void; testid?: string } = $props();
+		testid,
+		coverMark = false
+	}: { release: ReleaseSummary; badge?: MatchStatus; onselect: () => void; testid?: string; coverMark?: boolean } = $props();
 </script>
 
 <!-- The row is a button; the Discogs link is its sibling, never nested inside it. -->
@@ -21,7 +22,7 @@
 		onclick={onselect}
 		class="block w-full min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
 	>
-		<ReleaseRow {release} {badge} discogsLink={false} />
+		<ReleaseRow {release} {badge} {coverMark} discogsLink={false} />
 	</button>
 	<a
 		href={releaseUrl(release.id)}

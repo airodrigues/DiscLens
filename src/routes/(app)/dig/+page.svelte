@@ -2,19 +2,20 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ScanBarcode, Search } from 'lucide-svelte';
+	import { ArrowLeft, Music, ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
 	import { FRESH_MS, isFresh } from '#lib/freshness.js';
 	import { formatPrice, mainPriceFontSize } from '#lib/format.js';
-	import { GarimpoError, releaseDetail, searchDiscogs } from '#lib/garimpo-client.js';
+	import { GarimpoError, libraryTracks, releaseDetail, searchDiscogs, searchTracks } from '#lib/garimpo-client.js';
 	import { href } from '#lib/i18n.js';
 	import { loadLibrary, searchLocal } from '#lib/offline/library.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import type { ReleaseDetail, ReleaseWithStatus } from '#lib/types.js';
+	import { foldByMaster } from '#lib/track-results.js';
+	import type { ReleaseDetail, ReleaseWithStatus, TrackLibraryAnswer } from '#lib/types.js';
 	import BarcodeScanner from '#lib/components/BarcodeScanner.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import DiscogsAttribution from '#lib/components/DiscogsAttribution.svelte';
-	import { releaseUrl } from '#lib/discogs-links.js';
+	import { releaseUrl, trackSearchUrl } from '#lib/discogs-links.js';
 	import CoverThumb from '#lib/components/CoverThumb.svelte';
 	import InstallHint from '#lib/components/InstallHint.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
@@ -23,6 +24,8 @@
 	import StatusBanner from '#lib/components/StatusBanner.svelte';
 
 	const DEBOUNCE_MS = 350;
+	// Discogs search pages go up to 20 (1,000 pressings); the server-side signing rule enforces the same limit.
+	const MAX_TRACK_PAGES = 20;
 	const MONO_LABEL = 'font-mono text-[12px] font-normal tracking-[0.08em] text-muted uppercase';
 
 	const PRICE_SIZE = { 32: 'text-[32px]', 26: 'text-[26px]', 22: 'text-[22px]' } as const;
@@ -48,8 +51,28 @@
 	let cameraButton = $state<HTMLButtonElement>();
 	let input = $state<HTMLInputElement>();
 
+	// Song search. The two sections load independently: "In your collection" (our server) and "On Discogs" (the browser).
+	type Mode = 'title' | 'track';
+	type Load = 'loading' | 'ready' | 'error';
+	let mode = $state<Mode>('title');
+	let trackQuery = $state('');
+	let trackInput = $state<HTMLInputElement>();
+	let trackTerm = $state('');
+	let trackOffline = $state(false);
+	let local = $state<TrackLibraryAnswer | null>(null);
+	let localLoad = $state<Load>('loading');
+	let discRows = $state<ReleaseWithStatus[]>([]);
+	let discLoad = $state<Load>('loading');
+	let discCode = $state('');
+	let discItems = $state(0);
+	let discPages = $state(0);
+	let discPage = $state(1);
+	let moreLoading = $state(false);
+	let moreFailed = $state(false);
+
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let searchAbort: AbortController | undefined;
+	let moreAbort: AbortController | undefined;
 	let detailAbort: AbortController | undefined;
 	// Bumped on every request so a slow, stale response never overwrites a newer one.
 	let searchSeq = 0;
@@ -64,27 +87,32 @@
 	);
 	const others = $derived(results.filter((r) => r.id !== selectedId));
 	const localMain = $derived(offline ? (results.find((r) => r.id === selectedId) ?? null) : null);
-	const errorText = $derived(
-		errorCode === 'rate_limited'
+	const errorMessage = (code: string) =>
+		code === 'rate_limited'
 			? m.dig_error_rate_limited()
-			: errorCode === 'discogs_unavailable'
+			: code === 'discogs_unavailable'
 				? m.dig_error_unavailable()
-				: errorCode === 'not_allowed'
+				: code === 'not_allowed'
 					? m.dig_error_not_allowed()
-					: m.dig_error_generic()
-	);
+					: m.dig_error_generic();
+	const errorText = $derived(errorMessage(errorCode));
+	const canLoadMore = $derived(discPage < Math.min(discPages, MAX_TRACK_PAGES));
 
 	// Text typed before hydration finished (the field is usable as soon as the HTML arrives) has no handler yet.
 	onMount(() => {
 		if (input && input.value.trim().length >= 2) {
 			query = input.value;
 			onInput();
+		} else if (trackInput && trackInput.value.trim().length >= 2) {
+			trackQuery = trackInput.value;
+			onTrackInput();
 		}
 	});
 
 	onDestroy(() => {
 		clearTimeout(timer);
 		searchAbort?.abort();
+		moreAbort?.abort();
 		detailAbort?.abort();
 	});
 
@@ -162,6 +190,7 @@
 		detailSeq++;
 		const abort = (searchAbort = new AbortController());
 		const seq = ++searchSeq;
+		clearTrack();
 		phase = 'loading';
 		detail = null;
 		detailLoading = false;
@@ -230,6 +259,7 @@
 		detailAbort?.abort();
 		searchSeq++;
 		detailSeq++;
+		clearTrack();
 		phase = 'idle';
 		results = [];
 		selectedId = null;
@@ -241,6 +271,11 @@
 
 	function onInput() {
 		clearTimeout(timer);
+		// One field at a time: typing here empties the song field and drops its search.
+		if (trackQuery) {
+			trackQuery = '';
+			reset();
+		}
 		const term = query.trim();
 		if (term.length < 2) return reset();
 		timer = setTimeout(() => void runSearch(term), DEBOUNCE_MS);
@@ -251,6 +286,159 @@
 		const term = query.trim();
 		if (term.length < 2) return reset();
 		void runSearch(term);
+	}
+
+	/** Back to the title/barcode screen: the song state is dropped and its requests cancelled. */
+	function clearTrack() {
+		moreAbort?.abort();
+		mode = 'title';
+		trackTerm = '';
+		trackOffline = false;
+		local = null;
+		discRows = [];
+		discItems = discPages = 0;
+		discPage = 1;
+		moreLoading = moreFailed = false;
+	}
+
+	async function runTrackSearch(text: string) {
+		clearTimeout(timer);
+		const term = text.trim();
+		lastSearch = term;
+		searchAbort?.abort();
+		moreAbort?.abort();
+		detailAbort?.abort();
+		detailSeq++;
+		const abort = (searchAbort = new AbortController());
+		const seq = ++searchSeq;
+		mode = 'track';
+		phase = 'idle';
+		errorCode = '';
+		results = [];
+		selectedId = null;
+		detail = null;
+		detailLoading = false;
+		detailFailed = false;
+		trackTerm = term;
+		trackOffline = false;
+		local = null;
+		discRows = [];
+		discItems = discPages = 0;
+		discPage = 1;
+		moreLoading = moreFailed = false;
+		void loadLocal(term, seq, abort);
+		void loadDisc(term, seq, abort);
+	}
+
+	/** A song-search failure: back to the landing page, "offline" for the whole screen, or an error in one section only. */
+	function trackFailure(err: unknown): string | null {
+		const code = err instanceof GarimpoError ? err.code : 'unknown';
+		if (code === 'unauthorized') {
+			expired();
+			return null;
+		}
+		if (code === 'offline') {
+			trackOffline = true;
+			return null;
+		}
+		if (code === 'reconnect_needed') reconnect();
+		return code;
+	}
+
+	async function loadLocal(term: string, seq: number, abort: AbortController) {
+		localLoad = 'loading';
+		try {
+			const body = await libraryTracks(term, abort.signal);
+			if (seq !== searchSeq) return;
+			local = body;
+			localLoad = 'ready';
+		} catch (err) {
+			if (seq !== searchSeq || abort.signal.aborted) return;
+			if (trackFailure(err) !== null) localLoad = 'error';
+		}
+	}
+
+	async function loadDisc(term: string, seq: number, abort: AbortController) {
+		discLoad = 'loading';
+		try {
+			const body = await searchTracks(term, 1, abort.signal);
+			if (seq !== searchSeq) return;
+			discRows = foldByMaster([], body.results);
+			discItems = body.items;
+			discPages = body.pages;
+			discPage = 1;
+			discLoad = 'ready';
+		} catch (err) {
+			if (seq !== searchSeq || abort.signal.aborted) return;
+			const code = trackFailure(err);
+			if (code !== null) {
+				discCode = code;
+				discLoad = 'error';
+			}
+		}
+	}
+
+	async function loadMore() {
+		if (moreLoading || !canLoadMore) return;
+		moreAbort?.abort();
+		const abort = (moreAbort = new AbortController());
+		const seq = searchSeq;
+		const next = discPage + 1;
+		moreLoading = true;
+		moreFailed = false;
+		try {
+			const body = await searchTracks(trackTerm, next, abort.signal);
+			if (seq !== searchSeq) return;
+			discRows = foldByMaster(discRows, body.results);
+			discPage = next;
+		} catch (err) {
+			if (seq !== searchSeq || abort.signal.aborted) return;
+			const code = trackFailure(err);
+			if (code !== null) {
+				discCode = code;
+				moreFailed = true;
+			}
+		} finally {
+			if (seq === searchSeq && moreAbort === abort) moreLoading = false;
+		}
+	}
+
+	function retryTrack(part: 'local' | 'disc') {
+		if (!searchAbort) return;
+		if (part === 'local') void loadLocal(trackTerm, searchSeq, searchAbort);
+		else void loadDisc(trackTerm, searchSeq, searchAbort);
+	}
+
+	function onTrackInput() {
+		clearTimeout(timer);
+		// One field at a time: typing here empties the title field and drops its search.
+		if (query) {
+			query = '';
+			reset();
+		}
+		const term = trackQuery.trim();
+		if (term.length < 2) return reset();
+		timer = setTimeout(() => void runTrackSearch(term), DEBOUNCE_MS);
+	}
+
+	function onTrackSubmit(event: SubmitEvent) {
+		event.preventDefault();
+		const term = trackQuery.trim();
+		if (term.length < 2) return reset();
+		void runTrackSearch(term);
+	}
+
+	/** From a detail opened over the song lists back to the lists (kept in memory: no new Discogs call). */
+	function backToTrackResults() {
+		detailAbort?.abort();
+		detailSeq++;
+		selectedId = null;
+		detail = null;
+		detailAt = null;
+		detailLoading = false;
+		detailFailed = false;
+		if (phase === 'error') phase = 'idle';
+		window.scrollTo({ top: 0 });
 	}
 
 	function retry() {
@@ -267,6 +455,7 @@
 	function onScanned(code: string) {
 		scanning = false;
 		query = code;
+		trackQuery = '';
 		void runSearch(code);
 		void tick().then(() => cameraButton?.focus());
 	}
@@ -283,6 +472,215 @@
 </script>
 
 <svelte:head><title>{m.page_dig()} · DiscLens</title></svelte:head>
+
+{#snippet mainResult()}
+	<section data-testid="main-result" aria-label={m.dig_main_result()} class="flex flex-col gap-4">
+		{#if detail}
+			{#if detail.status !== 'none'}
+				<div data-testid="main-banner"><StatusBanner status={detail.status} /></div>
+			{/if}
+			<div class="flex gap-4">
+				<CoverThumb src={detail.release.thumb} size={112} seed={detail.release.id} />
+				<div class="flex min-w-0 flex-col gap-1">
+					<div class="text-[20px] leading-[1.15] font-extrabold tracking-[-0.01em] [overflow-wrap:anywhere]">
+						{detail.release.title}
+					</div>
+					{#if detail.release.artist}
+						<div class="text-[15px] [overflow-wrap:anywhere]">{detail.release.artist}</div>
+					{/if}
+					<div class="mt-1 font-mono text-[12px] leading-normal text-muted [overflow-wrap:anywhere]">
+						{metaLine(detail.release)}
+						{#if detail.release.label}<br />{detail.release.label}{/if}
+					</div>
+				</div>
+			</div>
+			<div class="grid grid-cols-2 gap-4 border-t border-ink border-b-line py-3.5 border-b">
+				<div class="min-w-0">
+					<div class={MONO_LABEL}>{m.dig_lowest_price()}</div>
+					{#if detailStale}
+						<div data-testid="price-updating" class="mt-2 text-[14px] text-muted">{m.fresh_updating()}</div>
+					{:else}
+						<div
+							data-testid="main-price"
+							class="mt-1 font-extrabold tracking-[-0.02em] whitespace-nowrap tabular-nums {PRICE_SIZE[mainPriceFontSize(mainPrice)]}"
+						>
+							{mainPrice}
+						</div>
+					{/if}
+				</div>
+				<div class="min-w-0">
+					<div class={MONO_LABEL}>{m.dig_for_sale()}</div>
+					{#if detailStale}
+						<div class="mt-2 text-[14px] text-muted" aria-hidden="true">—</div>
+					{:else}
+						<div data-testid="main-for-sale" class="mt-1 text-[32px] font-extrabold tracking-[-0.02em]">
+							{detail.numForSale}
+						</div>
+					{/if}
+				</div>
+			</div>
+			<DiscogsAttribution href={releaseUrl(detail.release.id)} class="-mt-2 self-start" />
+			{#if detail.otherVersions.length > 0}
+				<section>
+					<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_other_editions()}</h2>
+					<ul data-testid="other-versions" class="m-0 flex list-none flex-col p-0">
+						{#each detail.otherVersions as v (v.id)}
+							<SecondaryRow
+								release={v}
+								badge={v.status === 'have' || v.status === 'want' ? v.status : undefined}
+								onselect={() => select(v.id)}
+							/>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+		{:else if detailFailed && detailCode === 'reconnect_needed'}
+			<ReconnectNotice testid="dig-reconnect" />
+		{:else if detailFailed}
+			<div data-testid="dig-release-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
+				<p class="m-0 text-[15px]">
+					{detailCode === 'rate_limited'
+						? m.dig_error_rate_limited()
+						: detailCode === 'not_allowed'
+							? m.dig_error_not_allowed()
+							: m.dig_release_error()}
+				</p>
+				<Button variant="outline" onclick={() => selectedId !== null && loadDetail(selectedId)}>
+					{m.dig_retry()}
+				</Button>
+			</div>
+		{:else}
+			<div data-testid="main-loading" aria-hidden="true" class="flex animate-pulse flex-col gap-4 motion-reduce:animate-none">
+				<div class="h-[46px] bg-line"></div>
+				<div class="flex gap-4">
+					<div class="h-[112px] w-[112px] shrink-0 bg-line"></div>
+					<div class="flex flex-1 flex-col gap-2.5 pt-1">
+						<div class="h-5 w-4/5 bg-line"></div>
+						<div class="h-4 w-3/5 bg-line"></div>
+						<div class="h-3 w-2/5 bg-line"></div>
+					</div>
+				</div>
+				<div class="h-[88px] border-t border-line bg-line/40"></div>
+			</div>
+		{/if}
+	</section>
+{/snippet}
+
+{#snippet trackView()}
+	{#if selectedId !== null}
+		<button
+			type="button"
+			onclick={backToTrackResults}
+			data-testid="track-back"
+			class="inline-flex min-h-11 cursor-pointer items-center gap-2 self-start border-0 bg-transparent p-0 font-sans text-[14px] font-semibold text-ink underline-offset-4 hover:underline"
+		>
+			<ArrowLeft size={18} aria-hidden="true" />
+			{m.dig_track_back()}
+		</button>
+		{#if phase === 'error' && errorCode === 'no_token'}
+			<div data-testid="dig-no-token">
+				<EmptyState
+					title={m.dig_none_title()}
+					body={m.dig_no_token()}
+					actionHref={href('/auth/login')}
+					actionLabel={m.dig_no_token_action()}
+				/>
+			</div>
+		{:else}
+			{@render mainResult()}
+		{/if}
+	{:else if trackOffline}
+		<div
+			data-testid="dig-track-offline"
+			role="status"
+			class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-y border-line py-3"
+		>
+			<p class="m-0 min-w-0 flex-1 basis-56 text-[14px]">{m.dig_track_offline()}</p>
+			<Button variant="outline" onclick={() => void runTrackSearch(trackTerm)}>{m.dig_retry()}</Button>
+		</div>
+	{:else}
+		{#if localLoad === 'loading'}
+			<div data-testid="track-local-loading" aria-hidden="true" class="h-[76px] animate-pulse border-t border-line bg-line/40 motion-reduce:animate-none"></div>
+		{:else if localLoad === 'error'}
+			<section data-testid="track-local" aria-label={m.dig_track_library()}>
+				<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_track_library()}</h2>
+				<div role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
+					<p class="m-0 text-[15px]">{m.dig_error_generic()}</p>
+					<Button variant="outline" onclick={() => retryTrack('local')}>{m.dig_retry()}</Button>
+				</div>
+			</section>
+		{:else if local && local.total > 0}
+			<section data-testid="track-local" aria-label={m.dig_track_library()}>
+				<h2 class="m-0 mb-1 {MONO_LABEL} [overflow-wrap:anywhere]">{m.dig_track_library()} · “{trackTerm}”</h2>
+				{#if local.results.length > 0}
+					<ul class="m-0 flex list-none flex-col border-t border-line p-0">
+						{#each local.results as r (r.id)}
+							<SecondaryRow testid="track-local-item" release={r} badge={r.status} coverMark onselect={() => select(r.id)} />
+						{/each}
+					</ul>
+				{:else}
+					<p data-testid="track-local-none" class="m-0 border-t border-line py-3.5 text-[15px]">{m.dig_track_library_none()}</p>
+				{/if}
+				{#if local.read < local.total}
+					<p data-testid="track-reading" class="m-0 py-2 font-mono text-[12px] text-muted">
+						{m.dig_track_reading({ read: local.read, total: local.total })}
+					</p>
+				{/if}
+			</section>
+		{/if}
+
+		<section data-testid="track-discogs" aria-label={m.dig_track_discogs()} class="flex flex-col gap-3">
+			<h2 class="m-0 {MONO_LABEL}">
+				{m.dig_track_discogs()}{#if discLoad === 'ready' && discItems > 0} · {m.dig_track_count({ count: discItems })}{/if}
+			</h2>
+			{#if discLoad === 'loading'}
+				<div data-testid="track-discogs-loading" aria-hidden="true" class="flex animate-pulse flex-col gap-px border-t border-line motion-reduce:animate-none">
+					<div class="h-[76px] bg-line/40"></div>
+					<div class="h-[76px] bg-line/40"></div>
+					<div class="h-[76px] bg-line/40"></div>
+				</div>
+			{:else if discLoad === 'error'}
+				{#if discCode === 'no_token'}
+					<div data-testid="dig-no-token">
+						<EmptyState
+							title={m.dig_none_title()}
+							body={m.dig_no_token()}
+							actionHref={href('/auth/login')}
+							actionLabel={m.dig_no_token_action()}
+						/>
+					</div>
+				{:else if discCode === 'reconnect_needed'}
+					<ReconnectNotice testid="dig-reconnect" />
+				{:else}
+					<div data-testid="dig-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
+						<p class="m-0 text-[15px]">{errorMessage(discCode)}</p>
+						<Button variant="outline" onclick={() => retryTrack('disc')}>{m.dig_retry()}</Button>
+					</div>
+				{/if}
+			{:else if discRows.length === 0}
+				<div data-testid="dig-none">
+					<EmptyState title={m.dig_none_title()} body={m.dig_none_body()} />
+				</div>
+			{:else}
+				<ul class="m-0 flex list-none flex-col border-t border-line p-0">
+					{#each discRows as r (r.id)}
+						<SecondaryRow testid="track-discogs-item" release={r} badge={r.status} coverMark onselect={() => select(r.id)} />
+					{/each}
+				</ul>
+				{#if moreFailed}
+					<p data-testid="track-more-error" role="alert" class="m-0 text-[15px]">{errorMessage(discCode)}</p>
+				{/if}
+				{#if canLoadMore}
+					<div>
+						<Button variant="outline" disabled={moreLoading} onclick={loadMore}>{m.dig_track_more()}</Button>
+					</div>
+				{/if}
+				<DiscogsAttribution href={trackSearchUrl(trackTerm)} class="self-start" />
+			{/if}
+		</section>
+	{/if}
+{/snippet}
+
 
 <div class="flex w-full max-w-[560px] flex-col gap-4">
 	<header class="flex flex-col gap-3.5">
@@ -321,13 +719,38 @@
 				<ScanBarcode size={24} strokeWidth={2} aria-hidden="true" />
 			</button>
 		</form>
+		<form onsubmit={onTrackSubmit}>
+			<label
+				class="box-border flex h-[52px] w-full items-center gap-2.5 rounded-[2px] border border-ink px-3.5 focus-within:border-accent"
+			>
+				<Music size={20} strokeWidth={2} aria-hidden="true" class="shrink-0" />
+				<span class="sr-only">{m.dig_track_label()}</span>
+				<input
+					type="search"
+					bind:this={trackInput}
+					bind:value={trackQuery}
+					oninput={onTrackInput}
+					placeholder={m.dig_track_placeholder()}
+					inputmode="search"
+					enterkeyhint="search"
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					maxlength="100"
+					data-testid="dig-track-input"
+					class="min-w-0 flex-1 border-0 bg-transparent font-sans text-[16px] font-medium text-ink placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+				/>
+			</label>
+		</form>
 	</header>
 
 	<p class="sr-only" role="status">
-		{#if phase === 'loading'}{m.dig_loading()}{/if}
+		{#if phase === 'loading' || (mode === 'track' && !trackOffline && (localLoad === 'loading' || discLoad === 'loading'))}{m.dig_loading()}{/if}
 	</p>
 
-	{#if phase === 'idle'}
+	{#if mode === 'track'}
+		{@render trackView()}
+	{:else if phase === 'idle'}
 		<p data-testid="dig-hint" class="m-0 max-w-prose text-[15px] text-muted">{m.dig_hint()}</p>
 	{:else if phase === 'loading'}
 		<div data-testid="dig-loading" aria-hidden="true" class="flex animate-pulse flex-col gap-4 motion-reduce:animate-none">
@@ -417,96 +840,7 @@
 			{/if}
 		{/if}
 	{:else}
-		<section data-testid="main-result" aria-label={m.dig_main_result()} class="flex flex-col gap-4">
-			{#if detail}
-				{#if detail.status !== 'none'}
-					<div data-testid="main-banner"><StatusBanner status={detail.status} /></div>
-				{/if}
-				<div class="flex gap-4">
-					<CoverThumb src={detail.release.thumb} size={112} seed={detail.release.id} />
-					<div class="flex min-w-0 flex-col gap-1">
-						<div class="text-[20px] leading-[1.15] font-extrabold tracking-[-0.01em] [overflow-wrap:anywhere]">
-							{detail.release.title}
-						</div>
-						{#if detail.release.artist}
-							<div class="text-[15px] [overflow-wrap:anywhere]">{detail.release.artist}</div>
-						{/if}
-						<div class="mt-1 font-mono text-[12px] leading-normal text-muted [overflow-wrap:anywhere]">
-							{metaLine(detail.release)}
-							{#if detail.release.label}<br />{detail.release.label}{/if}
-						</div>
-					</div>
-				</div>
-				<div class="grid grid-cols-2 gap-4 border-t border-ink border-b-line py-3.5 border-b">
-					<div class="min-w-0">
-						<div class={MONO_LABEL}>{m.dig_lowest_price()}</div>
-						{#if detailStale}
-							<div data-testid="price-updating" class="mt-2 text-[14px] text-muted">{m.fresh_updating()}</div>
-						{:else}
-							<div
-								data-testid="main-price"
-								class="mt-1 font-extrabold tracking-[-0.02em] whitespace-nowrap tabular-nums {PRICE_SIZE[mainPriceFontSize(mainPrice)]}"
-							>
-								{mainPrice}
-							</div>
-						{/if}
-					</div>
-					<div class="min-w-0">
-						<div class={MONO_LABEL}>{m.dig_for_sale()}</div>
-						{#if detailStale}
-							<div class="mt-2 text-[14px] text-muted" aria-hidden="true">—</div>
-						{:else}
-							<div data-testid="main-for-sale" class="mt-1 text-[32px] font-extrabold tracking-[-0.02em]">
-								{detail.numForSale}
-							</div>
-						{/if}
-					</div>
-				</div>
-				<DiscogsAttribution href={releaseUrl(detail.release.id)} class="-mt-2 self-start" />
-				{#if detail.otherVersions.length > 0}
-					<section>
-						<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_other_editions()}</h2>
-						<ul data-testid="other-versions" class="m-0 flex list-none flex-col p-0">
-							{#each detail.otherVersions as v (v.id)}
-								<SecondaryRow
-									release={v}
-									badge={v.status === 'have' || v.status === 'want' ? v.status : undefined}
-									onselect={() => select(v.id)}
-								/>
-							{/each}
-						</ul>
-					</section>
-				{/if}
-			{:else if detailFailed && detailCode === 'reconnect_needed'}
-				<ReconnectNotice testid="dig-reconnect" />
-			{:else if detailFailed}
-				<div data-testid="dig-release-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
-					<p class="m-0 text-[15px]">
-						{detailCode === 'rate_limited'
-							? m.dig_error_rate_limited()
-							: detailCode === 'not_allowed'
-								? m.dig_error_not_allowed()
-								: m.dig_release_error()}
-					</p>
-					<Button variant="outline" onclick={() => selectedId !== null && loadDetail(selectedId)}>
-						{m.dig_retry()}
-					</Button>
-				</div>
-			{:else}
-				<div data-testid="main-loading" aria-hidden="true" class="flex animate-pulse flex-col gap-4 motion-reduce:animate-none">
-					<div class="h-[46px] bg-line"></div>
-					<div class="flex gap-4">
-						<div class="h-[112px] w-[112px] shrink-0 bg-line"></div>
-						<div class="flex flex-1 flex-col gap-2.5 pt-1">
-							<div class="h-5 w-4/5 bg-line"></div>
-							<div class="h-4 w-3/5 bg-line"></div>
-							<div class="h-3 w-2/5 bg-line"></div>
-						</div>
-					</div>
-					<div class="h-[88px] border-t border-line bg-line/40"></div>
-				</div>
-			{/if}
-		</section>
+		{@render mainResult()}
 
 		{#if others.length > 0}
 			<section aria-label={m.dig_results_label()}>

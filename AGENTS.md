@@ -78,6 +78,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Painel v2 — mapa de prensagem, paleta nova, gráficos coloridos (2026-11-15)
 - [x] Conformidade com os termos da API do Discogs e SEO da página de entrada (2026-11-15; revisão final aprovada após correções)
 - [x] Selo de gênero — selo na barra lateral e no Painel, tela "Seu selo", animação de comemoração e imagens para compartilhar (2026-11-15; revisão final aprovada após correções)
+- [x] Busca por música no Garimpo (2026-11-16)
 
 ## Decisões já tomadas fora do plano
 
@@ -100,6 +101,20 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - Só planos gratuitos da Cloudflare (decisão do dono): nada pode exigir plano pago. Limites que mandam: 10 ms de CPU por execução (cron incluso), 50 consultas D1 por execução (um `db.batch()` conta como uma) e, por dia, 100 mil requisições ao Worker, 5 milhões de linhas lidas e 100 mil linhas escritas no D1. Desde que o navegador fala com o Discogs, os limites diários são os que apertam primeiro. Medir no painel da Cloudflare depois da publicação.
 - Windows: o build rodado de um cwd com letra de unidade minúscula (`z:...`, comum no Git Bash) gerava duas cópias do runtime do Paraglide no bundle SSR e as mensagens renderizadas no servidor (inclusive `/disclens/en`) saíam em pt. `vite.config.ts` agora normaliza a letra da unidade (`process.chdir`) antes de resolver caminhos; o teste `seo.spec.ts` (HTML cru do servidor em /en) cobre. URL canônica do pt é `https://toolcraftweb.com/disclens/` (com barra final; `/disclens` responde 308).
 - Onda de correções da revisão final: cookie de idioma é `dl_locale` (`Path=/disclens`, `SameSite=Lax`, `Secure` em https), escrito por `switchLocale()` em `src/lib/i18n.ts`; o Paraglide usa só `url` e `baseLocale`. `DEV_USER_ID` e `DISCOGS_MOCK` só valem para requisições a `localhost`/`127.0.0.1` (`discogsEnv(url)`, `devUserId`); no Worker de cron o mock exige também `ALLOW_MOCK=1`. Páginas e APIs usam `requireUser(locals)` / `apiUser(locals)`. Painel, Ofertas, Coleção, busca do Garimpo e layout agregam em SQL (`src/lib/server/db/facets.ts`, `deals.ts`, `dig.ts`); as agregações antigas em JS ficam em `tests/unit/reference-*.ts` como oráculo dos testes de equivalência. A moeda do usuário é atualizada do perfil Discogs no início de cada sincronização. Ticks lentos também apagam sessões vencidas e snapshots com mais de 90 dias (migração 0009 cria os índices).
+
+## Busca por música — pedido do dono em 2026-11-16, implementado
+
+Design: `docs/superpowers/specs/2026-11-16-busca-por-musica-design.md`. Plano: `docs/superpowers/plans/2026-11-16-busca-por-musica.md`.
+
+Decisões:
+- Campo próprio de música no Garimpo (`data-testid="dig-track-input"`, 52 px, ícone `Music`), abaixo do campo de título/código. Os dois campos são independentes: digitar em um esvazia o outro e cancela a busca dele (um único `searchSeq` protege todas as respostas, locais e do Discogs).
+- A busca no Discogs usa `track=` com `sort=have&sort_order=desc` (o `sort` funciona, mas não está na documentação da API; se deixar de valer, só piora a ordem) e `type=release`, 50 por página, até 20 páginas. As prensagens são agrupadas por `master_id` no cliente (`foldByMaster`, a primeira vence; sem master nunca agrupa). `type=master` foi descartado: perde a maioria dos compactos.
+- Os nomes das faixas dos discos da pessoa ficam guardados já normalizados em `releases.tracks_text` (migração 0017, `tracks_at` diz quando foram lidos), só para busca; nunca são exibidos. Quem os extrai é o navegador (trabalhador) e o servidor reconfere o texto.
+- A releitura dos discos antigos (prioridade PT em `nextWork`) só vale para clientes que pedem `?tracks=1`; o índice parcial `idx_releases_tracks_todo` mantém a fila barata.
+- A seção "Na sua coleção" vem de `GET /api/search/tracks` (nosso banco, sem chamada ao Discogs) e mostra "lendo as faixas da sua coleção · N de M" enquanto faltam discos por ler. Sem coleção nem wantlist, a seção não aparece. As seções local e do Discogs têm carga e erro independentes.
+- No modo música nenhum disco abre sozinho; tocar numa linha abre o detalhe no lugar das listas, e "Voltar aos resultados da música" as traz de volta sem nova chamada ao Discogs. Marcador na capa (`CoverMark`, só nas listas de música): check para tenho, coração para wantlist, `aria-hidden`; a etiqueta de texto continua.
+- Offline: o campo de música mostra "A busca por música precisa de conexão." (as faixas não vão para a cópia do aparelho).
+- Seed: `scripts/gen-seed.mjs` grava `tracks_text`/`tracks_at` (usuário 1 todos lidos, com "Lua de Março" nos discos 1001 e 2001; usuário 3 metade lida). O `seed/dev.sql` tem, no fim, linhas dos usuários 41 a 45 escritas à mão: ao regerar, preservá-las (o arquivo gerado não as inclui).
 
 ## Estado atual e lista de publicação (Tarefa 15)
 

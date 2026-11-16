@@ -79,7 +79,7 @@ const focusIndicator = (page: Page) =>
 		const wrapper = label && own.style === 'none' ? styleOf(label) : null;
 		const used = wrapper && wrapper.style !== 'none' ? wrapper : own;
 		const name = `${el.tagName.toLowerCase()}${el.getAttribute('aria-label') ? `[${el.getAttribute('aria-label')}]` : ''} ${(el.textContent ?? '').trim().slice(0, 30)}`;
-		return { ...used, name, listButton: el.tagName === 'BUTTON' && !!el.closest('ol'), id: `${el.tagName}|${el.getAttribute('href') ?? ''}|${name}` };
+		return { ...used, name, listButton: el.tagName === 'BUTTON' && !!el.closest('ol'), id: `${el.tagName}|${el.getAttribute('href') ?? ''}|${el.getAttribute('data-testid') ?? ''}|${name}` };
 	});
 
 for (const [label, width, height] of [
