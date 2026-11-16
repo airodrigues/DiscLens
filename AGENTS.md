@@ -74,7 +74,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 - [x] Tarefa 14 — Textos, estados, acessibilidade
 - [x] Checkpoint 3 — revisão final (visual e textos aprovados)
 - [x] Revisão do branch inteiro e leva de correções
-- [ ] Tarefa 15 — Publicação (só com autorização do dono)
+- [x] Tarefa 15 — Publicação (2026-11-16, autorizada pelo dono; testada por ele no celular e no app instalado). Pendentes da lista: itens 0, 6, 7, 9 e 10.
 - [x] Painel v2 — mapa de prensagem, paleta nova, gráficos coloridos (2026-11-15)
 - [x] Conformidade com os termos da API do Discogs e SEO da página de entrada (2026-11-15; revisão final aprovada após correções)
 - [x] Selo de gênero — selo na barra lateral e no Painel, tela "Seu selo", animação de comemoração e imagens para compartilhar (2026-11-15; revisão final aprovada após correções)
@@ -103,7 +103,7 @@ Atualize esta seção ao concluir cada tarefa (o diário detalhado fica em `.sup
 
 ## Estado atual e lista de publicação (Tarefa 15)
 
-Implementação concluída na branch `fase-1`, incluindo o plano `2026-11-15-discogs-pelo-navegador` (revisão final aprovada após correções). O banco D1 de produção já existe (`disclens-db`, id nos dois `wrangler.jsonc`) e os segredos do app já foram digitados pelo dono. Falta, nesta ordem:
+PUBLICADO em 2026-11-16 (`main` = `fase-1`; migrations remotas até a 0016; cron sem segredos). O dono testou login, sincronização, mapa ao vivo, Garimpo por código de barras, app instalado e "Apagar meus dados" + nova conexão. Ainda abertos: item 0 (suporte do Discogs), item 6 (regra de limite, no painel), item 7 (medir), item 9 (5xx com CORS) e item 10 (SEO na raiz). Ideia guardada para depois: botões "Adicionar à coleção/wantlist" no Garimpo (quebra o "somente leitura"; decidir antes do item 0). Histórico: Implementação concluída na branch `fase-1`, incluindo o plano `2026-11-15-discogs-pelo-navegador` (revisão final aprovada após correções). O banco D1 de produção já existe (`disclens-db`, id nos dois `wrangler.jsonc`) e os segredos do app já foram digitados pelo dono. Falta, nesta ordem:
 
 0. Antes de publicar, escrever ao suporte do Discogs (https://support.discogs.com) descrevendo o DiscLens (gratuito, somente leitura, "DiscLens for Discogs", atribuição, frescor de 6 h, histórico de preços, chamadas feitas pelo navegador de cada pessoa com o token dela) e pedir confirmação de que o uso está de acordo com os termos da API — decisão do dono. Ver `docs/discogs-terms-review.md`.
 1. Teste com login real: `npm run db:migrate:real` e `npm run dev:real`, abrir http://localhost:5180/disclens/, entrar com o Discogs, sincronizar, abrir um disco no Garimpo e deixar o app aberto alguns minutos para o mapa e os preços se preencherem. Testar também "Conectar outro aparelho" (código) numa janela anônima.
