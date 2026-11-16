@@ -1,6 +1,6 @@
 // The client side of the background work: while the app is open and visible in ONE tab, fetches the pressing country
 // and the price of releases from Discogs with this browser's own address (at most 20 calls a minute) and posts them to
-// the server. The loop itself lives in work-core.ts. It never runs during a sync, and holds the same cross-tab lock.
+// the server. The loop itself lives in work-core.ts. It never runs during a sync, and holds its own cross-tab lock (dl_work_lock) and yields to a sync running in any tab.
 import { invalidateAll } from '$app/navigation';
 import { page } from '$app/state';
 import { resolve } from '$app/paths';
@@ -13,7 +13,8 @@ import { deLocalizeHref } from '#lib/paraglide/runtime.js';
 
 /** The page data (prices, countries) changes under these screens; elsewhere nothing needs reloading. */
 const LIVE_SCREENS = new Set(['dashboard', 'wantlist', 'deals', 'collection']);
-const RELOAD_MS = 60_000;
+const RELOAD_MS = 5 * 60_000;
+const WORK_LOCK_KEY = 'dl_work_lock';
 const HEARTBEAT_MS = 30_000;
 
 function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
@@ -24,9 +25,9 @@ function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefi
 	}
 }
 
-function readLock(): { owner: string; at: number } | null {
+function readLock(key = WORK_LOCK_KEY): { owner: string; at: number } | null {
 	try {
-		const raw = storage()?.getItem(LOCK_KEY) ?? null;
+		const raw = storage()?.getItem(key) ?? null;
 		if (raw === null) return null;
 		const i = raw.lastIndexOf('|');
 		return i < 0 ? { owner: '', at: Number(raw) } : { owner: raw.slice(0, i), at: Number(raw.slice(i + 1)) };
@@ -40,7 +41,7 @@ function acquire(): boolean {
 	const lock = readLock();
 	if (lock && lock.owner !== tabId && Date.now() - lock.at < LOCK_STALE_MS) return false;
 	try {
-		storage()?.setItem(LOCK_KEY, `${tabId}|${Date.now()}`);
+		storage()?.setItem(WORK_LOCK_KEY, `${tabId}|${Date.now()}`);
 	} catch {
 		/* storage unavailable: no cross-tab protection, the server still validates everything */
 	}
@@ -48,21 +49,27 @@ function acquire(): boolean {
 }
 function release() {
 	try {
-		if (readLock()?.owner === tabId) storage()?.removeItem(LOCK_KEY);
+		if (readLock()?.owner === tabId) storage()?.removeItem(WORK_LOCK_KEY);
 	} catch {
 		/* ignore */
 	}
 }
 
+/** A sync in ANY tab (fresh dl_sync_lock) keeps the worker out of its way. */
+function syncRunningElsewhere(): boolean {
+	const lock = readLock(LOCK_KEY);
+	return lock !== null && Date.now() - lock.at < LOCK_STALE_MS;
+}
+
 const canRun = () => {
-	if (document.visibilityState !== 'visible' || !navigator.onLine || syncState.status === 'running') {
+	if (document.visibilityState !== 'visible' || !navigator.onLine || syncState.status === 'running' || syncRunningElsewhere()) {
 		release();
 		return false;
 	}
 	return acquire();
 };
 
-// Reloads the open screen's data at most once a minute (a trailing reload catches what arrived in between).
+// Reloads the open screen's data at most every five minutes (a trailing reload catches what arrived in between).
 let lastReload = 0;
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 function reloadSoon() {

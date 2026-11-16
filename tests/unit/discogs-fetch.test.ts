@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fetchDiscogs } from '../../src/lib/discogs-fetch';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchDiscogs, resetAuthSuspicion } from '../../src/lib/discogs-fetch';
 
 const reply = (status: number, body: string) => new Response(body, { status });
 const setOnline = (v: boolean) => vi.stubGlobal('navigator', { onLine: v });
@@ -23,17 +23,41 @@ describe('fetchDiscogs', () => {
 		const f = vi.fn(async () => reply(200, '{"id":1,"username":"x"}')) as unknown as typeof fetch;
 		expect(await fetchDiscogs('https://api.discogs.com/oauth/identity?x=1', { fetchImpl: f })).toEqual({ status: 200, body: { id: 1, username: 'x' } });
 	});
-	it('online, a rejected call with a healthy public probe means a bad token: status 401', async () => {
-		setOnline(true);
-		const seen: string[] = [];
-		const f = (async (url: string) => {
+	beforeEach(() => resetAuthSuspicion());
+	const failingCall = (seen: string[] = []) =>
+		(async (url: string) => {
 			seen.push(url);
 			if (url.includes('oauth_signature')) throw new TypeError('Failed to fetch');
 			return reply(200, '{"hello":"x"}');
 		}) as unknown as typeof fetch;
-		const r = await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=s', { fetchImpl: f });
-		expect(r).toEqual({ status: 401, body: null });
+	it('online, ONE rejected call with a healthy public probe is status 0 (could be a 429), not a bad token', async () => {
+		setOnline(true);
+		const seen: string[] = [];
+		const r = await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=s', { fetchImpl: failingCall(seen) });
+		expect(r).toEqual({ status: 0, body: null });
 		expect(seen).toEqual(['https://api.discogs.com/releases/7?oauth_signature=s', 'https://api.discogs.com/']);
+		vi.unstubAllGlobals();
+	});
+	it('the same path failing a second time with a healthy probe is status 401; oauth params do not matter', async () => {
+		setOnline(true);
+		const f = failingCall();
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f })).status).toBe(0);
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=b&oauth_nonce=n', { fetchImpl: f })).status).toBe(401);
+		vi.unstubAllGlobals();
+	});
+	it('a different path does not count as a second failure', async () => {
+		setOnline(true);
+		const f = failingCall();
+		await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f });
+		expect((await fetchDiscogs('https://api.discogs.com/releases/8?oauth_signature=a', { fetchImpl: f })).status).toBe(0);
+		vi.unstubAllGlobals();
+	});
+	it('a success in between resets the suspicion', async () => {
+		setOnline(true);
+		const f = failingCall();
+		await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f });
+		await fetchDiscogs('https://api.discogs.com/releases/7', { fetchImpl: (async () => reply(200, '{}')) as unknown as typeof fetch });
+		expect((await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=a', { fetchImpl: f })).status).toBe(0);
 		vi.unstubAllGlobals();
 	});
 	it('online, a rejected call and a rejected probe mean network or 429: status 0', async () => {

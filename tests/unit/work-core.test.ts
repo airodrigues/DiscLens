@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createWorker, type WorkerTask } from '../../src/lib/work-core';
+import { createWorker, slimBody, type WorkerTask } from '../../src/lib/work-core';
 
 /** A fake clock: sleeping advances it, nothing really waits. */
 function clock() {
@@ -141,5 +141,16 @@ describe('createWorker', () => {
 		const s = setup({ batches: [[task(1)], [task(1)]], doneResult: 'error' });
 		await s.worker.start();
 		expect(s.nextAt[1] - s.nextAt[0]).toBeGreaterThanOrEqual(60_000);
+	});
+});
+
+describe('slimBody', () => {
+	it('keeps only the fields the server stores, and nulls anything that is not an object', () => {
+		const big = { id: 7, country: 'Brazil', lowest_price: 3.5, num_for_sale: 2, tracklist: new Array(500).fill('x'), notes: 'y'.repeat(50_000) };
+		expect(slimBody(big)).toEqual({ id: 7, country: 'Brazil', lowest_price: 3.5, num_for_sale: 2 });
+		expect(Object.keys(slimBody(big) as object).sort()).toEqual(['country', 'id', 'lowest_price', 'num_for_sale']);
+		expect(slimBody('html')).toBeNull();
+		expect(slimBody(null)).toBeNull();
+		expect(slimBody([1])).toBeNull();
 	});
 });

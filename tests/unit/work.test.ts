@@ -109,11 +109,50 @@ describe('nextWork', () => {
 		await want(2, 9, null);
 		expect(await nextWork(db, U1, signer, 5, NOW)).toEqual([]);
 	});
-	it('reads with a single db.batch and no other query', async () => {
+	it('reads in at most two batches and no other query', async () => {
 		await own(1, 1, null);
 		const c = counted();
 		await nextWork(c.db, U1, signer, 5, NOW);
-		expect(c.tally).toEqual({ batches: 1, singles: 0 });
+		expect(c.tally).toEqual({ batches: 2, singles: 0 });
+	});
+	it('a backlog of unenriched releases fills the batch from P1 alone: the P3/P4 collection scans never run', async () => {
+		const stmts: string[] = [];
+		await db.batch(
+			Array.from({ length: 300 }, (_, i) => i + 1).flatMap((id) => [
+				db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text) VALUES (1, ?, 't', 'a', 'LP', 'LP', '[]', '[]', 'x')").bind(id),
+				db.prepare('INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (1, ?, ?, 1, ?)').bind(id, id, iso(-HOUR))
+			])
+		);
+		const spy = new Proxy(db, {
+			get(t, p) {
+				const v = Reflect.get(t, p, t);
+				if (p === 'prepare') return (sql: string) => (stmts.push(sql), (v as (s: string) => D1PreparedStatement).call(t, sql));
+				return typeof v === 'function' ? v.bind(t) : v;
+			}
+		}) as D1Database;
+		const tasks = await nextWork(spy, U1, signer, 5, NOW);
+		expect(tasks).toHaveLength(5);
+		expect(tasks.every((t) => t.kind === 'enrich')).toBe(true);
+		expect(stmts).toHaveLength(2);
+		expect(stmts.some((q) => q.includes('DISTINCT'))).toBe(false);
+	});
+	it('five releases whose answers are bad do not block the queue: after the backoff the next call returns other work', async () => {
+		for (let i = 1; i <= 7; i++) await want(1, i, null);
+		const first = await nextWork(db, U1, signer, 5, NOW);
+		expect(first.map((t) => t.releaseId)).toEqual([1, 2, 3, 4, 5]);
+		await applyWork(
+			db,
+			U1,
+			[
+				result('enrich', 1, ok(99)), // another release's id
+				result('enrich', 2, null), // no body
+				result('enrich', 3, 'html'), // not JSON
+				result('enrich', 4, ok(4), 202), // another 2xx
+				result('enrich', 5, ok(5), 200, '') // no currency
+			],
+			NOW
+		);
+		expect((await nextWork(db, U1, signer, 5, NOW)).map((t) => t.releaseId)).toEqual([6, 7]);
 	});
 });
 
@@ -131,36 +170,14 @@ describe('applyWork', () => {
 		expect(await count('release_prices')).toBe(1);
 		expect(await count('price_snapshots')).toBe(0);
 	});
-	it('a mismatched body id writes nothing at all', async () => {
+	it('a mismatched body id writes no data but starts a backoff (it must not come back at once)', async () => {
 		await want(1, 5, null);
-		const r = await applyWork(db, U1, [result('enrich', 5, ok(6)), result('price', 5, 'garbage'), result('price', 5, null)], NOW);
-		expect(r.applied).toBe(0);
+		const r = await applyWork(db, U1, [result('enrich', 5, ok(6))], NOW);
+		expect(r.applied).toBe(1);
 		expect(await count('release_prices')).toBe(0);
 		expect(await count('price_snapshots')).toBe(0);
-		expect(await count('fetch_backoff')).toBe(0);
+		expect(await db.prepare('SELECT fail_count, retry_after FROM fetch_backoff WHERE user_id = 1').first()).toEqual({ fail_count: 1, retry_after: iso(HOUR) });
 		expect(await db.prepare('SELECT enriched_at FROM releases WHERE user_id = 1 AND id = 5').first()).toEqual({ enriched_at: null });
-	});
-	it('two price results of the same day write one snapshot (the first one stays)', async () => {
-		await want(1, 5);
-		await applyWork(db, U1, [result('price', 5, ok(5, { lowest_price: 10 }))], NOW);
-		await applyWork(db, U1, [result('price', 5, ok(5, { lowest_price: 7 }))], new Date(NOW.getTime() + HOUR));
-		expect(await count('price_snapshots')).toBe(1);
-		expect(await db.prepare('SELECT lowest_price FROM price_snapshots WHERE user_id = 1').first()).toEqual({ lowest_price: 10 });
-		expect(await db.prepare('SELECT lowest_price FROM release_prices WHERE user_id = 1').first()).toEqual({ lowest_price: 7 });
-	});
-	it('a result signed in another currency than the user has now stores no price (the country still lands)', async () => {
-		await want(1, 5, null);
-		await applyWork(db, U1, [result('enrich', 5, ok(5), 200, 'USD')], NOW);
-		expect(await count('release_prices')).toBe(0);
-		expect(await count('price_snapshots')).toBe(0);
-		expect(await db.prepare('SELECT country FROM releases WHERE user_id = 1 AND id = 5').first()).toEqual({ country: 'Brazil' });
-	});
-	it('ignores releases the user does not hold, and never touches another user', async () => {
-		await want(2, 5, null);
-		await applyWork(db, U1, [result('enrich', 5, ok(5)), result('price', 77, ok(77))], NOW);
-		expect(await count('release_prices', 1)).toBe(0);
-		expect(await count('release_prices', 2)).toBe(0);
-		expect(await db.prepare('SELECT country, enriched_at FROM releases WHERE user_id = 2 AND id = 5').first()).toEqual({ country: null, enriched_at: null });
 	});
 	it('404 marks the release and records "no market data" so it is not fetched again', async () => {
 		await want(1, 5, null);

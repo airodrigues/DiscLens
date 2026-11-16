@@ -41,6 +41,13 @@ export const IDLE_MS = 5 * 60_000;
 export const WAIT_MS = 2_000;
 const WINDOW_MS = 60_000;
 
+/** Only what the server stores (see applyWork): a full release answer can be tens of KB, five of them must stay far under the body cap. */
+export function slimBody(body: unknown): unknown {
+	if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
+	const b = body as Record<string, unknown>;
+	return { id: b.id, country: b.country, lowest_price: b.lowest_price, num_for_sale: b.num_for_sale };
+}
+
 export function createWorker(deps: WorkerDeps) {
 	const now = deps.now ?? Date.now;
 	const rawSleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -84,14 +91,14 @@ export function createWorker(deps: WorkerDeps) {
 		for (const task of tasks) {
 			if (stopped || !deps.canRun()) break;
 			await reserve();
-			if (stopped) break;
+			if (stopped || !deps.canRun()) break; // the wait for a call slot can be long: look again
 			const r = await deps.fetchDiscogs(task.url);
 			if (r.status === 0) {
 				// Network failure or a Discogs 429 (no CORS headers): nothing is reported, wait a minute.
 				pause = true;
 				break;
 			}
-			results.push({ kind: task.kind, releaseId: task.releaseId, status: r.status, body: r.body, currency: task.currency });
+			results.push({ kind: task.kind, releaseId: task.releaseId, status: r.status, body: slimBody(r.body), currency: task.currency });
 			if (r.status === 401) {
 				revoked = true;
 				break;

@@ -21,6 +21,17 @@ async function slowSteps(page: Page) {
 	});
 }
 
+/** Slows every browser call to the Discogs mock (400 ms), so each phase label stays on screen long enough to be recorded. */
+async function slowMock(page: Page) {
+	await page.route(
+		(u) => u.pathname.includes('/__mock/discogs/') && !u.pathname.endsWith('/__mock/discogs/'),
+		async (route) => {
+			await new Promise((r) => setTimeout(r, 400));
+			await route.continue();
+		}
+	);
+}
+
 /** The page asks the local mock of Discogs (/__mock/discogs) for this collection page; failure injection hooks that request. */
 const isMockCollectionPage = (n: number) => (u: URL) =>
 	u.pathname.includes('/__mock/discogs/') && u.pathname.endsWith('/collection/folders/0/releases') && u.searchParams.get('page') === String(n);
@@ -51,6 +62,7 @@ async function expectDashboardSynced(page: Page) {
 
 test('login auto-starts the sync, shows page progress and ends with the collection loaded', async ({ page }) => {
 	await slowSteps(page);
+	await slowMock(page);
 	await recordStatuses(page);
 	await mockLogin(page);
 	const status = page.getByTestId('sync-status');

@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest';
 // exist in the Workers test runtime.)
 const sources = {
 	...import.meta.glob('../../src/lib/server/**/*.ts', { query: '?raw', import: 'default', eager: true }),
+	...import.meta.glob('../../src/hooks.server.ts', { query: '?raw', import: 'default', eager: true }),
 	...import.meta.glob('../../src/routes/**/*.{ts,svelte}', { query: '?raw', import: 'default', eager: true }),
-	...import.meta.glob('../../workers/**/*.ts', { query: '?raw', import: 'default', eager: true })
+	...import.meta.glob(['../../workers/**/*.ts', '!**/.wrangler/**', '!**/node_modules/**'], { query: '?raw', import: 'default', eager: true })
 } as Record<string, string>;
 
 describe('no server-side Discogs calls', () => {
@@ -15,6 +16,20 @@ describe('no server-side Discogs calls', () => {
 		const offenders = Object.entries(sources)
 			.filter(([, text]) => /\bfetch\(/.test(text) && text.includes('api.discogs.com'))
 			.map(([file]) => file);
+		expect(offenders).toEqual([]);
+	});
+	// Server code never needs fetch( at all (a signed URL passed to fetch would slip past the check above). Exceptions go here, named.
+	const ALLOWED_FETCH: string[] = [];
+	const serverFile = (f: string) => {
+		const path = f.replace('../..', '');
+		return path.startsWith('/src/lib/server/') || path.startsWith('/workers/') || /(\+server\.ts|\+page\.server\.ts|\+layout\.server\.ts)$/.test(path) || path === '/src/hooks.server.ts';
+	};
+	it('no server file (src/lib/server, +server/+page.server/+layout.server, hooks.server, workers/) calls fetch( at all', () => {
+		const files = Object.keys(sources).filter(serverFile);
+		expect(files.length).toBeGreaterThan(30);
+		const offenders = Object.entries(sources)
+			.filter(([f, text]) => serverFile(f) && !ALLOWED_FETCH.some((a) => f.endsWith(a)) && /fetch\(/.test(text))
+			.map(([f]) => f);
 		expect(offenders).toEqual([]);
 	});
 	it('the guard sees the signing module (it names api.discogs.com but never fetches)', () => {

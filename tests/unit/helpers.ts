@@ -11,6 +11,7 @@ import migration9 from '../../migrations/0009_prune_indexes.sql?raw';
 import migration10 from '../../migrations/0010_badge.sql?raw';
 import migration11 from '../../migrations/0011_per_user_data.sql?raw';
 import migration12 from '../../migrations/0012_accounts.sql?raw';
+import migration13 from '../../migrations/0013_work_indexes.sql?raw';
 
 // Test-only random keys (not used anywhere else).
 export const TEST_KEY_B64 = 'f4iKAqAj2XWaEvb5Hg3DjDJyojLtGXy5hrimg5QSP7w=';
@@ -31,7 +32,7 @@ function statements(sql: string): string[] {
 }
 
 export async function migrate(db: D1Database): Promise<void> {
-	for (const sql of [migration, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12]) await db.batch(statements(sql).map((s) => db.prepare(s)));
+	for (const sql of [migration, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13]) await db.batch(statements(sql).map((s) => db.prepare(s)));
 }
 
 export interface SetCall {

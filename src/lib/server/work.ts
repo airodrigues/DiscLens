@@ -41,34 +41,38 @@ const backedOff = (release: string) =>
  * STALE_PRICE_DAYS. Pairs in backoff are left out. `?1` user, `?2` now, `?3` limit, `?4` want cutoff, `?5` stale cutoff.
  * Every query starts from the user's own rows (primary keys / the user's enriched index).
  */
-function selects(db: D1Database, userId: number, now: Date, limit: number): D1PreparedStatement[] {
+function selects(db: D1Database, userId: number, now: Date, limit: number): { first: D1PreparedStatement[]; rest: () => D1PreparedStatement[] } {
 	const at = now.toISOString();
 	const wantBefore = new Date(now.getTime() - WANT_DUE_MS).toISOString();
 	const staleBefore = new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString();
 	const bind = (sql: string, ...extra: unknown[]) => db.prepare(sql).bind(userId, at, limit, ...extra);
-	return [
-		bind(
+	const queries = [
+		() =>
+			bind(
 			`SELECT r.id AS release_id FROM releases r
 			 WHERE r.user_id = ?1 AND r.enriched_at IS NULL AND NOT ${backedOff('r.id')}
 			   AND (EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND c.release_id = r.id)
 			     OR EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = r.id))
 			 ORDER BY r.id LIMIT ?3`
 		),
-		bind(
+		() =>
+			bind(
 			`SELECT w.release_id AS release_id FROM wants w
 			 LEFT JOIN release_prices rp ON rp.user_id = w.user_id AND rp.release_id = w.release_id
 			 WHERE w.user_id = ?1 AND (rp.checked_at IS NULL OR rp.checked_at < ?4) AND NOT ${backedOff('w.release_id')}
 			 ORDER BY rp.checked_at IS NOT NULL, rp.checked_at, w.release_id LIMIT ?3`,
 			wantBefore
 		),
-		bind(
+		() =>
+			bind(
 			`SELECT DISTINCT ci.release_id AS release_id FROM collection_items ci
 			 WHERE ci.user_id = ?1
 			   AND NOT EXISTS (SELECT 1 FROM release_prices rp WHERE rp.user_id = ci.user_id AND rp.release_id = ci.release_id)
 			   AND NOT ${backedOff('ci.release_id')}
 			 ORDER BY ci.release_id LIMIT ?3`
 		),
-		bind(
+		() =>
+			bind(
 			`SELECT DISTINCT ci.release_id AS release_id, rp.checked_at AS checked_at FROM collection_items ci
 			 JOIN release_prices rp ON rp.user_id = ci.user_id AND rp.release_id = ci.release_id
 			 WHERE ci.user_id = ?1 AND rp.checked_at < ?4 AND NOT ${backedOff('ci.release_id')}
@@ -76,6 +80,9 @@ function selects(db: D1Database, userId: number, now: Date, limit: number): D1Pr
 			staleBefore
 		)
 	];
+	// P1 and P2 are cheap (index-driven by the user's own rows). P3 and P4 walk the whole collection: they only run when
+	// P1 and P2 together did not fill the batch.
+	return { first: queries.slice(0, 2).map((q) => q()), rest: () => queries.slice(2).map((q) => q()) };
 }
 
 /** Up to `limit` due tasks (none when nothing is due), each with a signed `/releases/{id}` URL in the user's currency. One db.batch(). */
@@ -87,11 +94,14 @@ export async function nextWork(
 	now: Date = new Date()
 ): Promise<Array<WorkTask>> {
 	const kinds: WorkKind[] = ['enrich', 'price', 'price', 'price'];
-	const sets = await db.batch<{ release_id: number }>(selects(db, user.id, now, limit));
+	const { first, rest } = selects(db, user.id, now, limit);
 	const picked = new Map<number, WorkKind>();
-	sets.forEach((set, i) => {
-		for (const row of set.results) if (picked.size < limit && !picked.has(row.release_id)) picked.set(row.release_id, kinds[i]);
-	});
+	const take = (sets: Array<{ results: Array<{ release_id: number }> }>, offset: number) =>
+		sets.forEach((set, i) => {
+			for (const row of set.results) if (picked.size < limit && !picked.has(row.release_id)) picked.set(row.release_id, kinds[offset + i]);
+		});
+	take(await db.batch<{ release_id: number }>(first), 0);
+	if (picked.size < limit) take(await db.batch<{ release_id: number }>(rest()), 2);
 	return Promise.all(
 		[...picked].map(async ([releaseId, kind]) => ({
 			kind,
@@ -107,8 +117,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /**
  * Stores up to MAX_RESULTS results the browser fetched, in one db.batch(). Rows are only ever written for the user's own
  * releases (collection or wantlist rows are not required, a row in `releases` is), and a price only while the user's
- * currency is still the `currency` the URL was signed with. A 200 whose body is not the release asked for writes
- * nothing; 0 (network) and 429 write nothing either (the caller pauses); 404/410 settle the release with "no market
+ * currency is still the `currency` the URL was signed with. A 200 whose body is not the release asked for (or is
+ * empty, or another 2xx/3xx) starts a backoff like a failure, so it cannot block the queue; 0 (network) and 429 write nothing either (the caller pauses); 404/410 settle the release with "no market
  * data"; any other status starts or lengthens a backoff. A 401 is the route's business (it ends the session).
  *
  * Per applied price: release_prices 1 row, price_snapshots 1 row the first time of the day (INSERT OR IGNORE; only for a
@@ -140,12 +150,23 @@ export async function applyWork(db: D1Database, user: User, results: WorkResult[
 			db.prepare('DELETE FROM fetch_backoff WHERE user_id = ? AND release_id = ?').bind(user.id, id)
 		);
 	};
+	const putBackoff = (id: number) =>
+		out.push(
+			db
+				.prepare(
+					`INSERT INTO fetch_backoff (user_id, release_id, fail_count, retry_after)
+					 SELECT ?1, ?2, 1, ?3 WHERE ${holds}
+					 ON CONFLICT(user_id, release_id) DO UPDATE SET
+					   retry_after = strftime('%Y-%m-%dT%H:%M:%fZ', ?4, '+' || min(${MAX_BACKOFF_HOURS}, 1 << min(fail_count, 10)) || ' hours'),
+					   fail_count = fail_count + 1`
+				)
+				.bind(user.id, id, new Date(now.getTime() + HOUR_MS).toISOString(), at)
+		);
 	let applied = 0;
 	for (const r of results.slice(0, MAX_RESULTS)) {
 		if (!r || (r.kind !== 'enrich' && r.kind !== 'price') || !Number.isInteger(r.releaseId) || r.releaseId <= 0 || !Number.isInteger(r.status)) continue;
 		const currency = typeof r.currency === 'string' && /^[A-Z]{3}$/.test(r.currency) ? r.currency : '';
-		if (r.status === 200) {
-			if (!isRecord(r.body) || r.body.id !== r.releaseId || !currency) continue;
+		if (r.status === 200 && isRecord(r.body) && r.body.id === r.releaseId && currency) {
 			const country = typeof r.body.country === 'string' && r.body.country ? r.body.country.slice(0, 120) : null;
 			const price = typeof r.body.lowest_price === 'number' && Number.isFinite(r.body.lowest_price) && r.body.lowest_price >= 0 ? r.body.lowest_price : null;
 			const num = typeof r.body.num_for_sale === 'number' && Number.isInteger(r.body.num_for_sale) && r.body.num_for_sale >= 0 ? r.body.num_for_sale : 0;
@@ -155,24 +176,14 @@ export async function applyWork(db: D1Database, user: User, results: WorkResult[
 			}
 			putPrice(r.releaseId, currency, price, num);
 			applied++;
-		} else if (r.status === 404 || r.status === 410) {
-			if (!currency) continue;
+		} else if ((r.status === 404 || r.status === 410) && currency) {
 			out.push(db.prepare('UPDATE releases SET enriched_at = COALESCE(enriched_at, ?3) WHERE user_id = ?1 AND id = ?2').bind(user.id, r.releaseId, at));
 			putPrice(r.releaseId, currency, null, 0);
 			applied++;
-		} else if (r.status >= 400 && r.status !== 401 && r.status !== 429) {
-			// 5xx or another 4xx: the n-th consecutive failure waits min(24 h, 1 h x 2^(n-1)).
-			out.push(
-				db
-					.prepare(
-						`INSERT INTO fetch_backoff (user_id, release_id, fail_count, retry_after)
-						 SELECT ?1, ?2, 1, ?3 WHERE ${holds}
-						 ON CONFLICT(user_id, release_id) DO UPDATE SET
-						   retry_after = strftime('%Y-%m-%dT%H:%M:%fZ', ?4, '+' || min(${MAX_BACKOFF_HOURS}, 1 << min(fail_count, 10)) || ' hours'),
-						   fail_count = fail_count + 1`
-					)
-					.bind(user.id, r.releaseId, new Date(now.getTime() + HOUR_MS).toISOString(), at)
-			);
+		} else if (r.status !== 0 && r.status !== 401 && r.status !== 429) {
+			// 5xx, another 4xx, a 200 that is not the release asked for, any other 2xx/3xx: the n-th consecutive failure
+			// waits min(24 h, 1 h x 2^(n-1)), so one bad release never keeps coming back at the head of the queue.
+			putBackoff(r.releaseId);
 			applied++;
 		}
 	}

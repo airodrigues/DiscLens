@@ -70,6 +70,15 @@ describe('runTick (cleanup only)', () => {
 		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([2, 3, 4, 6]);
 		expect(await count('releases')).toBe(0);
 	});
+	it('never deletes an account created within 30 days; an orphan needs created_at and last_sync_at both older than 30 days', async () => {
+		await addUser(1, { created: 10, lastSync: 60 }); // odd data, but created recently: kept
+		await addUser(2, { created: 29, lastSync: null });
+		await addUser(3, { created: 31, lastSync: 29 }); // synced within 30 days: kept
+		await addUser(4, { created: 31, lastSync: 31 }); // orphan
+		await addUser(5, { created: 31, lastSync: null }); // orphan
+		await runTick({ DB: db }, NOW);
+		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([1, 2, 3]);
+	});
 	it('is idempotent and never throws on an empty database', async () => {
 		await expect(runTick({ DB: db }, NOW)).resolves.toBeDefined();
 		await expect(runTick({ DB: db }, NOW)).resolves.toBeDefined();
