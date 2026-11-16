@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { discogsCallsInLastMinute, fetchDiscogs, resetAuthSuspicion, resetDiscogsCalls } from '../../src/lib/discogs-fetch';
+import { discogsCallsInLastMinute, fetchDiscogs, waitForRoom, resetAuthSuspicion, resetDiscogsCalls } from '../../src/lib/discogs-fetch';
 
 const reply = (status: number, body: string) => new Response(body, { status });
 const setOnline = (v: boolean) => vi.stubGlobal('navigator', { onLine: v });
@@ -37,7 +37,7 @@ describe('fetchDiscogs', () => {
 		setOnline(true);
 		const seen: string[] = [];
 		const r = await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=s', { fetchImpl: failingCall(seen) });
-		expect(r).toEqual({ status: 0, body: null });
+		expect(r).toEqual({ status: 0, body: null, probeOk: true });
 		expect(seen).toEqual(['https://api.discogs.com/releases/7?oauth_signature=s', 'https://api.discogs.com/']);
 		vi.unstubAllGlobals();
 	});
@@ -184,5 +184,47 @@ describe('fetchDiscogs', () => {
 		await expect(fetchDiscogs('https://api.discogs.com/x', { fetchImpl: f })).rejects.toThrow('aborted');
 		expect(f).toHaveBeenCalledTimes(1);
 		vi.unstubAllGlobals();
+	});
+});
+
+describe('suspect: false and waitForRoom', () => {
+	beforeEach(() => {
+		resetAuthSuspicion();
+		resetDiscogsCalls();
+	});
+	const failing = (async (url: string) => {
+		if (url.includes('oauth_signature')) throw new TypeError('Failed to fetch');
+		return new Response('{}', { status: 200 });
+	}) as unknown as typeof fetch;
+	it('a worker failure (suspect: false) on X followed 61 s later by one Garimpo failure on X does not infer 401', async () => {
+		setOnline(true);
+		let t = 1_000_000;
+		const now = () => t;
+		const a = await fetchDiscogs('https://api.discogs.com/releases/7?curr_abbr=BRL&oauth_signature=a', { fetchImpl: failing, now, suspect: false });
+		expect(a).toEqual({ status: 0, body: null, probeOk: true });
+		t += 61_000;
+		const b = await fetchDiscogs('https://api.discogs.com/releases/7?curr_abbr=BRL&oauth_signature=b', { fetchImpl: failing, now });
+		expect(b.status).toBe(0);
+		vi.unstubAllGlobals();
+	});
+	it('waitForRoom returns at once below the limit and otherwise sleeps until the oldest call leaves the window', async () => {
+		let t = 5_000_000;
+		const ok = (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
+		for (let i = 0; i < 56; i++) {
+			await fetchDiscogs('https://api.discogs.com/x', { fetchImpl: ok, now: () => t });
+			t += 100;
+		}
+		const sleeps: number[] = [];
+		await waitForRoom(60, { now: () => t, sleep: async (ms) => void sleeps.push(ms) });
+		expect(sleeps).toEqual([]);
+		await waitForRoom(55, {
+			now: () => t,
+			sleep: async (ms) => {
+				sleeps.push(ms);
+				t += ms;
+			}
+		});
+		expect(sleeps.length).toBeGreaterThan(0);
+		expect(discogsCallsInLastMinute(t)).toBeLessThan(55);
 	});
 });

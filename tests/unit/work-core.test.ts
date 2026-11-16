@@ -12,7 +12,7 @@ function clock() {
 const task = (id: number): WorkerTask => ({ kind: 'price', releaseId: id, url: `https://x/${id}`, currency: 'BRL' });
 const good = (url: string) => ({ status: 200, body: { id: Number(url.split('/').pop()) } });
 
-function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: number) => { status: number; body: unknown }; canRun?: () => boolean; doneResult?: 'ok' | 'unauthorized' | 'reconnect' | 'error'; nextAtIso?: string; external?: number[] }) {
+function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: number) => { status: number; body: unknown }; canRun?: () => boolean; doneResult?: 'ok' | 'unauthorized' | 'reconnect' | 'error'; nextAtIso?: string; external?: number[]; identity?: (n: number) => { status: number; body?: unknown; probeOk?: boolean } }) {
 	const c = clock();
 	const fetches: number[] = [];
 	const urls: string[] = [];
@@ -22,6 +22,7 @@ function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: numb
 	let reconnect = 0;
 	let applied = 0;
 	let i = 0;
+	const identityAt: number[] = [];
 	const worker = createWorker({
 		next: async () => {
 			nextAt.push(c.now());
@@ -40,6 +41,7 @@ function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: numb
 			dones.push(results);
 			return opts.doneResult ?? 'ok';
 		},
+		checkIdentity: opts.identity ? async () => { identityAt.push(c.now()); const r = opts.identity!(identityAt.length); return { body: null, ...r }; } : undefined,
 		canRun: opts.canRun ?? (() => true),
 		// The tab's shared log: calls other parts of the tab made plus the worker's own.
 		tabCalls: () => [...(opts.external ?? []), ...fetches].filter((x) => x > c.now() - 60_000).length,
@@ -49,7 +51,7 @@ function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: numb
 		now: c.now,
 		sleep: c.sleep
 	});
-	return { worker, c, fetches, urls, dones, nextAt, state: () => ({ unauthorized, reconnect, applied }) };
+	return { worker, c, fetches, urls, dones, nextAt, identityAt, state: () => ({ unauthorized, reconnect, applied }) };
 }
 
 describe('createWorker', () => {
@@ -185,6 +187,42 @@ describe('createWorker', () => {
 		const s = setup({ batches: [[task(1)], [task(1)]], doneResult: 'error' });
 		await s.worker.start();
 		expect(s.nextAt[1] - s.nextAt[0]).toBeGreaterThanOrEqual(60_000);
+	});
+});
+
+describe('a revoked token across rounds', () => {
+	const failing = (_url: string) => ({ status: 0, body: null, probeOk: true });
+	it('one broken release never flags the account', async () => {
+		const s = setup({ batches: [[task(1)], [task(1)], [task(2)]], fetchFn: (u) => (u.endsWith('/1') ? failing(u) : good(u)), identity: () => ({ status: 401 }) });
+		await s.worker.start();
+		expect(s.identityAt).toHaveLength(0);
+		expect(s.state().reconnect).toBe(0);
+	});
+	it('three probe-confirmed failing rounds lead to an identity check; failing twice 60 s apart flags the account (401 posted once)', async () => {
+		const s = setup({ batches: [[task(1)], [task(2)], [task(3)], [task(4)]], fetchFn: failing, identity: (n) => ({ status: n === 1 ? 0 : 401, probeOk: true }) });
+		await s.worker.start();
+		expect(s.urls).toEqual(['https://x/1', 'https://x/2', 'https://x/3']);
+		expect(s.identityAt).toHaveLength(2);
+		expect(s.identityAt[1] - s.identityAt[0]).toBeGreaterThanOrEqual(60_000);
+		expect(s.dones.at(-1)).toEqual([{ kind: 'enrich', releaseId: 0, status: 401, body: null, currency: 'XXX' }]);
+		expect(s.state().reconnect).toBe(1);
+	});
+	it('a successful identity check resets the counter and the worker goes on', async () => {
+		const s = setup({ batches: [[task(1)], [task(2)], [task(3)], [task(4)]], fetchFn: (u) => (u.endsWith('/4') ? good(u) : failing(u)), identity: () => ({ status: 200 }) });
+		await s.worker.start();
+		expect(s.identityAt).toHaveLength(1);
+		expect(s.urls).toContain('https://x/4');
+		expect(s.state().reconnect).toBe(0);
+	});
+	it('a success between failures resets the counter', async () => {
+		const s = setup({ batches: [[task(1)], [task(2)], [task(5)], [task(3)], [task(4)]], fetchFn: (u) => (u.endsWith('/5') ? good(u) : failing(u)), identity: () => ({ status: 401 }) });
+		await s.worker.start();
+		expect(s.identityAt).toHaveLength(0);
+	});
+	it('failures without a healthy probe (offline, rate limit of the root) do not count', async () => {
+		const s = setup({ batches: [[task(1)], [task(2)], [task(3)], [task(4)]], fetchFn: () => ({ status: 0, body: null }), identity: () => ({ status: 401 }) });
+		await s.worker.start();
+		expect(s.identityAt).toHaveLength(0);
 	});
 });
 

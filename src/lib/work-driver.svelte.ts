@@ -108,8 +108,20 @@ const worker = createWorker({
 		if (!res.ok) throw new Error(String(res.status));
 		return (await res.json()) as { tasks: WorkerTask[]; nextAt?: string };
 	},
-	// Three failures 60 s apart before a refused token is believed (and a failed release is skipped meanwhile, see work-core.ts).
-	fetchDiscogs: (url) => fetchDiscogs(url, { strikes: 3 }),
+	// The worker never records suspicions (a Garimpo call for the same release must not inherit them): repeated probe-confirmed
+	// failures across rounds lead to an identity check instead (see work-core.ts).
+	fetchDiscogs: (url) => fetchDiscogs(url, { suspect: false }),
+	checkIdentity: async () => {
+		const res = await fetch(resolve('/api/discogs/sign'), {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ path: '/oauth/identity', query: {} })
+		});
+		const url = res.ok ? ((await res.json().catch(() => null)) as { url?: unknown } | null)?.url : null;
+		// Cannot even be signed (our server unreachable, no token): not a verdict about the Discogs token.
+		if (typeof url !== 'string') return { status: 200, body: null };
+		return fetchDiscogs(url);
+	},
 	tabCalls: () => discogsCallsInLastMinute(),
 	done: async (results: WorkerResult[]) => {
 		try {

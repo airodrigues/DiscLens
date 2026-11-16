@@ -133,10 +133,10 @@ test.describe('a revoked token', () => {
 		await page.request.delete('/disclens/api/account', { headers: { origin: ORIGIN } });
 	});
 
-	test('a release call that fails while the public root answers never flags the account: the worker pauses and does not retry that release', async ({ page }) => {
+	test('a release call that fails while the public root answers does not flag the account when the identity check passes: the worker pauses and does not retry that release', async ({ page }) => {
 		// Discogs answers 401 or 429 without CORS headers, so the browser sees a failed call and the root probe still answers.
-		// The worker cannot tell them apart and never flags the account on its own: it pauses, skips the failed release for
-		// ten minutes and goes on (a refused token is found by the sync or the Garimpo, which are not guesses about one call).
+		// The worker cannot tell them apart from one call: it pauses and skips the failed release for ten minutes. A single
+		// broken release never flags; repeated failures lead to an identity check, which here succeeds, so nothing is flagged.
 		await page.clock.install();
 		const calls = releaseCalls(page);
 		await page.route('**/__mock/discogs/releases/**', (route) => route.abort());
@@ -156,5 +156,26 @@ test.describe('a revoked token', () => {
 		await expect(page.getByTestId('reconnect-line').or(page.getByTestId('reconnect-notice'))).toHaveCount(0);
 		const ids = calls.map((u) => new URL(u).pathname.split("/").pop());
 		expect(new Set(ids).size).toBe(ids.length);
+	});
+
+	test('repeated confirmed failures lead to an identity check, and identity failing twice 60 s apart flags the account', async ({ page }) => {
+		await page.clock.install();
+		const calls = releaseCalls(page);
+		await page.route('**/__mock/discogs/releases/**', (route) => route.abort());
+		await page.goto('/disclens');
+		await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
+		const flagged = page.getByTestId('reconnect-line').or(page.getByTestId('reconnect-notice'));
+		for (let i = 0; i < 10 && calls.length === 0; i++) {
+			await page.clock.runFor(30_000);
+			await page.waitForTimeout(500);
+		}
+		// The login itself used the identity endpoint; only now does it start to fail.
+		await page.route('**/__mock/discogs/oauth/identity**', (route) => route.abort());
+		for (let i = 0; i < 25 && !(await flagged.count()); i++) {
+			await page.clock.runFor(30_000);
+			await page.waitForTimeout(400);
+		}
+		expect(calls.length).toBeGreaterThan(0);
+		await expect(flagged.first()).toBeVisible();
 	});
 });

@@ -9,7 +9,7 @@
 // not proof of a bad token. The first failure of a call is only a suspicion (reported as status 0: callers pause); the
 // same call (path and query, OAuth params aside) failing again at least 60 s after the last counted failure, with the
 // probe still healthy, is another strike, and `strikes` of them (2 by default, 3 for the background worker) read as 401.
-// Any success clears every suspicion, and one not repeated within five minutes is forgotten. State is per tab.
+// A call with `suspect: false` (the worker) never takes part in that count. Any success clears every suspicion, and one not repeated within five minutes is forgotten. State is per tab.
 //
 // Every call made here (probes included) is also logged, so the sync, the Garimpo and the background worker of one tab
 // share a single budget under the Discogs limit of 60 calls a minute (see discogsCallsInLastMinute).
@@ -17,6 +17,8 @@
 export interface DiscogsAnswer {
 	status: number;
 	body: unknown;
+	/** Status 0 only: the public root answered after the failure, so Discogs is reachable (a 429, a 5xx or a refused token). */
+	probeOk?: boolean;
 }
 
 export interface FetchDiscogsOptions {
@@ -26,6 +28,8 @@ export interface FetchDiscogsOptions {
 	/** Failures (at least 60 s apart) of one call that read as a revoked token. Default 2. */
 	strikes?: number;
 	now?: () => number;
+	/** False: the call never records or advances a suspicion (the background worker; its failures are judged by its own rounds). Default true. */
+	suspect?: boolean;
 }
 
 const REAL_ROOT = 'https://api.discogs.com/';
@@ -56,6 +60,31 @@ const prune = (t: number) => {
 export function discogsCallsInLastMinute(t: number = Date.now()): number {
 	prune(t);
 	return calls.length;
+}
+/** Waits until this tab's calls in the last minute are below `limit` (the sync uses it, so it never starts a burst on top of the worker's). */
+export async function waitForRoom(
+	limit: number,
+	o: { signal?: AbortSignal; now?: () => number; sleep?: (ms: number) => Promise<void> } = {}
+): Promise<void> {
+	const now = o.now ?? Date.now;
+	const sleep =
+		o.sleep ??
+		((ms: number) =>
+			new Promise<void>((resolve) => {
+				const done = () => {
+					clearTimeout(timer);
+					o.signal?.removeEventListener('abort', done);
+					resolve();
+				};
+				const timer = setTimeout(done, ms);
+				o.signal?.addEventListener('abort', done, { once: true });
+			}));
+	for (;;) {
+		if (o.signal?.aborted) return;
+		const t = now();
+		if (discogsCallsInLastMinute(t) < limit) return;
+		await sleep(Math.max(50, calls[0] + WINDOW_MS - t + 5));
+	}
 }
 /** Empties the call log (tests). */
 export function resetDiscogsCalls() {
@@ -95,6 +124,7 @@ export async function fetchDiscogs(url: string, opts: FetchDiscogsOptions = {}):
 			const probe = await f(opts.probeUrl ?? probeUrlFor(url), { signal: opts.signal });
 			await probe.body?.cancel().catch(() => {});
 			if (probe.status >= 200 && probe.status < 300) {
+				if (opts.suspect === false) return { status: 0, body: null, probeOk: true };
 				const key = keyOf(url);
 				const t = now();
 				let s = suspected.get(key);
@@ -108,6 +138,7 @@ export async function fetchDiscogs(url: string, opts: FetchDiscogsOptions = {}):
 						return { status: 401, body: null };
 					}
 				}
+				return { status: 0, body: null, probeOk: true };
 			}
 		} catch (e) {
 			if (isAbort(e)) throw e;

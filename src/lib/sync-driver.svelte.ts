@@ -2,7 +2,7 @@
 // (automatic run when the data is older than six hours). The loop itself lives in sync-core.ts.
 import { invalidate, invalidateAll } from '$app/navigation';
 import { resolve } from '$app/paths';
-import { fetchDiscogs } from '#lib/discogs-fetch.js';
+import { fetchDiscogs, waitForRoom } from '#lib/discogs-fetch.js';
 import { href } from '#lib/i18n.js';
 import { refreshLibrary } from '#lib/offline/client.js';
 import { createSyncRunner, newSyncState } from '#lib/sync-core.js';
@@ -19,7 +19,11 @@ const runner = createSyncRunner(syncState, {
 	ownerId: tabId,
 	next: (signal) => fetch(resolve('/api/sync/next'), { method: 'POST', signal }),
 	// A bare GET (no custom headers, so no preflight). A 401 (revoked token) arrives without CORS headers: fetchDiscogs tells it from a network failure or a 429 (status 0).
-	fetchDiscogs: (url, signal) => fetchDiscogs(url, { signal }),
+	// Waits for room under 55 calls a minute in this tab first (the worker may have just spent its share).
+	fetchDiscogs: async (url, signal) => {
+		await waitForRoom(55, { signal });
+		return fetchDiscogs(url, { signal });
+	},
 	post: (step, responses, signal) =>
 		fetch(resolve('/api/sync/step'), {
 			method: 'POST',

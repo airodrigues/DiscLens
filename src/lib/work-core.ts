@@ -25,7 +25,9 @@ export interface WorkerDeps {
 	/** Asks the server for up to 5 due tasks (empty when nothing is due) and the instant (ISO) to ask again when there are none. */
 	next(): Promise<{ tasks: WorkerTask[]; nextAt?: string | null }>;
 	/** One signed GET from this browser. Status 0 is a network failure or a Discogs 429; 401 a revoked token (see discogs-fetch.ts). */
-	fetchDiscogs(url: string): Promise<{ status: number; body: unknown }>;
+	fetchDiscogs(url: string): Promise<{ status: number; body: unknown; probeOk?: boolean }>;
+	/** One signed /oauth/identity GET with the normal two-strike rule (status 0 on the first failure, 401 on a second one 60 s later). Optional. */
+	checkIdentity?(): Promise<{ status: number; body: unknown; probeOk?: boolean }>;
 	/** Posts the results: 'unauthorized' when there is no session any more, 'reconnect' when the server flagged the account (Discogs refused its token), 'error' when it could not store them. */
 	done(results: WorkerResult[]): Promise<'ok' | 'unauthorized' | 'reconnect' | 'error'>;
 	/** Visible, online, no sync running (nor one that just ended), not on the Garimpo, and this tab holds the cross-tab lock. */
@@ -46,12 +48,17 @@ export interface WorkerDeps {
 /** At most this many Discogs calls in any rolling minute. Discogs allows 60 per person (per address); the other 10 stay for
  * the Garimpo, the sync and the public probe, so a first fill of the map is fast without hitting the limit. */
 export const MAX_CALLS_PER_MINUTE = 50;
-/** The whole tab (sync, Garimpo, probes and worker together) stays at or under this in any rolling minute: the worker only
- * calls while the tab's total is below it, so what the worker leaves for the others is whatever it has not used. */
+/** Only the worker is held to the tab's budget: it calls only while the tab's total (sync, Garimpo, probes and worker) is
+ * below this. The sync waits for room below 55 before each call (waitForRoom); the Garimpo is not throttled (a few interactive calls). */
 export const MAX_TAB_CALLS_PER_MINUTE = 50;
 /** The worker keeps quiet this long after a sync ends, and a release it failed on is left alone this long. */
 export const QUIET_AFTER_SYNC_MS = 60_000;
 export const SKIP_FAILED_MS = 10 * 60_000;
+/** Rounds that failed with a healthy public probe, at least a minute apart, before the identity check. */
+const CONFIRMED_ROUNDS = 3;
+const CONFIRM_GAP_MS = 60_000;
+/** The identity check is repeated this long after a failure (the strike rule wants 60 s between failures). */
+const IDENTITY_RETRY_MS = 61_000;
 const TAB_RECHECK_MS = 1_000;
 export const PAUSE_MS = 60_000;
 /** The shortest and longest idle wait when the server says nothing is due (the server caps `nextAt` at an hour as well). */
@@ -108,6 +115,9 @@ export function createWorker(deps: WorkerDeps) {
 	/** Releases whose call failed: not tried again for a while, even when the server hands them out first once more. */
 	const skipUntil = new Map<number, number>();
 	let running: Promise<void> | null = null;
+	let confirmed = 0;
+	let lastConfirmedAt = -Infinity;
+	let identityDue = false;
 
 	/** Sleeps, but `wake()` or `stop()` cut it short (the tab became visible again, the page is closing). */
 	const sleep = (ms: number) =>
@@ -135,7 +145,27 @@ export function createWorker(deps: WorkerDeps) {
 		}
 	}
 
+	/** The token looks refused: a 401 for a release no one can be blamed for. Posts it so the server flags the account. */
+	async function reportRevoked(): Promise<void> {
+		const outcome = await deps.done([{ kind: 'enrich', releaseId: 0, status: 401, body: null, currency: 'XXX' }]);
+		stopped = true;
+		if (outcome === 'unauthorized') deps.onUnauthorized?.();
+		else deps.onReconnect?.();
+	}
+
+	/** Several rounds failed (probe healthy): asks Discogs who this token is. Only a failure repeated 60 s later flags the account. */
+	async function identityCheck(): Promise<void> {
+		await reserve();
+		if (stopped || !deps.canRun()) return;
+		const r = await deps.checkIdentity!();
+		if (r.status === 0) return void (await sleep(IDENTITY_RETRY_MS));
+		identityDue = false;
+		confirmed = 0;
+		if (r.status === 401) await reportRevoked();
+	}
+
 	async function round(): Promise<void> {
+		if (identityDue && deps.checkIdentity) return identityCheck();
 		const { tasks: offered, nextAt } = await deps.next();
 		if (stopped) return;
 		const tasks = offered.filter((t) => (skipUntil.get(t.releaseId) ?? 0) <= now());
@@ -154,7 +184,15 @@ export function createWorker(deps: WorkerDeps) {
 			await reserve();
 			if (stopped || !deps.canRun()) break; // the wait for a call slot can be long: look again
 			const r = await deps.fetchDiscogs(task.url);
+			if (r.status !== 0) {
+				confirmed = 0;
+				identityDue = false;
+			}
 			if (r.status === 0) {
+				if (r.probeOk && now() - lastConfirmedAt >= CONFIRM_GAP_MS) {
+					lastConfirmedAt = now();
+					if (++confirmed >= CONFIRMED_ROUNDS) identityDue = true;
+				}
 				// Network failure or a Discogs 429 (no CORS headers): nothing is reported, wait a minute.
 				pause = true;
 				skipUntil.set(task.releaseId, now() + SKIP_FAILED_MS);
