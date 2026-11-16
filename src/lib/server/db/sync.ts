@@ -363,3 +363,8 @@ export function clearUserPrices(db: D1Database, userId: number): D1PreparedState
 		db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId)
 	);
 }
+
+/** Drops the step lock (logout: the step this session had in flight will never be applied, so nobody should wait 30 s for it). */
+export async function releaseSyncLock(db: D1Database, userId: number): Promise<void> {
+	await db.prepare('UPDATE sync_state SET locked_at = NULL WHERE user_id = ?').bind(userId).run();
+}

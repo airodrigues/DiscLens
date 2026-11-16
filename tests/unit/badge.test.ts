@@ -6,7 +6,7 @@ import { getShell } from '../../src/lib/server/db/library';
 import { upsertUser } from '../../src/lib/server/db/users';
 import { createDiscogsClient } from '../../src/lib/server/discogs/client';
 import { createMockFetch } from '../../src/lib/server/discogs/mock';
-import { runSyncStep } from '../../src/lib/server/sync';
+import { runSyncStep } from './sync-helpers';
 import { POST as seen } from '../../src/routes/api/badge/seen/+server';
 import { migrate } from './helpers';
 import { referenceBadgeFor } from './reference-badge';

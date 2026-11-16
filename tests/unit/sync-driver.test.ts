@@ -8,20 +8,44 @@ const memory = (init: Record<string, string> = {}) => {
 	return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m };
 };
 
-function setup(steps: Array<() => Response | Promise<Response>>, storage: ReturnType<typeof memory> = memory(), now = () => 1_000_000, ownerId?: string) {
+/**
+ * `steps` are the answers of the server to the posted responses (one per step); `next` answers the request for the
+ * step's URLs (default: one URL per step); `fetchDiscogs` answers each Discogs URL.
+ */
+function setup(
+	steps: Array<() => Response | Promise<Response>>,
+	storage: ReturnType<typeof memory> = memory(),
+	now = () => 1_000_000,
+	ownerId?: string,
+	over: { next?: () => Response | Promise<Response>; fetchDiscogs?: (url: string) => Promise<{ status: number; body: unknown }>; onUnauthorized?: () => void } = {}
+) {
 	const state = newSyncState();
 	let calls = 0;
 	let done = 0;
+	const log: string[] = [];
+	const posted: Array<{ step: unknown; responses: unknown }> = [];
 	const runner = createSyncRunner(state, {
-		step: async () => steps[Math.min(calls++, steps.length - 1)](),
-		onUnauthorized: () => {},
+		next: async () => {
+			log.push('next');
+			return over.next ? over.next() : json(200, { phase: 'collection', page: calls + 1, urls: [`u${calls + 1}`] });
+		},
+		fetchDiscogs: async (url) => {
+			log.push(`fetch ${url}`);
+			return over.fetchDiscogs ? over.fetchDiscogs(url) : { status: 200, body: { url } };
+		},
+		post: async (step, responses) => {
+			log.push('post');
+			posted.push({ step, responses });
+			return steps[Math.min(calls++, steps.length - 1)]();
+		},
+		onUnauthorized: over.onUnauthorized ?? (() => {}),
 		onDone: async () => void done++,
 		storage,
 		now,
 		ownerId,
 		sleep: async () => {}
 	});
-	return { state, runner, storage, calls: () => calls, done: () => done };
+	return { state, runner, storage, calls: () => calls, done: () => done, log, posted };
 }
 
 describe('sync runner', () => {
@@ -95,8 +119,62 @@ describe('sync runner', () => {
 	});
 
 	it('no_token ends quietly as idle', async () => {
-		const s = setup([() => json(409, { error: 'no_token' })]);
+		const s = setup([], memory(), () => 1_000_000, undefined, { next: () => json(409, { error: 'no_token' }) });
 		await s.runner.start({ auto: true });
 		expect(s.state).toMatchObject({ status: 'idle', noToken: true });
+		expect(s.log).toEqual(['next']);
+	});
+
+	it('per step: next, then every Discogs URL, then post with the step and the answers; stops at done', async () => {
+		const s = setup(
+			[() => json(200, { phase: 'wants', page: 1, pages: null, error: null }), () => json(200, DONE)],
+			memory(),
+			() => 1_000_000,
+			undefined,
+			{ next: undefined }
+		);
+		await s.runner.start({ auto: false });
+		expect(s.log).toEqual(['next', 'fetch u1', 'post', 'next', 'fetch u2', 'post']);
+		expect(s.posted[0]).toEqual({ step: { phase: 'collection', page: 1 }, responses: [{ status: 200, body: { url: 'u1' } }] });
+		expect(s.state.status).toBe('done');
+	});
+
+	it('the folders step posts both answers in order', async () => {
+		const s = setup([() => json(200, DONE)], memory(), () => 1_000_000, undefined, {
+			next: () => json(200, { phase: 'folders', page: 1, urls: ['profile', 'folders'] })
+		});
+		await s.runner.start({ auto: false });
+		expect(s.log).toEqual(['next', 'fetch profile', 'fetch folders', 'post']);
+		expect((s.posted[0].responses as unknown[]).length).toBe(2);
+	});
+
+	it('a rejected Discogs fetch is posted as status 0 and the error shows', async () => {
+		const s = setup([() => json(200, { phase: 'collection', page: 2, pages: 2, error: 'rate_limited' })], memory(), () => 1_000_000, undefined, {
+			fetchDiscogs: async () => ({ status: 0, body: null })
+		});
+		await s.runner.start({ auto: false });
+		expect(s.posted[0].responses).toEqual([{ status: 0, body: null }]);
+		expect(s.state).toMatchObject({ status: 'error', errorCode: 'rate_limited' });
+		expect(s.state.progress).toMatchObject({ phase: 'collection', page: 2 });
+	});
+
+	it('a 401 from the server, on next or on post, ends the session handling', async () => {
+		let out = 0;
+		const onPost = setup([() => json(401, { error: 'unauthorized' })], memory(), () => 1_000_000, undefined, { onUnauthorized: () => void out++ });
+		await onPost.runner.start({ auto: true });
+		const onNext = setup([], memory(), () => 1_000_000, undefined, { next: () => json(401, {}), onUnauthorized: () => void out++ });
+		await onNext.runner.start({ auto: true });
+		expect(out).toBe(2);
+		expect(onNext.log).toEqual(['next']);
+	});
+
+	it('a busy answer waits and asks again', async () => {
+		let n = 0;
+		const s = setup([() => json(200, DONE)], memory(), () => 1_000_000, undefined, {
+			next: () => (n++ < 2 ? json(409, { error: 'busy' }) : json(200, { phase: 'value', page: 1, urls: ['u'] }))
+		});
+		await s.runner.start({ auto: true });
+		expect(s.log.filter((l) => l === 'next')).toHaveLength(3);
+		expect(s.state.status).toBe('done');
 	});
 });

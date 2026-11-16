@@ -8,6 +8,12 @@ test.beforeEach(async ({ context }) => {
 	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
 });
 
+// A test that leaves while its sync step is in flight keeps the account's step lock for 30 s, which would make the next
+// test's login wait for it: every test removes the account (a 401 when it already logged out is fine).
+test.afterEach(async ({ page }) => {
+	await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } });
+});
+
 async function mockLogin(page: Page) {
 	await page.goto('/disclens');
 	await page.getByRole('link', { name: 'Conectar com Discogs' }).click();

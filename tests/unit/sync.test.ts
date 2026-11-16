@@ -9,9 +9,10 @@ import {
 	type DiscogsClient
 } from '../../src/lib/server/discogs/client';
 import { createMockFetch, forcedMockFail, parseMockFail } from '../../src/lib/server/discogs/mock';
-import { runSyncStep, SyncBusyError, type SyncProgress } from '../../src/lib/server/sync';
+import { applySyncResponses, nextSyncRequests, SyncBusyError, type SyncProgress } from '../../src/lib/server/sync';
 import type { User } from '../../src/lib/types';
 import { migrate } from './helpers';
+import { answer, plainSigner, runSyncStep } from './sync-helpers';
 
 const db = env.DB;
 const user: User = { id: 9001, username: 'mockuser', currency: 'BRL', locale: 'pt' };
@@ -207,7 +208,7 @@ describe('errors and resuming', () => {
 		[new DiscogsError(503, 'x'), 'discogs_unavailable'],
 		[new DiscogsError(401, 'x'), 'unauthorized'],
 		[new DiscogsError(404, 'x'), 'unknown'],
-		[new TypeError('fetch failed'), 'discogs_unavailable']
+		[new TypeError('fetch failed'), 'rate_limited'] // a network error reaches the server as status 0
 	])('maps %o to %s', async (err, code) => {
 		const p = await runSyncStep(db, hooked(() => { throw err; }), user);
 		expect(p).toEqual({ phase: 'folders', page: 1, pages: null, error: code });
@@ -420,15 +421,23 @@ describe('lock fencing', () => {
 		expect(row).toEqual({ phase: 'wants', page: 3, pages: 5, error: null, locked_at: stolen });
 	});
 
-	it('a late failure does not write the error or release the newer lock either', async () => {
+	it('a late failure from a step that no longer matches does not write the error or release the newer lock either', async () => {
 		const stolen = new Date(Date.now() + 1000).toISOString();
 		const client = hooked(async () => {
-			await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stolen, user.id).run();
+			await db.prepare("UPDATE sync_state SET locked_at = ?, phase = 'wants', page = 2 WHERE user_id = ?").bind(stolen, user.id).run();
 			throw new DiscogsError(500, 'x');
 		});
-		await runSyncStep(db, client, user);
+		await expect(runSyncStep(db, client, user)).rejects.toBeInstanceOf(SyncBusyError);
 		const row = await db.prepare('SELECT error, locked_at FROM sync_state WHERE user_id = ?').bind(user.id).first();
 		expect(row).toEqual({ error: null, locked_at: stolen });
+	});
+
+	it('a step posted after the lock was released (another tab finished it) is refused', async () => {
+		const next = await nextSyncRequests(db, user, plainSigner);
+		if (next === 'busy') throw new Error('busy');
+		const responses = [await answer(mockClient(), next.urls[0]), await answer(mockClient(), next.urls[1])];
+		expect((await applySyncResponses(db, user, next, responses)).phase).toBe('collection');
+		await expect(applySyncResponses(db, user, next, responses)).rejects.toBeInstanceOf(SyncBusyError);
 	});
 });
 
@@ -455,7 +464,10 @@ describe('statement budget', () => {
 			},
 			batch: (stmts: D1PreparedStatement[]) => db.batch(stmts)
 		} as unknown as D1Database;
-		const p = await runSyncStep(counting, mockClient(), user); // collection page 1: 100 items
+		const next = await nextSyncRequests(db, user, plainSigner);
+		if (next === 'busy') throw new Error('busy');
+		const responses = [await answer(mockClient(), next.urls[0])];
+		const p = await applySyncResponses(counting, user, next, responses); // collection page 1: 100 items (a request of its own)
 		expect(p).toMatchObject({ phase: 'collection', page: 2, error: null });
 		expect(await n('SELECT COUNT(*) AS n FROM collection_items')).toBe(100);
 		expect(prepares).toBeLessThanOrEqual(40);
@@ -566,7 +578,7 @@ describe('folders and value writes are fenced by the sync lock', () => {
 		await db.prepare("UPDATE sync_state SET phase = 'folders', page = 1, pages = NULL, locked_at = NULL WHERE user_id = ?").bind(user.id).run();
 		const stolen = new Date(Date.now() + 1000).toISOString();
 		const client = hooked(async () => {
-			await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stolen, user.id).run();
+			await db.prepare("UPDATE sync_state SET locked_at = ?, phase = 'wants' WHERE user_id = ?").bind(stolen, user.id).run();
 		}, (path, data) => {
 			if (path.endsWith('/collection/folders')) data.folders = [{ id: 77, name: 'Late', count: 1 }];
 		});
@@ -581,7 +593,7 @@ describe('folders and value writes are fenced by the sync lock', () => {
 		const before = await getCollectionValue(db, user.id);
 		const stolen = new Date(Date.now() + 1000).toISOString();
 		const client = hooked(async () => {
-			await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stolen, user.id).run();
+			await db.prepare("UPDATE sync_state SET locked_at = ?, phase = 'done' WHERE user_id = ?").bind(stolen, user.id).run();
 		}, (path, data) => {
 			if (path.endsWith('/collection/value')) Object.assign(data, { minimum: 'LATE', median: 'LATE', maximum: 'LATE' });
 		});
@@ -647,7 +659,7 @@ describe('bounded restarts', () => {
 		const client = hooked(async (path, q) => {
 			if (path.endsWith('/collection/folders/0/releases') && q?.page === 2) {
 				hit = true;
-				await db.prepare('UPDATE sync_state SET locked_at = ? WHERE user_id = ?').bind(stolen, user.id).run();
+				await db.prepare('UPDATE sync_state SET locked_at = ?, page = 3 WHERE user_id = ?').bind(stolen, user.id).run();
 				throw new DiscogsError(404, 'gone');
 			}
 		});

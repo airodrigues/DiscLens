@@ -6,10 +6,10 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 const asUser = (context: BrowserContext, id: number) =>
 	context.addCookies([{ name: 'dl_dev_user', value: String(id), url: test.info().project.use.baseURL ?? 'http://localhost:4173' }]);
 
-/** Counts every POST to the sync step; each answer is delayed so the status line can be seen. */
+/** Counts every POST that asks for a sync step (/api/sync/next); each answer is delayed so the status line can be seen. */
 async function countSyncSteps(page: Page, delayMs = 700) {
 	const state = { n: 0 };
-	await page.route('**/api/sync/step', async (route) => {
+	await page.route('**/api/sync/next', async (route) => {
 		state.n++;
 		await new Promise((r) => setTimeout(r, delayMs));
 		await route.continue();

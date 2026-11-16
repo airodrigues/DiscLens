@@ -8,6 +8,15 @@ export interface SyncProgress {
 	error: string | null;
 }
 
+export interface SyncStep {
+	phase: SyncProgress['phase'];
+	page: number;
+}
+export interface DiscogsAnswer {
+	status: number;
+	body: unknown;
+}
+
 export type SyncStatus = 'idle' | 'running' | 'done' | 'error';
 
 export interface SyncState {
@@ -24,8 +33,12 @@ export interface SyncState {
 export const newSyncState = (): SyncState => ({ status: 'idle', auto: false, progress: null, errorCode: null, noToken: false, barMax: 0 });
 
 export interface SyncDeps {
-	/** POSTs one step; the AbortSignal cancels it. */
-	step(signal: AbortSignal): Promise<Response>;
+	/** Claims the next step: 200 `{phase, page, urls}`, 409 busy / no_token, 401 session gone. */
+	next(signal: AbortSignal): Promise<Response>;
+	/** One signed GET to Discogs, from this browser. A network failure (or a Discogs 429, which arrives without CORS headers) is `{status: 0}`. */
+	fetchDiscogs(url: string, signal: AbortSignal): Promise<DiscogsAnswer>;
+	/** Posts the step's answers; the server validates and stores them and answers with the progress. */
+	post(step: SyncStep, responses: DiscogsAnswer[], signal: AbortSignal): Promise<Response>;
 	/** Called on a 401 (session gone). */
 	onUnauthorized(): void;
 	/** Called after a completed sync: refresh page data and the offline copy. */
@@ -38,7 +51,8 @@ export interface SyncDeps {
 }
 
 const BUSY_WAIT_MS = 1000;
-const BUSY_TRIES = 30;
+// A step claimed by a page that was closed keeps its lock for 30 s (LOCK_TTL_MS): wait it out.
+const BUSY_TRIES = 45;
 export const LOCK_KEY = 'dl_sync_lock';
 export const LOCK_STALE_MS = 120_000;
 const LOCK_WAIT_MS = 2000;
@@ -132,8 +146,19 @@ export function createSyncRunner(state: SyncState, deps: SyncDeps) {
 		try {
 			for (;;) {
 				touchLock();
-				const res = await deps.step(mine.signal);
+				const claim = await deps.next(mine.signal);
 				if (stopped()) return;
+				let res = claim;
+				if (claim.status === 200) {
+					const step = (await claim.json()) as SyncStep & { urls: string[] };
+					const responses: DiscogsAnswer[] = [];
+					for (const url of step.urls) {
+						responses.push(await deps.fetchDiscogs(url, mine.signal));
+						if (stopped()) return;
+					}
+					res = await deps.post({ phase: step.phase, page: step.page }, responses, mine.signal);
+					if (stopped()) return;
+				}
 				if (res.status === 401) {
 					deps.onUnauthorized();
 					return;
