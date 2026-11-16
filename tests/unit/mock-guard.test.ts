@@ -2,7 +2,7 @@ import { env as cfEnv } from 'cloudflare:workers';
 import { afterEach, describe, expect, it } from 'vitest';
 import { devUserId } from '../../src/lib/server/dev-user';
 import { discogsEnv } from '../../src/lib/server/discogs-env';
-import { isLocalHost, mockActive } from '../../src/lib/server/discogs/mock';
+import { answerMockUrl, isLocalHost, mockActive } from '../../src/lib/server/discogs/mock';
 import { fakeCookies } from './helpers';
 
 const e = cfEnv as unknown as Record<string, string | undefined>;
@@ -61,5 +61,22 @@ describe('the dev user needs DEV_USER_ID and a localhost request', () => {
 	});
 	it('is never honored without DEV_USER_ID', () => {
 		expect(devUserId({}, fakeCookies({ dl_dev_user: '3' }), url('localhost'))).toBeNull();
+	});
+});
+
+describe('mock song search', () => {
+	const ask = async (track: string, page: number) => {
+		const u = new URL('https://api.discogs.com/database/search');
+		for (const [k, v] of Object.entries({ track, type: 'release', sort: 'have', sort_order: 'desc', per_page: 50, page })) u.searchParams.set(k, String(v));
+		return (await answerMockUrl(u).then((r) => r.json())) as { pagination: { items: number; pages: number; page: number }; results: Array<{ id: number }> };
+	};
+	it('pages the tracks fixture: 50 then 10, and a non-matching term is empty', async () => {
+		const p1 = await ask('Lua de Março', 1);
+		expect([p1.results.length, p1.pagination.items, p1.pagination.pages, p1.pagination.page]).toEqual([50, 60, 2, 1]);
+		const p2 = await ask('Lua de Março', 2);
+		expect(p2.results.length).toBe(10);
+		expect(new Set([...p1.results, ...p2.results].map((r) => r.id)).size).toBe(60);
+		const none = await ask('zzzz nothing', 1);
+		expect([none.results.length, none.pagination.items]).toEqual([0, 0]);
 	});
 });

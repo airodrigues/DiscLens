@@ -114,6 +114,17 @@ function catalog(url: URL, fail: MockFail | undefined, fx: Fixtures): Response |
 	if (url.pathname === '/database/search') {
 		const failed = failing('search');
 		if (failed) return failed;
+		const track = url.searchParams.get('track');
+		if (track !== null) {
+			const t = normalizeText(track);
+			const all = searchFixtures.tracks.find((e) => t.includes(e.match))?.results ?? [];
+			const perPage = Math.max(1, Math.min(100, Number(url.searchParams.get('per_page')) || 50));
+			const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
+			return json({
+				pagination: { page, pages: Math.ceil(all.length / perPage), per_page: perPage, items: all.length, urls: {} },
+				results: all.slice((page - 1) * perPage, page * perPage)
+			});
+		}
 		const barcode = url.searchParams.get('barcode');
 		const q = normalizeText(url.searchParams.get('q') ?? '');
 		const results = barcode
