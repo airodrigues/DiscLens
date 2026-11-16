@@ -27,7 +27,7 @@ function setup(
 	const runner = createSyncRunner(state, {
 		next: async () => {
 			log.push('next');
-			return over.next ? over.next() : json(200, { phase: 'collection', page: calls + 1, urls: [`u${calls + 1}`] });
+			return over.next ? over.next() : json(200, { phase: 'collection', page: calls + 1, token: `t${calls + 1}`, urls: [`u${calls + 1}`] });
 		},
 		fetchDiscogs: async (url) => {
 			log.push(`fetch ${url}`);
@@ -135,13 +135,13 @@ describe('sync runner', () => {
 		);
 		await s.runner.start({ auto: false });
 		expect(s.log).toEqual(['next', 'fetch u1', 'post', 'next', 'fetch u2', 'post']);
-		expect(s.posted[0]).toEqual({ step: { phase: 'collection', page: 1 }, responses: [{ status: 200, body: { url: 'u1' } }] });
+		expect(s.posted[0]).toEqual({ step: { phase: 'collection', page: 1, token: 't1' }, responses: [{ status: 200, body: { url: 'u1' } }] });
 		expect(s.state.status).toBe('done');
 	});
 
 	it('the folders step posts both answers in order', async () => {
 		const s = setup([() => json(200, DONE)], memory(), () => 1_000_000, undefined, {
-			next: () => json(200, { phase: 'folders', page: 1, urls: ['profile', 'folders'] })
+			next: () => json(200, { phase: 'folders', page: 1, token: 'tf', urls: ['profile', 'folders'] })
 		});
 		await s.runner.start({ auto: false });
 		expect(s.log).toEqual(['next', 'fetch profile', 'fetch folders', 'post']);

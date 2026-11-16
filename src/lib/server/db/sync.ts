@@ -134,16 +134,30 @@ export interface FolderInput {
 	count: number;
 }
 
-/** Replaces the user's folders and moves on, in one batch. */
+/**
+ * Replaces the user's folders and moves on, in one batch. `currency` (the validated profile currency, or null) is
+ * applied in the same fenced batch: when it differs from the stored one, the prices go and the currency changes.
+ */
 export async function commitFolders(
 	db: D1Database,
 	userId: number,
 	folders: FolderInput[],
 	next: Next,
 	now: string,
-	lock: string
+	lock: string,
+	currency: string | null = null
 ): Promise<boolean> {
 	return applied(db, [
+		...(currency
+			? [
+					...['release_prices', 'price_snapshots', 'fetch_backoff'].map((table) =>
+						db
+							.prepare(`DELETE FROM ${table} WHERE user_id = ? AND ${HOLDS_LOCK} AND (SELECT currency FROM users WHERE id = ?) <> ?`)
+							.bind(userId, userId, lock, userId, currency)
+					),
+					db.prepare(`UPDATE users SET currency = ? WHERE id = ? AND ${HOLDS_LOCK}`).bind(currency, userId, userId, lock)
+				]
+			: []),
 		db.prepare(`DELETE FROM folders WHERE user_id = ? AND ${HOLDS_LOCK}`).bind(userId, userId, lock),
 		...folders.map((f) =>
 			db
@@ -169,6 +183,18 @@ function chunks<T>(rows: T[], size: number): T[][] {
 /** Last row wins: a multi-row upsert must not carry the same key twice. */
 function uniqueBy<T>(rows: T[], key: (r: T) => number): T[] {
 	return [...new Map(rows.map((r) => [key(r), r])).values()];
+}
+
+/** Deletes this user's releases rows that neither their collection nor their wantlist references any more (fenced). */
+function sweepOrphanReleases(db: D1Database, userId: number, lock: string) {
+	return db
+		.prepare(
+			`DELETE FROM releases WHERE user_id = ?1
+			 AND EXISTS (SELECT 1 FROM sync_state WHERE user_id = ?1 AND locked_at = ?2)
+			 AND id NOT IN (SELECT release_id FROM collection_items WHERE user_id = ?1)
+			 AND id NOT IN (SELECT release_id FROM wants WHERE user_id = ?1)`
+		)
+		.bind(userId, lock);
 }
 
 const placeholders = (rows: number, perRow: string) => Array(rows).fill(perRow).join(', ');
@@ -268,7 +294,8 @@ export async function commitCollectionPage(
 							 AND (SELECT COUNT(*) FROM collection_items WHERE user_id = ?1 AND seen = 1) = ?2
 							 AND EXISTS (SELECT 1 FROM sync_state WHERE user_id = ?1 AND locked_at = ?3)`
 						)
-						.bind(userId, c.total, lock)
+						.bind(userId, c.total, lock),
+					sweepOrphanReleases(db, userId, lock)
 				]
 			: []),
 		advance(db, userId, c.next, now, lock)
@@ -314,7 +341,8 @@ export async function commitWantsPage(
 							 AND (SELECT COUNT(*) FROM wants WHERE user_id = ?1 AND seen = 1) = ?2
 							 AND EXISTS (SELECT 1 FROM sync_state WHERE user_id = ?1 AND locked_at = ?3)`
 						)
-						.bind(userId, c.total, lock)
+						.bind(userId, c.total, lock),
+					sweepOrphanReleases(db, userId, lock)
 				]
 			: []),
 		advance(db, userId, c.next, now, lock)

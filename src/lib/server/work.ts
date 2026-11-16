@@ -166,10 +166,11 @@ export async function applyWork(db: D1Database, user: User, results: WorkResult[
 	for (const r of results.slice(0, MAX_RESULTS)) {
 		if (!r || (r.kind !== 'enrich' && r.kind !== 'price') || !Number.isInteger(r.releaseId) || r.releaseId <= 0 || !Number.isInteger(r.status)) continue;
 		const currency = typeof r.currency === 'string' && /^[A-Z]{3}$/.test(r.currency) ? r.currency : '';
-		if (r.status === 200 && isRecord(r.body) && r.body.id === r.releaseId && currency) {
+		// A real release answer always carries num_for_sale; without it the body (say, only an id) must not overwrite a stored price.
+		const num = isRecord(r.body) && typeof r.body.num_for_sale === 'number' && Number.isInteger(r.body.num_for_sale) && r.body.num_for_sale >= 0 ? r.body.num_for_sale : null;
+		if (r.status === 200 && isRecord(r.body) && r.body.id === r.releaseId && currency && num !== null) {
 			const country = typeof r.body.country === 'string' && r.body.country ? r.body.country.slice(0, 120) : null;
 			const price = typeof r.body.lowest_price === 'number' && Number.isFinite(r.body.lowest_price) && r.body.lowest_price >= 0 ? r.body.lowest_price : null;
-			const num = typeof r.body.num_for_sale === 'number' && Number.isInteger(r.body.num_for_sale) && r.body.num_for_sale >= 0 ? r.body.num_for_sale : 0;
 			if (r.kind === 'enrich') {
 				// A known country is kept when Discogs reports none.
 				out.push(db.prepare('UPDATE releases SET country = COALESCE(?3, country), enriched_at = ?4 WHERE user_id = ?1 AND id = ?2').bind(user.id, r.releaseId, country, at));

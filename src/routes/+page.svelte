@@ -6,6 +6,7 @@
 	import Seo from '#lib/components/Seo.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { resolve } from '$app/paths';
+	import { cleanCode } from '#lib/device-code.js';
 	import { href, switchLocale } from '#lib/i18n.js';
 	import { getLocale, localizeHref, locales } from '#lib/paraglide/runtime.js';
 
@@ -100,10 +101,14 @@
 						type="text"
 						inputmode="numeric"
 						pattern={'[0-9]{6}'}
-						maxlength="6"
 						autocomplete="one-time-code"
 						required
-						bind:value={code}
+						value={code}
+						oninput={(e) => {
+							// Paste or typing: digits only, six at most (the field itself is rewritten, the state may not change).
+							code = cleanCode(e.currentTarget.value);
+							e.currentTarget.value = code;
+						}}
 						class="min-h-12 w-[10.5rem] rounded-[2px] border border-ink bg-transparent px-3 font-mono text-[22px] tracking-[0.3em] text-ink"
 					/>
 					<Button variant="primary" type="submit" disabled={codeBusy || code.length !== 6}>{m.landing_code_submit()}</Button>

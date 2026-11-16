@@ -245,3 +245,18 @@ describe('POST /api/badge/seen', () => {
 		expect((await call(null, origin)).status).toBe(401);
 	});
 });
+
+describe('badge isolation between users', () => {
+	it("a non-null badge is computed from the user's own items only; another user's items and genres never leak in", async () => {
+		await craftUser(61, many(BADGE_MIN, '["Rock"]', '["Punk"]'));
+		await craftUser(62, [...many(BADGE_MIN + 3, '["Jazz"]', '["Bebop"]'), ...many(2, '["Rock"]', '["Punk"]')]);
+		const a = await compute(61);
+		expect(a.badge).toEqual({ genre: 'Rock', count: BADGE_MIN, total: BADGE_MIN, percent: 100, styles: ['Punk'] });
+		const b = await compute(62);
+		expect(b.badge).toEqual({ genre: 'Jazz', count: BADGE_MIN + 3, total: BADGE_MIN + 5, percent: 87, styles: ['Bebop'] });
+		// recomputing one user leaves the other's columns alone
+		await db.prepare("UPDATE releases SET genres = '[\"Folk\"]' WHERE user_id = 62").run();
+		await compute(62);
+		expect(readBadge(await row(61)).badge).toEqual(a.badge);
+	});
+});

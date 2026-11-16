@@ -67,7 +67,9 @@
 			? m.dig_error_rate_limited()
 			: errorCode === 'discogs_unavailable'
 				? m.dig_error_unavailable()
-				: m.dig_error_generic()
+				: errorCode === 'not_allowed'
+					? m.dig_error_not_allowed()
+					: m.dig_error_generic()
 	);
 
 	// Text typed before hydration finished (the field is usable as soon as the HTML arrives) has no handler yet.
@@ -468,8 +470,12 @@
 			{:else if detailFailed}
 				<div data-testid="dig-release-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
 					<p class="m-0 text-[15px]">
-							{detailCode === 'rate_limited' ? m.dig_error_rate_limited() : m.dig_release_error()}
-						</p>
+						{detailCode === 'rate_limited'
+							? m.dig_error_rate_limited()
+							: detailCode === 'not_allowed'
+								? m.dig_error_not_allowed()
+								: m.dig_release_error()}
+					</p>
 					<Button variant="outline" onclick={() => selectedId !== null && loadDetail(selectedId)}>
 						{m.dig_retry()}
 					</Button>

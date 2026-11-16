@@ -136,9 +136,13 @@ test('the endpoint needs a same-origin Origin header and a stored token', async 
 		expect((await page.request.post(path)).status()).toBe(403);
 		const foreign = await page.request.post(path, { headers: { origin: 'https://evil.example' } });
 		expect(foreign.status()).toBe(403);
-		const noToken = await page.request.post(path, { headers: { origin: 'http://localhost:4173' } });
+		// next: no token, nothing to sign. step: a well-formed post nobody claimed is busy (no database lookup for the token).
+		const noToken = await page.request.post(path, {
+			headers: { origin: 'http://localhost:4173' },
+			data: route === 'step' ? { phase: 'folders', page: 1, token: 't', responses: [{ status: 200, body: {} }, { status: 200, body: {} }] } : undefined
+		});
 		expect(noToken.status()).toBe(409);
-		expect(await noToken.json()).toEqual({ error: 'no_token' });
+		expect(await noToken.json()).toEqual({ error: route === 'next' ? 'no_token' : 'busy' });
 	}
 	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
 	for (const route of ['next', 'step']) {
@@ -162,10 +166,10 @@ test('a 401 from Discogs during sync ends the session and answers 401 JSON', asy
 	const id = ((await (await page.request.get('/disclens/api/library')).json()) as { userId: number }).userId;
 	// What the browser would post if Discogs answered 401: claim a step, then report the 401 for it.
 	const origin = 'http://localhost:4173';
-	const claim = (await (await page.request.post('/disclens/api/sync/next', { headers: { origin } })).json()) as { phase: string; page: number; urls: string[] };
+	const claim = (await (await page.request.post('/disclens/api/sync/next', { headers: { origin } })).json()) as { phase: string; page: number; token: string; urls: string[] };
 	const res = await page.request.post('/disclens/api/sync/step', {
 		headers: { origin },
-		data: { phase: claim.phase, page: claim.page, responses: claim.urls.map(() => ({ status: 401, body: null })) }
+		data: { phase: claim.phase, page: claim.page, token: claim.token, responses: claim.urls.map(() => ({ status: 401, body: null })) }
 	});
 	expect(res.status()).toBe(401);
 	expect(await res.json()).toEqual({ error: 'unauthorized' });

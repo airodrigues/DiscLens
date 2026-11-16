@@ -17,8 +17,9 @@ const user: User = { id: 9001, username: 'mockuser', currency: 'BRL', locale: 'p
 const mock = () => createDiscogsClient({ consumerKey: 'k', consumerSecret: 's', fetch: createMockFetch() });
 const count = async (sql: string) => (await db.prepare(sql).first<{ n: number }>())!.n;
 
-const next = async (who: User = user) => {
-	const n = await nextSyncRequests(db, who, plainSigner);
+const nowMs = (plus: number) => Date.now() + plus;
+const next = async (atMs?: number, who: User = user) => {
+	const n = await nextSyncRequests(db, who, plainSigner, atMs);
 	if (n === 'busy') throw new Error('busy');
 	return n;
 };
@@ -75,14 +76,24 @@ describe('apply', () => {
 	it('a step for another phase or page than the claimed one is refused and changes nothing', async () => {
 		const n = await next(); // folders:1
 		const body = { pagination: { page: 2, pages: 2, items: 150 }, releases: [] };
-		await expect(applySyncResponses(db, user, { phase: 'collection', page: 2 }, [{ status: 200, body }])).rejects.toBeInstanceOf(SyncBusyError);
+		await expect(applySyncResponses(db, user, { phase: 'collection', page: 2, token: n.token }, [{ status: 200, body }])).rejects.toBeInstanceOf(SyncBusyError);
 		await expect(applySyncResponses(db, user, { ...n, page: 2 }, [{ status: 200, body: {} }, { status: 200, body: {} }])).rejects.toBeInstanceOf(SyncBusyError);
 		expect(await getSyncState(db, user.id)).toMatchObject({ phase: 'folders', page: 1, error: null });
 		expect(await count('SELECT COUNT(*) AS n FROM collection_items')).toBe(0);
 	});
 
+	it('a stale tab posting after a takeover with the same phase and page is refused, and the newer claim stands', async () => {
+		const a = await next(nowMs(0)); // tab A claims folders:1
+		const b = await next(nowMs(20_000)); // A stalled past the TTL; tab B takes over the very same step
+		expect(b.token).not.toBe(a.token);
+		await expect(applySyncResponses(db, user, a, await answers(a.urls))).rejects.toBeInstanceOf(SyncBusyError);
+		expect(await getFolders(db, user.id)).toEqual([]);
+		expect(await getSyncState(db, user.id)).toMatchObject({ phase: 'folders', page: 1 });
+		expect(await applySyncResponses(db, user, b, await answers(b.urls))).toMatchObject({ phase: 'collection', error: null });
+	});
+
 	it('a step without any claim is refused', async () => {
-		await expect(applySyncResponses(db, user, { phase: 'folders', page: 1 }, [])).rejects.toBeInstanceOf(SyncBusyError);
+		await expect(applySyncResponses(db, user, { phase: 'folders', page: 1, token: 'x' }, [])).rejects.toBeInstanceOf(SyncBusyError);
 	});
 
 	it('garbage bodies fail the step as unknown and write nothing', async () => {
@@ -138,6 +149,31 @@ describe('currency in the folders step', () => {
 		expect(p).toMatchObject({ phase: 'collection', error: null });
 		expect(await currencyOf()).toBe('BRL');
 		expect(await count(`SELECT COUNT(*) AS n FROM release_prices WHERE user_id = ${user.id}`)).toBe(0);
+	});
+
+	it.each([
+		['an invalid folders body', { status: 200, body: { nope: true } }],
+		['a failed folders response', failed(500)]
+	])('%s leaves the currency and the prices alone even when the profile says otherwise', async (_name, folders) => {
+		await db.prepare("UPDATE users SET currency = 'EUR' WHERE id = ?").bind(user.id).run();
+		await db
+			.prepare("INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (?, 777, 12, 3, '2026-01-01T00:00:00Z')")
+			.bind(user.id)
+			.run();
+		const n = await next();
+		const p = await applySyncResponses(db, user, n, [{ status: 200, body: { curr_abbr: 'BRL' } }, folders]);
+		expect(p.error).not.toBeNull();
+		expect(await currencyOf()).toBe('EUR');
+		expect(await count(`SELECT COUNT(*) AS n FROM release_prices WHERE user_id = ${user.id}`)).toBe(1);
+	});
+
+	it('a stale step does not change the currency either', async () => {
+		await db.prepare("UPDATE users SET currency = 'EUR' WHERE id = ?").bind(user.id).run();
+		const n = await next();
+		await releaseSyncLock(db, user.id);
+		await next(); // a newer claim
+		await expect(applySyncResponses(db, user, n, [{ status: 200, body: { curr_abbr: 'BRL' } }, await answer(mock(), n.urls[1])])).rejects.toBeInstanceOf(SyncBusyError);
+		expect(await currencyOf()).toBe('EUR');
 	});
 
 	it.each([

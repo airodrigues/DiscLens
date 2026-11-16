@@ -221,7 +221,11 @@ describe('stale items', () => {
 		expect(await n('SELECT COUNT(*) AS n FROM collection_items')).toBe(149);
 		expect(await n('SELECT COUNT(*) AS n FROM collection_items WHERE instance_id = 7000005')).toBe(0);
 		expect(await n('SELECT COUNT(*) AS n FROM wants')).toBe(11);
-		expect(await n('SELECT COUNT(*) AS n FROM releases WHERE id = 500005')).toBe(1); // the release row is kept
+		// the releases rows nobody references any more go with them; the ones still referenced stay
+		expect(await n('SELECT COUNT(*) AS n FROM releases WHERE id = 500005')).toBe(0);
+		expect(await n('SELECT COUNT(*) AS n FROM releases WHERE id = 600003')).toBe(0);
+		expect(await n('SELECT COUNT(*) AS n FROM releases WHERE id NOT IN (SELECT release_id FROM collection_items UNION SELECT release_id FROM wants)')).toBe(0);
+		expect(await n('SELECT COUNT(*) AS n FROM releases')).toBeGreaterThan(100);
 	});
 });
 
@@ -700,5 +704,19 @@ describe('currency refresh at sync start (M2)', () => {
 		await setCurrency('EUR');
 		await runSyncStep(db, hooked(undefined, (p, data) => { if (p === profilePath) data.curr_abbr = 'xx'; }), user);
 		expect(await currencyOf()).toBe('EUR');
+	});
+});
+
+describe('orphan releases are swept per user', () => {
+	it("another user's unreferenced releases rows survive this user's sweep", async () => {
+		const other = 9777;
+		await db.batch([
+			db.prepare("INSERT OR IGNORE INTO users (id, username, currency, created_at) VALUES (?, 'bystander', 'BRL', '2026-01-01')").bind(other),
+			db.prepare("INSERT OR REPLACE INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text) VALUES (?, 500005, 'Theirs', 'A', 'LP', 'LP', '[]', '[]', 'theirs')").bind(other)
+		]);
+		await syncToDone(mockClient());
+		await db.prepare('DELETE FROM collection_items WHERE user_id = ? AND release_id = 500005').bind(user.id).run();
+		await syncToDone(mockClient());
+		expect((await db.prepare('SELECT COUNT(*) AS n FROM releases WHERE user_id = ? AND id = 500005').bind(other).first<{ n: number }>())!.n).toBe(1);
 	});
 });

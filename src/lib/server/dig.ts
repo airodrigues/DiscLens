@@ -160,8 +160,12 @@ export async function matchReleaseDetail(
 		country: typeof releaseBody.country === 'string' && releaseBody.country ? releaseBody.country : null
 	};
 	const price = typeof releaseBody.lowest_price === 'number' && Number.isFinite(releaseBody.lowest_price) ? releaseBody.lowest_price : null;
-	const numForSale = typeof releaseBody.num_for_sale === 'number' && Number.isInteger(releaseBody.num_for_sale) && releaseBody.num_for_sale >= 0 ? releaseBody.num_for_sale : 0;
-	const stored = await db
+	// Without a valid num_for_sale (say, a body with only an id) there is no price to store: the stored one stays and the page shows "updating…".
+	const hasPrice = typeof releaseBody.num_for_sale === 'number' && Number.isInteger(releaseBody.num_for_sale) && releaseBody.num_for_sale >= 0;
+	const numForSale = hasPrice ? (releaseBody.num_for_sale as number) : 0;
+	const stored = !hasPrice
+		? null
+		: await db
 		.prepare(
 			`INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at)
 			 SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1 AND currency = ?6)
@@ -170,7 +174,7 @@ export async function matchReleaseDetail(
 		)
 		.bind(user.id, id, price, numForSale, new Date().toISOString(), currency)
 		.run();
-	const kept = stored.meta.changes > 0;
+	const kept = stored !== null && stored.meta.changes > 0;
 
 	let versions: ReleaseSummary[] = [];
 	if (release.masterId !== null && isRecord(versionsBody) && Array.isArray(versionsBody.versions)) {

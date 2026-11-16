@@ -5,7 +5,6 @@ import {
 	commitCollectionPage,
 	commitFolders,
 	commitValue,
-	clearUserPrices,
 	commitWantsPage,
 	failSyncStep,
 	getSyncState,
@@ -26,7 +25,7 @@ export interface SyncProgress {
 
 export const PER_PAGE = 100;
 /** A step lock older than this is considered abandoned (the Worker died mid-step). */
-export const LOCK_TTL_MS = 30_000;
+export const LOCK_TTL_MS = 15_000;
 /** An unfinished sync not touched for this long restarts from `folders` instead of resuming. */
 export const RESUME_MAX_AGE_MS = 15 * 60_000;
 
@@ -104,7 +103,7 @@ export async function nextSyncRequests(
 	user: User,
 	signer: Signer,
 	nowMs: number = Date.now()
-): Promise<{ phase: SyncPhase; page: number; urls: string[] } | 'busy'> {
+): Promise<{ phase: SyncPhase; page: number; token: string; urls: string[] } | 'busy'> {
 	const lock = new Date(nowMs).toISOString();
 	const state = await claimSyncStep(
 		db,
@@ -115,6 +114,7 @@ export async function nextSyncRequests(
 	);
 	if (!state) return 'busy';
 	const me = `/users/${encodeURIComponent(user.username)}`;
+	const token = lock; // the claimed locked_at: the step must echo it back
 	const paged = { per_page: PER_PAGE, page: state.page };
 	try {
 		switch (state.phase) {
@@ -122,14 +122,15 @@ export async function nextSyncRequests(
 				return {
 					phase: state.phase,
 					page: state.page,
+					token,
 					urls: [await signer(me, {}), await signer(`${me}/collection/folders`, {})]
 				};
 			case 'collection':
-				return { phase: state.phase, page: state.page, urls: [await signer(`${me}/collection/folders/0/releases`, paged)] };
+				return { phase: state.phase, page: state.page, token, urls: [await signer(`${me}/collection/folders/0/releases`, paged)] };
 			case 'wants':
-				return { phase: state.phase, page: state.page, urls: [await signer(`${me}/wants`, paged)] };
+				return { phase: state.phase, page: state.page, token, urls: [await signer(`${me}/wants`, paged)] };
 			default:
-				return { phase: state.phase, page: state.page, urls: [await signer(`${me}/collection/value`, {})] };
+				return { phase: state.phase, page: state.page, token, urls: [await signer(`${me}/collection/value`, {})] };
 		}
 	} catch (err) {
 		await failSyncStep(db, user.id, 'unknown', lock, lock); // do not hold the lock for a step that never left
@@ -138,32 +139,25 @@ export async function nextSyncRequests(
 }
 
 /**
- * At the start of a sync, takes the currency from the Discogs profile the browser fetched (it changes when the user changes it on
- * Discogs; the login stored it only once). Best effort: a failed or odd answer is ignored, the sync goes on. A changed currency deletes
- * the user's prices, snapshots and backoff in the same batch, so nothing in the old currency is ever shown or mixed.
+ * The currency of the Discogs profile the browser fetched at the start of a sync (it changes when the user changes it on Discogs; the login
+ * stored it only once). Best effort: a failed or odd answer gives null and is ignored. It is applied inside the fenced folders write, after the
+ * folders response validated, and a changed currency deletes the user's prices, snapshots and backoff in the same batch.
  */
-async function refreshCurrency(db: D1Database, userId: number, profile: SyncResponse | undefined): Promise<void> {
-	try {
-		if (!profile || failureOf(profile.status) || !isRecord(profile.body)) return;
-		const currency = profile.body.curr_abbr;
-		if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return;
-		const current = await db.prepare('SELECT currency FROM users WHERE id = ?').bind(userId).first<{ currency: string }>();
-		if (!current || current.currency === currency) return;
-		await db.batch([...clearUserPrices(db, userId), db.prepare('UPDATE users SET currency = ? WHERE id = ?').bind(currency, userId)]);
-	} catch {
-		// The profile is a nicety; the folders response next to it reports a real problem (revoked token, rate limit).
-	}
+function profileCurrency(profile: SyncResponse | undefined): string | null {
+	if (!isRecord(profile) || !isInt(profile.status) || failureOf(profile.status) || !isRecord(profile.body)) return null;
+	const currency = profile.body.curr_abbr;
+	return typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) ? currency : null;
 }
 
 /**
  * Validates what the browser brought back for the claimed step and persists it. Throws SyncBusyError when `step` is not the
- * phase and page that holds the lock (or the lock was lost). A bad response fails the step with a short code (the lock is released,
+ * phase, page and claim token (the claimed locked_at) that holds the lock (or the lock was lost or taken over). A bad response fails the step with a short code (the lock is released,
  * the same step is retried next time). `nowMs` is injectable for tests.
  */
 export async function applySyncResponses(
 	db: D1Database,
 	user: User,
-	step: { phase: SyncPhase; page: number },
+	step: { phase: SyncPhase; page: number; token: string },
 	responses: SyncResponse[],
 	nowMs: number = Date.now()
 ): Promise<SyncProgress> {
@@ -171,16 +165,15 @@ export async function applySyncResponses(
 		.prepare('SELECT phase, page, pages, locked_at FROM sync_state WHERE user_id = ?')
 		.bind(user.id)
 		.first<{ phase: string; page: number; pages: number | null; locked_at: string | null }>();
-	if (!row || !row.locked_at || row.phase !== step.phase || row.page !== step.page) throw new SyncBusyError();
-	// The stored lock is the fence of every write below, exactly as when one request did both halves.
-	const lock = row.locked_at;
+	if (!row || !row.locked_at || row.phase !== step.phase || row.page !== step.page || row.locked_at !== step.token) throw new SyncBusyError();
+	// The claim token is the fence of every write below, exactly as when one request did both halves.
+	const lock = step.token;
 	const now = new Date(nowMs).toISOString();
 	const state = { phase: row.phase as SyncPhase, page: row.page, pages: row.pages };
 	let applied = true;
 	try {
 		const phase = state.phase;
 		if (phase === 'done' || !Array.isArray(responses) || responses.length !== (phase === 'folders' ? 2 : 1)) throw invalid();
-		if (phase === 'folders') await refreshCurrency(db, user.id, responses[0]);
 		const last = responses[responses.length - 1];
 		if (!isRecord(last)) throw invalid();
 		const failure = failureOf(last.status);
@@ -195,7 +188,7 @@ export async function applySyncResponses(
 					.filter(isRecord)
 					.filter((f) => isInt(f.id) && f.id !== 0)
 					.map((f) => ({ id: f.id as number, name: str(f.name, String(f.id)), count: Number(f.count) || 0 }));
-				applied = await commitFolders(db, user.id, folders, { phase: 'collection', page: 1, pages: null }, now, lock);
+				applied = await commitFolders(db, user.id, folders, { phase: 'collection', page: 1, pages: null }, now, lock, profileCurrency(responses[0]));
 				break;
 			}
 			case 'collection': {

@@ -11,6 +11,8 @@ export interface SyncProgress {
 export interface SyncStep {
 	phase: SyncProgress['phase'];
 	page: number;
+	/** The claim token /api/sync/next handed out; the step post echoes it. */
+	token: string;
 }
 export interface DiscogsAnswer {
 	status: number;
@@ -51,8 +53,8 @@ export interface SyncDeps {
 }
 
 const BUSY_WAIT_MS = 1000;
-// A step claimed by a page that was closed keeps its lock for 30 s (LOCK_TTL_MS): wait it out.
-const BUSY_TRIES = 45;
+// A step claimed by a page that was closed keeps its lock for 15 s (LOCK_TTL_MS): wait it out (with margin).
+const BUSY_TRIES = 25;
 export const LOCK_KEY = 'dl_sync_lock';
 export const LOCK_STALE_MS = 120_000;
 const LOCK_WAIT_MS = 2000;
@@ -156,7 +158,7 @@ export function createSyncRunner(state: SyncState, deps: SyncDeps) {
 						responses.push(await deps.fetchDiscogs(url, mine.signal));
 						if (stopped()) return;
 					}
-					res = await deps.post({ phase: step.phase, page: step.page }, responses, mine.signal);
+					res = await deps.post({ phase: step.phase, page: step.page, token: step.token }, responses, mine.signal);
 					if (stopped()) return;
 				}
 				if (res.status === 401) {

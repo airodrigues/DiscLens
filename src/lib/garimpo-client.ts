@@ -6,7 +6,7 @@ import { fetchDiscogs } from './discogs-fetch';
 import type { ReleaseDetail, ReleaseWithStatus } from './types';
 
 /** `offline`: our own server could not be reached; the others are the short codes the Garimpo screen already words. */
-export type GarimpoCode = 'offline' | 'rate_limited' | 'discogs_unavailable' | 'unauthorized' | 'not_found' | 'no_token' | 'unknown';
+export type GarimpoCode = 'offline' | 'rate_limited' | 'discogs_unavailable' | 'unauthorized' | 'not_found' | 'no_token' | 'not_allowed' | 'unknown';
 
 export class GarimpoError extends Error {
 	code: GarimpoCode;
@@ -34,7 +34,7 @@ async function ours(path: string, body: unknown, signal: AbortSignal | undefined
 async function errorOf(res: Response): Promise<GarimpoError> {
 	if (res.status === 401) return new GarimpoError('unauthorized');
 	const body = (await res.json().catch(() => ({}))) as { error?: string };
-	const known: GarimpoCode[] = ['rate_limited', 'discogs_unavailable', 'not_found', 'no_token'];
+	const known: GarimpoCode[] = ['rate_limited', 'discogs_unavailable', 'not_found', 'no_token', 'not_allowed'];
 	return new GarimpoError(known.find((c) => c === body.error) ?? 'unknown');
 }
 

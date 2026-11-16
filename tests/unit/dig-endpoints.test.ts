@@ -220,6 +220,14 @@ describe('POST /api/release/[id]/match', () => {
 		expect(res.status).toBe(200);
 		expect(((await res.json()) as any).otherVersions).toEqual([]);
 	});
+	it('a release body with only an id never overwrites a stored price: answered as "updating…"', async () => {
+		await release(withToken, '1002'); // stores 210 / 5
+		const res = await postMatch(withToken, 'release', '1002', { release: { id: 1002, title: 'x', artists: [] }, versions: null, currency: 'EUR' });
+		const body = (await res.json()) as any;
+		expect(res.status).toBe(200);
+		expect(body).toMatchObject({ lowestPrice: null, priceUpdating: true });
+		expect(await db.prepare('SELECT lowest_price, num_for_sale FROM release_prices WHERE user_id = 5001 AND release_id = 1002').first()).toEqual({ lowest_price: 210, num_for_sale: 5 });
+	});
 	it('a release body whose id is not the requested one is invalid and stores nothing', async () => {
 		await db.prepare('DELETE FROM release_prices WHERE user_id = 5001 AND release_id IN (1002, 2001)').run();
 		const other = await discogsAnswer('/releases/1002', { curr_abbr: 'EUR' });

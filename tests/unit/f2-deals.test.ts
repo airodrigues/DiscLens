@@ -230,3 +230,30 @@ describe('loadDeals: only fresh prices (six hours)', () => {
 		}
 	});
 });
+
+describe('loadDeals: the previous-copies subquery never reads another user', () => {
+	it("another user's newer snapshot of the same release id does not hide this user's back-in-stock", async () => {
+		const wants = (uid: number) =>
+			db.prepare('INSERT INTO wants (user_id, release_id, date_added) VALUES (?, 3001, ?)').bind(uid, '2026-01-01T00:00:00Z');
+		const rel = (uid: number) =>
+			db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text) VALUES (?, 3001, 'Same id', 'A', 'LP', 'LP', '[]', '[]', 'same id')").bind(uid);
+		const snap = (uid: number, daysAgo: number, price: number | null, copies: number) =>
+			db
+				.prepare("INSERT INTO price_snapshots (user_id, release_id, day, lowest_price, num_for_sale) VALUES (?, 3001, date('now', ?), ?, ?)")
+				.bind(uid, `-${daysAgo} days`, price, copies);
+		await db.batch([
+			db.prepare("INSERT INTO users (id, username, currency, created_at) VALUES (11, 'iso-a', 'BRL', '2026-01-01'), (12, 'iso-b', 'BRL', '2026-01-01')"),
+			rel(11),
+			rel(12),
+			wants(11),
+			wants(12),
+			db.prepare("INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (11, 3001, 100, 2, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"),
+			snap(11, 1, null, 0), // A: out of stock yesterday, back today
+			snap(11, 0, 100, 2),
+			snap(12, 1, 50, 7), // B: copies yesterday, the newest earlier snapshot of the same release id
+			snap(12, 0, 50, 7)
+		]);
+		const a = await loadDeals(db, { id: 11, currency: 'BRL' }, today);
+		expect(a.deals.map((d) => [d.want.id, d.reason])).toEqual([[3001, 'back']]);
+	});
+});

@@ -38,10 +38,9 @@ describe('POST /api/sync/step guards', () => {
 		expect(await res.json()).toEqual({ error: 'unauthorized' });
 	});
 
-	it('answers 409 no_token for a user without a Discogs token', async () => {
+	it('answers 400 for an empty body, without touching the database', async () => {
 		const res = await call({ user: true, origin: url.origin });
-		expect(res.status).toBe(409);
-		expect(await res.json()).toEqual({ error: 'no_token' });
+		expect(res.status).toBe(400);
 	});
 });
 
@@ -84,7 +83,7 @@ describe('POST /api/sync/step body checks', () => {
 	});
 
 	it('a body over 2 MB is 413, before anything is read or written', async () => {
-		const big = JSON.stringify({ phase: 'collection', page: 1, responses: [{ status: 200, body: 'x'.repeat(2 * 1024 * 1024 + 10) }] });
+		const big = JSON.stringify({ phase: 'collection', page: 1, token: 't', responses: [{ status: 200, body: 'x'.repeat(2 * 1024 * 1024 + 10) }] });
 		const res = await post(big);
 		expect(res.status).toBe(413);
 		expect(await res.json()).toEqual({ error: 'too_large' });
@@ -92,17 +91,38 @@ describe('POST /api/sync/step body checks', () => {
 
 	it.each([
 		['not JSON', 'nope'],
-		['an unknown phase', JSON.stringify({ phase: 'done', page: 1, responses: [] })],
-		['a missing page', JSON.stringify({ phase: 'folders', responses: [] })],
-		['responses that are not a list', JSON.stringify({ phase: 'folders', page: 1, responses: 'x' })],
-		['a response without a numeric status', JSON.stringify({ phase: 'folders', page: 1, responses: [{ body: {} }] })],
-		['more than two responses', JSON.stringify({ phase: 'folders', page: 1, responses: [{ status: 200 }, { status: 200 }, { status: 200 }] })]
+		['an unknown phase', JSON.stringify({ phase: 'done', page: 1, token: 't', responses: [] })],
+		['a missing token', JSON.stringify({ phase: 'folders', page: 1, responses: [] })],
+		['a missing page', JSON.stringify({ phase: 'folders', token: 't', responses: [] })],
+		['responses that are not a list', JSON.stringify({ phase: 'folders', page: 1, token: 't', responses: 'x' })],
+		['a response without a numeric status', JSON.stringify({ phase: 'folders', page: 1, token: 't', responses: [{ body: {} }] })],
+		['more than two responses', JSON.stringify({ phase: 'folders', page: 1, token: 't', responses: [{ status: 200 }, { status: 200 }, { status: 200 }] })]
 	])('%s is 400', async (_name, body) => {
 		expect((await post(body)).status).toBe(400);
 	});
 
+	it('a chunked body (no content-length) over 2 MB is cut off while reading: 413', async () => {
+		const chunk = new TextEncoder().encode('x'.repeat(256 * 1024));
+		let sent = 0;
+		const body = new ReadableStream<Uint8Array>({
+			pull(c) {
+				if (sent >= 20) return c.close();
+				sent++;
+				c.enqueue(chunk);
+			}
+		});
+		const res = await POST({
+			locals: { user: withToken },
+			cookies: fakeCookies(),
+			request: new Request(url, { method: 'POST', body, headers: { origin: url.origin }, duplex: 'half' } as RequestInit),
+			url
+		} as unknown as Parameters<typeof POST>[0]);
+		expect(res.status).toBe(413);
+		expect(sent).toBeLessThan(20); // the stream was abandoned, not read to the end
+	});
+
 	it('a well-formed step nobody claimed is 409 busy', async () => {
-		const res = await post(JSON.stringify({ phase: 'folders', page: 1, responses: [{ status: 200, body: {} }, { status: 200, body: {} }] }));
+		const res = await post(JSON.stringify({ phase: 'folders', page: 1, token: 't', responses: [{ status: 200, body: {} }, { status: 200, body: {} }] }));
 		expect(res.status).toBe(409);
 		expect(await res.json()).toEqual({ error: 'busy' });
 	});

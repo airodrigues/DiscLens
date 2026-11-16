@@ -179,6 +179,19 @@ describe('applyWork', () => {
 		expect(await db.prepare('SELECT fail_count, retry_after FROM fetch_backoff WHERE user_id = 1').first()).toEqual({ fail_count: 1, retry_after: iso(HOUR) });
 		expect(await db.prepare('SELECT enriched_at FROM releases WHERE user_id = 1 AND id = 5').first()).toEqual({ enriched_at: null });
 	});
+	it('a body with only an id (no num_for_sale) does not overwrite the stored price and starts a backoff', async () => {
+		await want(1, 5, iso(-HOUR));
+		await setPrice(1, 5, iso(-6 * HOUR));
+		for (const body of [{ id: 5 }, { id: 5, lowest_price: null }, { id: 5, num_for_sale: '3' }, { id: 5, num_for_sale: -1 }]) {
+			await applyWork(db, U1, [result('price', 5, body)], NOW);
+		}
+		expect(await db.prepare('SELECT lowest_price, num_for_sale, checked_at FROM release_prices WHERE user_id = 1 AND release_id = 5').first()).toEqual({
+			lowest_price: 1,
+			num_for_sale: 1,
+			checked_at: iso(-6 * HOUR)
+		});
+		expect((await db.prepare('SELECT fail_count FROM fetch_backoff WHERE user_id = 1 AND release_id = 5').first<{ fail_count: number }>())!.fail_count).toBe(4);
+	});
 	it('404 marks the release and records "no market data" so it is not fetched again', async () => {
 		await want(1, 5, null);
 		await applyWork(db, U1, [result('enrich', 5, null, 404)], NOW);

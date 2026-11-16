@@ -12,7 +12,9 @@
 	import Button from '#lib/components/Button.svelte';
 	import InstallHint from '#lib/components/InstallHint.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
+	import { codeExpired } from '#lib/device-code.js';
 	import { intlLocale } from '#lib/format.js';
+	import { clock } from '#lib/now.svelte.js';
 	import { clearOfflineData } from '#lib/offline/client.js';
 	import { startSync, stopSync, syncState } from '#lib/sync-driver.svelte.js';
 	import { relativeTime } from '#lib/time.js';
@@ -71,6 +73,9 @@
 	});
 
 	let deviceCode = $state<string | null>(null);
+	let deviceExpiresAt = $state<string | null>(null);
+	// The code is hidden once it expires (shared clock, minute resolution): the server no longer accepts it.
+	const deviceExpired = $derived(deviceExpiresAt !== null && codeExpired(deviceExpiresAt, clock.now));
 	let deviceBusy = $state(false);
 	let deviceFailed = $state(false);
 
@@ -80,7 +85,9 @@
 		try {
 			const res = await fetch(resolve('/api/device/code'), { method: 'POST' });
 			if (!res.ok) throw new Error('code failed');
-			deviceCode = ((await res.json()) as { code: string }).code;
+			const issued = (await res.json()) as { code: string; expiresAt: string };
+			deviceCode = issued.code;
+			deviceExpiresAt = issued.expiresAt;
 		} catch {
 			deviceFailed = true;
 		}
@@ -235,7 +242,9 @@
 				onclick={generateCode}>{m.device_generate()}</Button
 			>
 		</div>
-		{#if deviceCode}
+		{#if deviceCode && deviceExpired}
+			<p role="status" data-testid="device-expired" class="m-0 text-[15px] text-muted">{m.device_expired()}</p>
+		{:else if deviceCode}
 			<div class="flex flex-col gap-1" aria-live="polite">
 				<MonoLabel>{m.device_code_label()}</MonoLabel>
 				<p data-testid="device-code" class="m-0 font-mono text-[40px] leading-none font-medium tracking-[0.2em] text-ink">

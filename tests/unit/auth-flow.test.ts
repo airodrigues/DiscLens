@@ -202,6 +202,38 @@ describe('complete with an existing session', () => {
 	});
 });
 
+describe('sign: the tokenless branch is mock-only', () => {
+	const seed = { id: 6001, username: 'seeduser', currency: 'BRL', locale: 'pt' };
+	const req = { path: '/users/seeduser', query: {} };
+	beforeAll(async () => {
+		await db.prepare("INSERT OR REPLACE INTO users (id, username, currency, locale, token_enc, created_at) VALUES (6001, 'seeduser', 'BRL', 'pt', NULL, '2026-01-01')").run();
+	});
+
+	it('a user without a token on a non-local host is refused, even with DISCOGS_MOCK set', async () => {
+		const res = await call(sign, 'discogs/sign', req, { user: seed, host: 'https://toolcraftweb.com/disclens/api' });
+		expect([res.status, await res.json()]).toEqual([400, { error: 'not_allowed' }]);
+	});
+
+	it('on localhost with the mock on, the URL is the tokenless mock one', async () => {
+		const res = await call(sign, 'discogs/sign', req, { user: seed, host: 'http://localhost:5180/disclens/api' });
+		expect(res.status).toBe(200);
+		const u = new URL(((await res.json()) as { url: string }).url);
+		expect(u.pathname).toBe('/disclens/__mock/discogs/users/seeduser');
+		expect(u.searchParams.has('oauth_token')).toBe(false);
+		expect(u.searchParams.get('oauth_signature')).toBeTruthy();
+	});
+
+	it('on localhost without the mock, a tokenless user is refused', async () => {
+		e.DISCOGS_MOCK = undefined;
+		try {
+			const res = await call(sign, 'discogs/sign', req, { user: seed, host: 'http://localhost:5180/disclens/api' });
+			expect(res.status).toBe(400);
+		} finally {
+			e.DISCOGS_MOCK = '1';
+		}
+	});
+});
+
 describe('profile and sign', () => {
 	const user = () => db.prepare("SELECT id FROM users WHERE discogs_id = 4242").first<{ id: number }>();
 

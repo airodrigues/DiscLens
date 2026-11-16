@@ -1,8 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { json } from '@sveltejs/kit';
-import { getUserWithToken } from '../../../../lib/server/db/users';
 import { isSameOrigin } from '../../../../lib/server/origin';
-import { badRequest, noStore } from '../../../../lib/server/post-guard';
+import { badRequest, noStore, readCapped } from '../../../../lib/server/post-guard';
 import { destroySession } from '../../../../lib/server/session';
 import { applySyncResponses, SyncBusyError, type SyncPhase, type SyncResponse } from '../../../../lib/server/sync';
 import { apiUser } from '../../../../lib/server/require-user';
@@ -17,12 +16,9 @@ export const POST: RequestHandler = async ({ locals, cookies, request, url }) =>
 	if (!isSameOrigin(request, url)) return json({ error: 'forbidden' }, { status: 403 });
 	const user = apiUser(locals);
 	if (user instanceof Response) return user;
-	const row = await getUserWithToken(env.DB, user.id);
-	if (!row?.tokenEnc) return json({ error: 'no_token' }, { status: 409 });
-	if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) return json({ error: 'too_large' }, { status: 413 });
-	const text = await request.text();
-	if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) return json({ error: 'too_large' }, { status: 413 });
-	let body: { phase?: unknown; page?: unknown; responses?: unknown } | null;
+	const text = await readCapped(request, MAX_BODY_BYTES);
+	if (text === null) return json({ error: 'too_large' }, { status: 413 });
+	let body: { phase?: unknown; page?: unknown; token?: unknown; responses?: unknown } | null;
 	try {
 		body = JSON.parse(text);
 	} catch {
@@ -33,6 +29,8 @@ export const POST: RequestHandler = async ({ locals, cookies, request, url }) =>
 		body === null ||
 		!PHASES.includes(body.phase as SyncPhase) ||
 		!Number.isInteger(body.page) ||
+		typeof body.token !== 'string' ||
+		!body.token ||
 		!Array.isArray(body.responses) ||
 		body.responses.length > 2 ||
 		!body.responses.every((r) => typeof r === 'object' && r !== null && Number.isInteger((r as SyncResponse).status))
@@ -42,7 +40,7 @@ export const POST: RequestHandler = async ({ locals, cookies, request, url }) =>
 		const progress = await applySyncResponses(
 			env.DB,
 			user,
-			{ phase: body.phase as SyncPhase, page: body.page as number },
+			{ phase: body.phase as SyncPhase, page: body.page as number, token: body.token },
 			body.responses as SyncResponse[]
 		);
 		if (progress.error === 'unauthorized') {
