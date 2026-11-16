@@ -152,6 +152,7 @@
 	"dig_track_label": "Search by song title",
 	"dig_track_placeholder": "Song title",
 	"dig_track_library": "In your collection",
+	"dig_track_library_more": "Showing the first 50. Refine the search to see others.",
 	"dig_track_library_none": "None of your records has this song.",
 	"dig_track_reading": "reading your collection's tracks · {read} of {total}",
 	"dig_track_discogs": "On Discogs",

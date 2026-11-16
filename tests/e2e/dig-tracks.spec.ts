@@ -44,7 +44,8 @@ test('song field: 52px, music icon label, and the new hint', async ({ page }) =>
 	);
 	const field = await page.getByTestId('dig-track-input').locator('xpath=ancestor::label').boundingBox();
 	expect(field!.height).toBeGreaterThanOrEqual(52);
-	await expect(page.getByLabel('Buscar pelo nome da música')).toBeVisible();
+	await expect(page.getByRole('searchbox', { name: 'Buscar pelo nome da música' })).toBeVisible();
+	await expect(page.getByRole('search', { name: 'Buscar pelo nome da música' })).toBeVisible();
 	expect(await noHorizontalScroll(page)).toBe(true);
 });
 
@@ -147,6 +148,8 @@ test('opening a row shows the detail and hides the lists; "Voltar" restores them
 
 	await discogsRows(page).filter({ hasText: /está na sua wantlist/i }).first().getByRole('button').click();
 	await expect(page.getByTestId('main-price')).toHaveText('R$ 82,00');
+	// The pressed row is gone: the keyboard lands on "Voltar".
+	await expect(page.getByTestId('track-back')).toBeFocused();
 	await expect(page.getByTestId('track-discogs')).toHaveCount(0);
 	await expect(page.getByTestId('track-local')).toHaveCount(0);
 
@@ -191,6 +194,8 @@ test('a Discogs 500 on the song search shows the error and a retry; the local se
 	await song(page, TERM);
 	await expect(page.getByTestId('dig-error')).toContainText('Discogs não respondeu. Tente de novo.');
 	await expect(page.getByTestId('track-local-item')).toHaveCount(2);
+	// The local rows still carry Discogs data: the attribution shows although the Discogs list failed.
+	await expect(page.getByRole('link', { name: 'Dados fornecidos pelo Discogs' })).toHaveAttribute('href', trackSearchUrl(TERM));
 	await page.unroute(SEARCH_URL);
 	await page.getByTestId('dig-error').getByRole('button', { name: 'Tentar de novo' }).click();
 	await expect(discogsRows(page).first()).toBeVisible();
@@ -217,4 +222,20 @@ test('a failed page 2 keeps the loaded rows, shows an error and retries that pag
 	await expect(more).toHaveCount(0);
 	expect(await discogsRows(page).count()).toBeGreaterThan(first);
 	await expect(page.getByTestId('track-more-error')).toHaveCount(0);
+});
+
+test('one section offline keeps the other: the Discogs match call fails, "Na sua coleção" stays, retry restores', async ({ page }) => {
+	const MATCH = '**/api/search/match';
+	await page.route(MATCH, (route) => route.abort());
+	await open(page);
+	await song(page, TERM);
+	await expect(page.getByTestId('track-local-item')).toHaveCount(2);
+	const line = page.getByTestId('track-discogs').getByTestId('dig-track-offline');
+	await expect(line).toContainText('A busca por música precisa de conexão.');
+	await expect(page.getByTestId('dig-track-offline')).toHaveCount(1); // not the whole-screen notice
+	await page.unroute(MATCH);
+	await line.getByRole('button', { name: 'Tentar de novo' }).click();
+	await expect(discogsRows(page).first()).toBeVisible();
+	await expect(page.getByTestId('dig-track-offline')).toHaveCount(0);
+	await expect(page.getByTestId('track-local-item')).toHaveCount(2);
 });

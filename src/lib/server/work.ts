@@ -108,7 +108,7 @@ export interface NextWork {
  * - P3 resumes after `work_p3_after` and wraps to the start once (to pick up releases whose answer never came);
  * - P3/P4 run only when P1/P2 left room AND the last full scan that found nothing is over (`work_scan_after`, at most an
  *   hour ahead). A finished sync or a currency change clears `work_scan_after`, `work_p2_after` and `work_p3_after`.
- * Up to three batches (P1+P2; markers and next-due times; P3+P4), plus single writes for a cursor or marker.
+ * Up to three batches (P1+P2+PT; markers and next-due times; P3+P4), plus single writes for a cursor or marker.
  */
 export async function nextWork(
 	db: D1Database,
@@ -216,7 +216,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
  * data"; any other status starts or lengthens a backoff. A 401 is the route's business (it flags the account for reconnecting).
  *
  * Per applied price: release_prices 1 row, price_snapshots 1 row the first time of the day (INSERT OR IGNORE; only for a
- * want), releases 1 row for an enrichment.
+ * want), releases 1 row for an enrichment, and releases 1 row the first time tracks arrive (a price result may carry them).
  */
 export async function applyWork(db: D1Database, user: User, results: WorkResult[], now: Date = new Date()): Promise<{ applied: number }> {
 	const at = now.toISOString();

@@ -8,6 +8,7 @@
 	import { formatPrice, intlLocale, mainPriceFontSize } from '#lib/format.js';
 	import { GarimpoError, libraryTracks, releaseDetail, searchDiscogs, searchTracks } from '#lib/garimpo-client.js';
 	import { href } from '#lib/i18n.js';
+	import { normalizeText } from '#lib/text.js';
 	import { loadLibrary, searchLocal } from '#lib/offline/library.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { foldByMaster } from '#lib/track-results.js';
@@ -53,12 +54,11 @@
 
 	// Song search. The two sections load independently: "In your collection" (our server) and "On Discogs" (the browser).
 	type Mode = 'title' | 'track';
-	type Load = 'loading' | 'ready' | 'error';
+	type Load = 'loading' | 'ready' | 'error' | 'offline';
 	let mode = $state<Mode>('title');
 	let trackQuery = $state('');
 	let trackInput = $state<HTMLInputElement>();
 	let trackTerm = $state('');
-	let trackOffline = $state(false);
 	let local = $state<TrackLibraryAnswer | null>(null);
 	let localLoad = $state<Load>('loading');
 	let discRows = $state<ReleaseWithStatus[]>([]);
@@ -95,7 +95,9 @@
 				: code === 'not_allowed'
 					? m.dig_error_not_allowed()
 					: m.dig_error_generic();
-	const errorText = $derived(errorMessage(errorCode));
+	// The whole screen says "offline" only when neither section got an answer for that reason; otherwise each section
+	// says it for itself and the other keeps what it has.
+	const trackOffline = $derived(mode === 'track' && localLoad === 'offline' && discLoad === 'offline');
 	const fmt = (n: number) => n.toLocaleString(intlLocale());
 	const canLoadMore = $derived(discPage < Math.min(discPages, MAX_TRACK_PAGES));
 
@@ -294,7 +296,6 @@
 		moreAbort?.abort();
 		mode = 'title';
 		trackTerm = '';
-		trackOffline = false;
 		local = null;
 		discRows = [];
 		discItems = discPages = 0;
@@ -326,15 +327,11 @@
 		void loadDisc(term, seq, abort);
 	}
 
-	/** A song-search failure: back to the landing page, "offline" for the whole screen, or an error in one section only. */
+	/** A song-search failure: back to the landing page (null), or the code to show in that section only. */
 	function trackFailure(err: unknown): string | null {
 		const code = err instanceof GarimpoError ? err.code : 'unknown';
 		if (code === 'unauthorized') {
 			expired();
-			return null;
-		}
-		if (code === 'offline') {
-			trackOffline = true;
 			return null;
 		}
 		if (code === 'reconnect_needed') reconnect();
@@ -343,6 +340,12 @@
 
 	async function loadLocal(term: string, seq: number, abort: AbortController) {
 		localLoad = 'loading';
+		// The server would answer 400 for a term that is too short once normalized, and a retry could never succeed.
+		if (normalizeText(term).length < 2) {
+			local = null;
+			localLoad = 'ready';
+			return;
+		}
 		try {
 			const body = await libraryTracks(term, abort.signal);
 			if (seq !== searchSeq) return;
@@ -350,7 +353,8 @@
 			localLoad = 'ready';
 		} catch (err) {
 			if (seq !== searchSeq || abort.signal.aborted) return;
-			if (trackFailure(err) !== null) localLoad = 'error';
+			const code = trackFailure(err);
+			if (code !== null) localLoad = code === 'offline' ? 'offline' : 'error';
 		}
 	}
 
@@ -369,7 +373,7 @@
 			const code = trackFailure(err);
 			if (code !== null) {
 				discCode = code;
-				discLoad = 'error';
+				discLoad = code === 'offline' ? 'offline' : 'error';
 			}
 		}
 	}
@@ -459,6 +463,8 @@
 		window.scrollTo({ top: 0 });
 		if (offline) selectedId = id;
 		else void loadDetail(id);
+		// The pressed row leaves the page: the keyboard lands on "Back to the song results".
+		if (mode === 'track' && from) void tick().then(() => document.querySelector<HTMLElement>('[data-testid="track-back"]')?.focus());
 	}
 
 	function onScanned(code: string) {
@@ -595,6 +601,17 @@
 	{/if}
 {/snippet}
 
+{#snippet trackOfflineLine(onretry: () => void)}
+	<div
+		data-testid="dig-track-offline"
+		role="status"
+		class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-y border-line py-3"
+	>
+		<p class="m-0 min-w-0 flex-1 basis-56 text-[14px]">{m.dig_track_offline()}</p>
+		<Button variant="outline" onclick={onretry}>{m.dig_retry()}</Button>
+	</div>
+{/snippet}
+
 {#snippet trackView()}
 	{#if selectedId !== null}
 		<button
@@ -612,18 +629,16 @@
 			{@render mainResult()}
 		{/if}
 	{:else if trackOffline}
-		<div
-			data-testid="dig-track-offline"
-			role="status"
-			class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-y border-line py-3"
-		>
-			<p class="m-0 min-w-0 flex-1 basis-56 text-[14px]">{m.dig_track_offline()}</p>
-			<Button variant="outline" onclick={() => void runTrackSearch(trackTerm)}>{m.dig_retry()}</Button>
-		</div>
+		{@render trackOfflineLine(() => void runTrackSearch(trackTerm))}
 	{:else}
 		{#if localLoad === 'loading'}
 			<div data-testid="track-local-loading" aria-hidden="true" class="h-[76px] animate-pulse border-t border-line bg-line/40 motion-reduce:animate-none"></div>
-		{:else if localLoad === 'error'}
+		{:else if localLoad === 'offline'}
+		<section data-testid="track-local" aria-label={m.dig_track_library()}>
+			<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_track_library()}</h2>
+			{@render trackOfflineLine(() => retryTrack('local'))}
+		</section>
+	{:else if localLoad === 'error'}
 			<section data-testid="track-local" aria-label={m.dig_track_library()}>
 				<h2 class="m-0 mb-1 {MONO_LABEL}">{m.dig_track_library()}</h2>
 				<div role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
@@ -643,7 +658,10 @@
 				{:else}
 					<p data-testid="track-local-none" class="m-0 border-t border-line py-3.5 text-[15px]">{m.dig_track_library_none()}</p>
 				{/if}
-				{#if local.read < local.total}
+				{#if local.more}
+						<p data-testid="track-local-more" class="m-0 py-2 text-[14px] text-muted">{m.dig_track_library_more()}</p>
+					{/if}
+					{#if local.read < local.total}
 					<p data-testid="track-reading" class="m-0 py-2 font-mono text-[12px] text-muted">
 						{m.dig_track_reading({ read: fmt(local.read), total: fmt(local.total) })}
 					</p>
@@ -661,6 +679,8 @@
 					<div class="h-[76px] bg-line/40"></div>
 					<div class="h-[76px] bg-line/40"></div>
 				</div>
+			{:else if discLoad === 'offline'}
+				{@render trackOfflineLine(() => retryTrack('disc'))}
 			{:else if discLoad === 'error'}
 				{@render searchFailure(discCode, () => retryTrack('disc'))}
 			{:else if discRows.length === 0}
@@ -674,13 +694,21 @@
 					{/each}
 				</ul>
 				{#if moreFailed}
-					<p data-testid="track-more-error" role="alert" class="m-0 text-[15px]">{errorMessage(discCode)}</p>
+					{#if discCode === 'reconnect_needed'}
+						<ReconnectNotice testid="dig-reconnect" />
+					{:else if discCode === 'offline'}
+						<p data-testid="track-more-error" role="alert" class="m-0 text-[15px]">{m.dig_track_offline()}</p>
+					{:else}
+						<p data-testid="track-more-error" role="alert" class="m-0 text-[15px]">{errorMessage(discCode)}</p>
+					{/if}
 				{/if}
 				{#if canLoadMore}
 					<div>
 						<Button variant="outline" disabled={moreLoading} onclick={loadMore}>{m.dig_track_more()}</Button>
 					</div>
 				{/if}
+			{/if}
+			{#if discRows.length > 0 || (local && local.results.length > 0)}
 				<DiscogsAttribution href={trackSearchUrl(trackTerm)} class="self-start" />
 			{/if}
 		</section>
@@ -725,7 +753,7 @@
 				<ScanBarcode size={24} strokeWidth={2} aria-hidden="true" />
 			</button>
 		</form>
-		<form onsubmit={onTrackSubmit}>
+		<form role="search" aria-label={m.dig_track_label()} onsubmit={onTrackSubmit}>
 			<label
 				class="box-border flex h-[52px] w-full items-center gap-2.5 rounded-[2px] border border-ink px-3.5 focus-within:border-accent"
 			>

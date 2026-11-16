@@ -131,6 +131,8 @@ export interface BadgeState {
 /** Answer of GET /api/search/tracks: the user's releases with a track title matching the term; `read` of `total` held releases have their tracks stored. */
 export interface TrackLibraryAnswer {
 	results: ReleaseWithStatus[];
+	/** More than the 50 returned matched. */
+	more: boolean;
 	read: number;
 	total: number;
 }

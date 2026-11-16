@@ -56,7 +56,7 @@ describe('searchLibraryTracks', () => {
 	});
 	it('treats % and _ literally', async () => {
 		expect((await searchLibraryTracks(db, U, '100% pure')).results.map((r) => r.id)).toEqual([2]);
-		expect((await searchLibraryTracks(db, U, '%')).results.map((r) => r.id)).toEqual([2]);
+		expect((await searchLibraryTracks(db, U, '0% p')).results.map((r) => r.id)).toEqual([2]);
 		expect((await searchLibraryTracks(db, U, 'a_b')).results).toEqual([]);
 	});
 	it('status have wins over want; other users and unheld releases never appear', async () => {
@@ -73,12 +73,19 @@ describe('searchLibraryTracks', () => {
 		const a = await searchLibraryTracks(db, U, 'cancao comum');
 		expect(a.results).toHaveLength(50);
 		expect(a.results[0].artist).toBe('Zed 00');
+		expect(a.more).toBe(true); // 55 match
+		expect((await searchLibraryTracks(db, U, 'soneto')).more).toBe(false);
+	});
+	it('answers an empty answer for a needle shorter than 2 after normalizing, without querying', async () => {
+		for (const t of ['a', '', '́ ́']) {
+			expect(await searchLibraryTracks(db, U, t)).toEqual({ results: [], more: false, read: 0, total: 0 });
+		}
 	});
 	it('counts total and read, skipping releases in active backoff', async () => {
 		const a = await searchLibraryTracks(db, U, 'soneto');
-		// held: 1,2,3,4,5,7,8,9 + 55 = 63; pending: 7 and 9 (8 is in active backoff)
-		expect(a.total).toBe(63);
-		expect(a.read).toBe(61);
+		// the user's releases rows: 1..9 + 55 = 64 (a sync sweep keeps only held ones, so the count has no HELD check); pending: 7 and 9 (8 is in active backoff)
+		expect(a.total).toBe(64);
+		expect(a.read).toBe(62);
 	});
 });
 
@@ -99,6 +106,6 @@ describe('GET /api/search/tracks', () => {
 		expect(res.headers.get('cache-control')).toBe('no-store');
 		const body = (await res.json()) as { results: unknown[]; read: number; total: number };
 		expect(body.results).toHaveLength(1);
-		expect(body.total).toBe(63);
+		expect(body.total).toBe(64);
 	});
 });
