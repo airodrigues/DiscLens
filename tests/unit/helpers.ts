@@ -14,12 +14,13 @@ import migration12 from '../../migrations/0012_accounts.sql?raw';
 import migration13 from '../../migrations/0013_work_indexes.sql?raw';
 import migration14 from '../../migrations/0014_reconnect_sync_seen.sql?raw';
 import migration15 from '../../migrations/0015_work_cursors.sql?raw';
+import migration16 from '../../migrations/0016_legacy_discogs_id.sql?raw';
 
 // Test-only random keys (not used anywhere else).
 export const TEST_KEY_B64 = 'f4iKAqAj2XWaEvb5Hg3DjDJyojLtGXy5hrimg5QSP7w=';
 export const OTHER_KEY_B64 = 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=';
 
-function statements(sql: string): string[] {
+export function statements(sql: string): string[] {
 	return sql
 		.replaceAll('\r', '')
 		.split(/;[ \t]*\n/)
@@ -34,7 +35,7 @@ function statements(sql: string): string[] {
 }
 
 export async function migrate(db: D1Database): Promise<void> {
-	for (const sql of [migration, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15]) await db.batch(statements(sql).map((s) => db.prepare(s)));
+	for (const sql of [migration, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13, migration14, migration15, migration16]) await db.batch(statements(sql).map((s) => db.prepare(s)));
 }
 
 export interface SetCall {
