@@ -7,6 +7,18 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeEach(async ({ context }) => {
 	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
+	// Other specs (offline, shell, worker) also log the mock account in and may leave a half-done sync behind. A sync
+	// younger than 15 minutes resumes instead of starting over, so start every test from a deleted account: log in with
+	// the sync calls blocked, delete the account, and drop the session.
+	const page = await context.newPage();
+	await page.route('**/api/sync/next', (route) => route.abort());
+	await page.goto('/disclens');
+	await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
+	await page.waitForURL(/\/disclens\/settings/);
+	await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } });
+	await page.close();
+	await context.clearCookies();
+	await context.addCookies([{ name: 'dl_dev_user', value: '0', domain: 'localhost', path: '/' }]);
 });
 
 test.afterEach(async ({ page }) => {
