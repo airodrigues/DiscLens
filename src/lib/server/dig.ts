@@ -4,7 +4,7 @@ import { matchRelease, type LibraryEntry } from '../match';
 import type { ReleaseDetail, ReleaseSummary, ReleaseWithStatus, User } from '../types';
 import { digFailureLine } from './log';
 import { destroySession } from './session';
-import { DiscogsError } from './discogs/client';
+import { DiscogsError } from './discogs/errors';
 import { toReleaseSummary } from './discogs/normalize';
 import { toSearchSummary, toVersionSummary } from './discogs/search';
 

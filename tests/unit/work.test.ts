@@ -1,0 +1,195 @@
+import { env } from 'cloudflare:workers';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { applyWork, nextWork, STALE_PRICE_DAYS, WANT_DUE_MS, type WorkResult } from '../../src/lib/server/work';
+import type { User } from '../../src/lib/types';
+import { migrate } from './helpers';
+
+const db = env.DB;
+const NOW = new Date('2026-11-14T12:00:00.000Z');
+const TODAY = '2026-11-14';
+const HOUR = 3_600_000;
+const iso = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
+const signer = async (path: string, query: Record<string, string | number>) => `https://signed.test${path}?c=${query.curr_abbr}`;
+const U1: User = { id: 1, username: 'u1', currency: 'BRL', locale: 'pt' };
+const U2: User = { id: 2, username: 'u2', currency: 'USD', locale: 'pt' };
+
+async function addUser(u: User) {
+	await db.prepare('INSERT INTO users (id, username, currency, created_at) VALUES (?, ?, ?, ?)').bind(u.id, u.username, u.currency, iso(-30 * 86_400_000)).run();
+}
+async function release(userId: number, id: number, enrichedAt: string | null = null) {
+	await db
+		.prepare(
+			`INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text, enriched_at)
+			 VALUES (?, ?, ?, 'A', 'LP', 'Vinyl', '[]', '[]', 'x', ?)`
+		)
+		.bind(userId, id, `T${id}`, enrichedAt)
+		.run();
+}
+const own = async (userId: number, id: number, enrichedAt: string | null = iso(-HOUR)) => {
+	await release(userId, id, enrichedAt);
+	await db.prepare('INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (?, ?, ?, 1, ?)').bind(userId, id * 10 + userId, id, iso(-HOUR)).run();
+};
+const want = async (userId: number, id: number, enrichedAt: string | null = iso(-HOUR)) => {
+	await release(userId, id, enrichedAt);
+	await db.prepare('INSERT INTO wants (user_id, release_id, date_added) VALUES (?, ?, ?)').bind(userId, id, iso(-HOUR)).run();
+};
+const setPrice = (userId: number, id: number, checkedAt: string) =>
+	db.prepare('INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (?, ?, 1, 1, ?)').bind(userId, id, checkedAt).run();
+const backoff = (userId: number, id: number, retryAfter: string, n = 1) =>
+	db.prepare('INSERT INTO fetch_backoff (user_id, release_id, fail_count, retry_after) VALUES (?, ?, ?, ?)').bind(userId, id, n, retryAfter).run();
+const ok = (id: number, extra: Record<string, unknown> = {}) => ({ id, country: 'Brazil', lowest_price: 12.5, num_for_sale: 3, ...extra });
+const result = (kind: WorkResult['kind'], releaseId: number, body: unknown, status = 200, currency = 'BRL'): WorkResult => ({ kind, releaseId, status, body, currency });
+const count = async (table: string, userId = 1) => (await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).bind(userId).first<{ n: number }>())!.n;
+
+/** The test database, counting db.batch() calls and any single query run outside a batch. */
+function counted() {
+	const tally = { batches: 0, singles: 0 };
+	const wrap = (stmt: D1PreparedStatement) =>
+		new Proxy(stmt, {
+			get(st, sp) {
+				const m = Reflect.get(st, sp, st);
+				if (sp === 'all' || sp === 'first' || sp === 'run' || sp === 'raw') return (...x: unknown[]) => (tally.singles++, m.apply(st, x));
+				if (sp === 'bind') return (...x: unknown[]) => wrap(m.apply(st, x));
+				return typeof m === 'function' ? m.bind(st) : m;
+			}
+		});
+	const proxy = new Proxy(db, {
+		get(t, p) {
+			const v = Reflect.get(t, p, t);
+			if (p === 'batch') return (...a: unknown[]) => (tally.batches++, (v as (...x: unknown[]) => unknown).apply(t, a));
+			if (p === 'prepare') return (...a: unknown[]) => wrap((v as (...x: unknown[]) => D1PreparedStatement).apply(t, a));
+			return typeof v === 'function' ? v.bind(t) : v;
+		}
+	});
+	return { db: proxy as D1Database, tally };
+}
+
+beforeAll(() => migrate(db));
+beforeEach(async () => {
+	await db.batch(['users', 'releases', 'release_prices', 'price_snapshots', 'collection_items', 'wants', 'fetch_backoff'].map((t) => db.prepare(`DELETE FROM ${t}`)));
+	await addUser(U1);
+	await addUser(U2);
+});
+
+describe('nextWork', () => {
+	it('orders P1 enrich > P2 want price > P3 never priced > P4 stale price', async () => {
+		await own(1, 40); // P4: stale price
+		await setPrice(1, 40, iso(-(STALE_PRICE_DAYS + 1) * 86_400_000));
+		await own(1, 30); // P3: never priced
+		await want(1, 20); // P2: want without price
+		await own(1, 10, null); // P1: not enriched
+		const tasks = await nextWork(db, U1, signer, 5, NOW);
+		expect(tasks.map((t) => [t.kind, t.releaseId])).toEqual([['enrich', 10], ['price', 20], ['price', 30], ['price', 40]]);
+		expect(tasks[0]).toMatchObject({ url: 'https://signed.test/releases/10?c=BRL', currency: 'BRL' });
+	});
+	it('takes at most `limit` tasks and never the same release twice', async () => {
+		for (let i = 1; i <= 8; i++) await want(1, i, null);
+		const tasks = await nextWork(db, U1, signer, 5, NOW);
+		expect(tasks).toHaveLength(5);
+		expect(new Set(tasks.map((t) => t.releaseId)).size).toBe(5);
+		expect(tasks.every((t) => t.kind === 'enrich')).toBe(true);
+	});
+	it('a want is due when its price is missing or older than 5 hours, not before', async () => {
+		await want(1, 1);
+		await setPrice(1, 1, iso(-WANT_DUE_MS + HOUR)); // 4 h old: fresh enough
+		await want(1, 2);
+		await setPrice(1, 2, iso(-WANT_DUE_MS - 1000)); // just over 5 h
+		expect((await nextWork(db, U1, signer, 5, NOW)).map((t) => t.releaseId)).toEqual([2]);
+	});
+	it('skips fetch_backoff rows whose retry_after is in the future, and takes them again once due', async () => {
+		await want(1, 1);
+		await backoff(1, 1, iso(HOUR));
+		await want(1, 2);
+		expect((await nextWork(db, U1, signer, 5, NOW)).map((t) => t.releaseId)).toEqual([2]);
+		expect((await nextWork(db, U1, signer, 5, new Date(NOW.getTime() + 2 * HOUR))).map((t) => t.releaseId)).toEqual([1, 2]);
+	});
+	it('is empty when nothing is due, and ignores other users', async () => {
+		await own(1, 1);
+		await setPrice(1, 1, iso(-HOUR));
+		await want(2, 9, null);
+		expect(await nextWork(db, U1, signer, 5, NOW)).toEqual([]);
+	});
+	it('reads with a single db.batch and no other query', async () => {
+		await own(1, 1, null);
+		const c = counted();
+		await nextWork(c.db, U1, signer, 5, NOW);
+		expect(c.tally).toEqual({ batches: 1, singles: 0 });
+	});
+});
+
+describe('applyWork', () => {
+	it('enrich stores the country, enriched_at, the price and (for a want) the day snapshot', async () => {
+		await want(1, 5, null);
+		await expect(applyWork(db, U1, [result('enrich', 5, ok(5))], NOW)).resolves.toEqual({ applied: 1 });
+		expect(await db.prepare('SELECT country, enriched_at FROM releases WHERE user_id = 1 AND id = 5').first()).toEqual({ country: 'Brazil', enriched_at: NOW.toISOString() });
+		expect(await db.prepare('SELECT lowest_price, num_for_sale, checked_at FROM release_prices WHERE user_id = 1 AND release_id = 5').first()).toEqual({ lowest_price: 12.5, num_for_sale: 3, checked_at: NOW.toISOString() });
+		expect(await db.prepare('SELECT day, lowest_price FROM price_snapshots WHERE user_id = 1 AND release_id = 5').first()).toEqual({ day: TODAY, lowest_price: 12.5 });
+	});
+	it('a collection-only release gets its price but no snapshot', async () => {
+		await own(1, 6, null);
+		await applyWork(db, U1, [result('enrich', 6, ok(6))], NOW);
+		expect(await count('release_prices')).toBe(1);
+		expect(await count('price_snapshots')).toBe(0);
+	});
+	it('a mismatched body id writes nothing at all', async () => {
+		await want(1, 5, null);
+		const r = await applyWork(db, U1, [result('enrich', 5, ok(6)), result('price', 5, 'garbage'), result('price', 5, null)], NOW);
+		expect(r.applied).toBe(0);
+		expect(await count('release_prices')).toBe(0);
+		expect(await count('price_snapshots')).toBe(0);
+		expect(await count('fetch_backoff')).toBe(0);
+		expect(await db.prepare('SELECT enriched_at FROM releases WHERE user_id = 1 AND id = 5').first()).toEqual({ enriched_at: null });
+	});
+	it('two price results of the same day write one snapshot (the first one stays)', async () => {
+		await want(1, 5);
+		await applyWork(db, U1, [result('price', 5, ok(5, { lowest_price: 10 }))], NOW);
+		await applyWork(db, U1, [result('price', 5, ok(5, { lowest_price: 7 }))], new Date(NOW.getTime() + HOUR));
+		expect(await count('price_snapshots')).toBe(1);
+		expect(await db.prepare('SELECT lowest_price FROM price_snapshots WHERE user_id = 1').first()).toEqual({ lowest_price: 10 });
+		expect(await db.prepare('SELECT lowest_price FROM release_prices WHERE user_id = 1').first()).toEqual({ lowest_price: 7 });
+	});
+	it('a result signed in another currency than the user has now stores no price (the country still lands)', async () => {
+		await want(1, 5, null);
+		await applyWork(db, U1, [result('enrich', 5, ok(5), 200, 'USD')], NOW);
+		expect(await count('release_prices')).toBe(0);
+		expect(await count('price_snapshots')).toBe(0);
+		expect(await db.prepare('SELECT country FROM releases WHERE user_id = 1 AND id = 5').first()).toEqual({ country: 'Brazil' });
+	});
+	it('ignores releases the user does not hold, and never touches another user', async () => {
+		await want(2, 5, null);
+		await applyWork(db, U1, [result('enrich', 5, ok(5)), result('price', 77, ok(77))], NOW);
+		expect(await count('release_prices', 1)).toBe(0);
+		expect(await count('release_prices', 2)).toBe(0);
+		expect(await db.prepare('SELECT country, enriched_at FROM releases WHERE user_id = 2 AND id = 5').first()).toEqual({ country: null, enriched_at: null });
+	});
+	it('404 marks the release and records "no market data" so it is not fetched again', async () => {
+		await want(1, 5, null);
+		await applyWork(db, U1, [result('enrich', 5, null, 404)], NOW);
+		expect(await db.prepare('SELECT enriched_at FROM releases WHERE user_id = 1 AND id = 5').first()).toEqual({ enriched_at: NOW.toISOString() });
+		expect(await db.prepare('SELECT lowest_price, num_for_sale FROM release_prices WHERE user_id = 1').first()).toEqual({ lowest_price: null, num_for_sale: 0 });
+	});
+	it('5xx / other 4xx start a backoff that doubles; success clears it; 0 and 429 write nothing', async () => {
+		await want(1, 5);
+		await applyWork(db, U1, [result('price', 5, null, 503)], NOW);
+		expect(await db.prepare('SELECT fail_count, retry_after FROM fetch_backoff WHERE user_id = 1').first()).toEqual({ fail_count: 1, retry_after: iso(HOUR) });
+		await applyWork(db, U1, [result('price', 5, null, 503)], NOW);
+		expect(await db.prepare('SELECT fail_count, retry_after FROM fetch_backoff WHERE user_id = 1').first()).toEqual({ fail_count: 2, retry_after: iso(2 * HOUR) });
+		await applyWork(db, U1, [result('price', 5, null, 0), result('price', 5, null, 429)], NOW);
+		expect(await db.prepare('SELECT fail_count FROM fetch_backoff WHERE user_id = 1').first()).toEqual({ fail_count: 2 });
+		await applyWork(db, U1, [result('price', 5, ok(5))], NOW);
+		expect(await count('fetch_backoff')).toBe(0);
+	});
+	it('handles at most 5 results', async () => {
+		for (let i = 1; i <= 7; i++) await want(1, i);
+		const r = await applyWork(db, U1, Array.from({ length: 7 }, (_, i) => result('price', i + 1, ok(i + 1))), NOW);
+		expect(r.applied).toBe(5);
+		expect(await count('release_prices')).toBe(5);
+	});
+	it('uses a single db.batch and no other query', async () => {
+		await want(1, 1);
+		await want(1, 2);
+		const c = counted();
+		await applyWork(c.db, U1, [result('price', 1, ok(1)), result('price', 2, ok(2))], NOW);
+		expect(c.tally).toEqual({ batches: 1, singles: 0 });
+	});
+});

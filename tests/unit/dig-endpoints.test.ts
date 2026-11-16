@@ -5,7 +5,7 @@ import { DigFailure, digErrorResponse, getMatchEntries, matchReleaseDetail, matc
 import { answerMockUrl } from '../../src/lib/server/discogs/mock';
 import { searchLocal } from '../../src/lib/offline/library';
 import { countingDb } from './counting-db';
-import { DiscogsError } from '../../src/lib/server/discogs/client';
+import { DiscogsError } from './support/discogs-client';
 import { createSession, SESSION_COOKIE } from '../../src/lib/server/session';
 import { GET as getLibrary } from '../../src/routes/api/library/+server';
 import { POST as postRelease } from '../../src/routes/api/release/[id]/match/+server';

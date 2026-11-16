@@ -12,3 +12,10 @@ test('mock route serves the identity fixture', async ({ request }) => {
 	expect(res.status()).toBe(200);
 	expect((await res.json()).username).toBe('mockuser');
 });
+
+test('mock route answers its public root (the probe that tells a revoked token from a network failure)', async ({ request }) => {
+	const res = await request.get('/disclens/__mock/discogs/');
+	expect(res.status()).toBe(200);
+	expect(res.headers()['access-control-allow-origin']).toBe('*');
+	expect(typeof (await res.json()).hello).toBe('string');
+});

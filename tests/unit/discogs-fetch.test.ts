@@ -1,0 +1,89 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fetchDiscogs } from '../../src/lib/discogs-fetch';
+
+const reply = (status: number, body: string) => new Response(body, { status });
+const setOnline = (v: boolean) => vi.stubGlobal('navigator', { onLine: v });
+
+describe('fetchDiscogs', () => {
+	it('returns the status and the parsed JSON of a resolved response', async () => {
+		const f = vi.fn(async () => reply(200, '{"id":7}')) as unknown as typeof fetch;
+		expect(await fetchDiscogs('https://api.discogs.com/releases/7?x=1', { fetchImpl: f })).toEqual({ status: 200, body: { id: 7 } });
+		expect(f).toHaveBeenCalledTimes(1);
+	});
+	it('returns the real status of an error that carries CORS headers (404), with a null body when not JSON', async () => {
+		const f = vi.fn(async () => reply(404, 'nope')) as unknown as typeof fetch;
+		expect(await fetchDiscogs('https://api.discogs.com/releases/7', { fetchImpl: f })).toEqual({ status: 404, body: null });
+	});
+	it('returns text for the /oauth/ token endpoints', async () => {
+		const f = vi.fn(async () => reply(200, 'oauth_token=a&oauth_token_secret=b')) as unknown as typeof fetch;
+		const r = await fetchDiscogs('https://api.discogs.com/oauth/request_token?x=1', { fetchImpl: f });
+		expect(r).toEqual({ status: 200, body: 'oauth_token=a&oauth_token_secret=b' });
+	});
+	it('parses /oauth/identity as JSON (only the two token endpoints answer text)', async () => {
+		const f = vi.fn(async () => reply(200, '{"id":1,"username":"x"}')) as unknown as typeof fetch;
+		expect(await fetchDiscogs('https://api.discogs.com/oauth/identity?x=1', { fetchImpl: f })).toEqual({ status: 200, body: { id: 1, username: 'x' } });
+	});
+	it('online, a rejected call with a healthy public probe means a bad token: status 401', async () => {
+		setOnline(true);
+		const seen: string[] = [];
+		const f = (async (url: string) => {
+			seen.push(url);
+			if (url.includes('oauth_signature')) throw new TypeError('Failed to fetch');
+			return reply(200, '{"hello":"x"}');
+		}) as unknown as typeof fetch;
+		const r = await fetchDiscogs('https://api.discogs.com/releases/7?oauth_signature=s', { fetchImpl: f });
+		expect(r).toEqual({ status: 401, body: null });
+		expect(seen).toEqual(['https://api.discogs.com/releases/7?oauth_signature=s', 'https://api.discogs.com/']);
+		vi.unstubAllGlobals();
+	});
+	it('online, a rejected call and a rejected probe mean network or 429: status 0', async () => {
+		setOnline(true);
+		const f = vi.fn(async () => {
+			throw new TypeError('Failed to fetch');
+		}) as unknown as typeof fetch;
+		expect(await fetchDiscogs('https://api.discogs.com/releases/7', { fetchImpl: f })).toEqual({ status: 0, body: null });
+		expect(f).toHaveBeenCalledTimes(2);
+		vi.unstubAllGlobals();
+	});
+	it('online, a probe answering non-2xx is not proof of a bad token: status 0', async () => {
+		setOnline(true);
+		const f = (async (url: string) => {
+			if (url.endsWith('/')) return reply(503, '');
+			throw new TypeError('x');
+		}) as unknown as typeof fetch;
+		expect(await fetchDiscogs('https://api.discogs.com/releases/7', { fetchImpl: f })).toEqual({ status: 0, body: null });
+		vi.unstubAllGlobals();
+	});
+	it('offline: status 0 without probing', async () => {
+		setOnline(false);
+		const f = vi.fn(async () => {
+			throw new TypeError('x');
+		}) as unknown as typeof fetch;
+		expect(await fetchDiscogs('https://api.discogs.com/releases/7', { fetchImpl: f })).toEqual({ status: 0, body: null });
+		expect(f).toHaveBeenCalledTimes(1);
+		vi.unstubAllGlobals();
+	});
+	it('probes the mock root for a mock URL, and honors an explicit probeUrl', async () => {
+		setOnline(true);
+		const seen: string[] = [];
+		const f = (async (url: string) => {
+			seen.push(url);
+			if (url.includes('oauth_')) throw new TypeError('x');
+			return reply(200, '{}');
+		}) as unknown as typeof fetch;
+		await fetchDiscogs('http://localhost:5180/disclens/__mock/discogs/releases/7?oauth_token=t', { fetchImpl: f });
+		await fetchDiscogs('https://api.discogs.com/releases/7?oauth_token=t', { fetchImpl: f, probeUrl: 'https://probe.example/' });
+		expect(seen[1]).toBe('http://localhost:5180/disclens/__mock/discogs/');
+		expect(seen[3]).toBe('https://probe.example/');
+		vi.unstubAllGlobals();
+	});
+	it('an abort passes through instead of probing', async () => {
+		setOnline(true);
+		const f = vi.fn(async () => {
+			throw new DOMException('aborted', 'AbortError');
+		}) as unknown as typeof fetch;
+		await expect(fetchDiscogs('https://api.discogs.com/x', { fetchImpl: f })).rejects.toThrow('aborted');
+		expect(f).toHaveBeenCalledTimes(1);
+		vi.unstubAllGlobals();
+	});
+});

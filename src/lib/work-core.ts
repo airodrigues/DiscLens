@@ -1,0 +1,146 @@
+// The loop behind the browser worker (src/lib/work-driver.svelte.ts), free of SvelteKit and rune imports so it can be unit
+// tested: everything environmental is passed in. It fetches the Discogs URLs the server handed out (countries and prices),
+// at most 20 calls per rolling minute, and reports the answers back.
+
+export interface WorkerTask {
+	kind: 'enrich' | 'price';
+	releaseId: number;
+	url: string;
+	/** The `curr_abbr` the URL was signed with; it travels back with the result. */
+	currency: string;
+}
+export interface WorkerResult {
+	kind: 'enrich' | 'price';
+	releaseId: number;
+	status: number;
+	body: unknown;
+	currency: string;
+}
+
+export interface WorkerDeps {
+	/** Asks the server for up to 5 due tasks (empty when nothing is due). */
+	next(): Promise<WorkerTask[]>;
+	/** One signed GET from this browser. Status 0 is a network failure or a Discogs 429; 401 a revoked token (see discogs-fetch.ts). */
+	fetchDiscogs(url: string): Promise<{ status: number; body: unknown }>;
+	/** Posts the results: 'unauthorized' when the server ended the session, 'error' when it could not store them. */
+	done(results: WorkerResult[]): Promise<'ok' | 'unauthorized' | 'error'>;
+	/** Visible, online, no sync running, and this tab holds the cross-tab lock. */
+	canRun(): boolean;
+	onUnauthorized?(): void;
+	/** After the server stored results: the page data may have changed. */
+	onApplied?(): void;
+	now?: () => number;
+	sleep?: (ms: number) => Promise<void>;
+}
+
+/** At most this many Discogs calls in any rolling minute: most of the person's own quota stays for the person. */
+export const MAX_CALLS_PER_MINUTE = 20;
+export const PAUSE_MS = 60_000;
+export const IDLE_MS = 5 * 60_000;
+/** While canRun() is false, look again this often. */
+export const WAIT_MS = 2_000;
+const WINDOW_MS = 60_000;
+
+export function createWorker(deps: WorkerDeps) {
+	const now = deps.now ?? Date.now;
+	const rawSleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+	let stopped = false;
+	let wakeUp: (() => void) | undefined;
+	const calls: number[] = [];
+	let running: Promise<void> | null = null;
+
+	/** Sleeps, but `wake()` or `stop()` cut it short (the tab became visible again, the page is closing). */
+	const sleep = (ms: number) =>
+		Promise.race([
+			rawSleep(ms),
+			new Promise<void>((r) => {
+				wakeUp = r;
+			})
+		]).then(() => {
+			wakeUp = undefined;
+		});
+
+	/** Waits until a call fits in the rolling minute, then records it. */
+	async function reserve() {
+		for (;;) {
+			const t = now();
+			while (calls.length && calls[0] <= t - WINDOW_MS) calls.shift();
+			if (calls.length < MAX_CALLS_PER_MINUTE) {
+				calls.push(t);
+				return;
+			}
+			await sleep(calls[0] + WINDOW_MS - t);
+			if (stopped) return;
+		}
+	}
+
+	async function round(): Promise<void> {
+		const tasks = await deps.next();
+		if (stopped) return;
+		if (tasks.length === 0) return void (await sleep(IDLE_MS));
+		const results: WorkerResult[] = [];
+		let pause = false;
+		let revoked = false;
+		for (const task of tasks) {
+			if (stopped || !deps.canRun()) break;
+			await reserve();
+			if (stopped) break;
+			const r = await deps.fetchDiscogs(task.url);
+			if (r.status === 0) {
+				// Network failure or a Discogs 429 (no CORS headers): nothing is reported, wait a minute.
+				pause = true;
+				break;
+			}
+			results.push({ kind: task.kind, releaseId: task.releaseId, status: r.status, body: r.body, currency: task.currency });
+			if (r.status === 401) {
+				revoked = true;
+				break;
+			}
+		}
+		if (results.length) {
+			const outcome = await deps.done(results);
+			if (outcome === 'unauthorized' || revoked) {
+				stopped = true;
+				deps.onUnauthorized?.();
+				return;
+			}
+			if (outcome === 'error') pause = true;
+			else deps.onApplied?.();
+		}
+		if (pause) await sleep(PAUSE_MS);
+	}
+
+	async function loop() {
+		while (!stopped) {
+			if (!deps.canRun()) {
+				await sleep(WAIT_MS);
+				continue;
+			}
+			try {
+				await round();
+			} catch {
+				// Our own server unreachable, or any bug: never spin, never throw out of the loop.
+				if (!stopped) await sleep(PAUSE_MS);
+			}
+		}
+	}
+
+	return {
+		/** Runs until `stop()`; calling it again while running returns the same promise. */
+		start(): Promise<void> {
+			stopped = false;
+			running ??= loop().finally(() => {
+				running = null;
+			});
+			return running;
+		},
+		stop() {
+			stopped = true;
+			wakeUp?.();
+		},
+		/** Cuts an idle wait short, e.g. when the tab turns visible. */
+		wake() {
+			wakeUp?.();
+		}
+	};
+}

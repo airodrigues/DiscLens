@@ -148,6 +148,9 @@ export function createMockFetch(forceStatus?: number, fail?: MockFail): typeof f
 		const listing = (kind: MockFail['kind']) =>
 			fail?.kind === kind && fail.page === (Number(url.searchParams.get('page')) || 1);
 		switch (url.pathname) {
+			case '/':
+				// The public root: the browser probes it to tell a revoked token from a network failure (see discogs-fetch.ts).
+				return json({ hello: 'Welcome to the Discogs API (mock).' });
 			case '/oauth/request_token':
 				return form(MOCK_REQUEST_TOKEN);
 			case '/oauth/access_token':

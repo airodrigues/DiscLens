@@ -2,6 +2,7 @@
 // (automatic run when the data is older than six hours). The loop itself lives in sync-core.ts.
 import { invalidateAll } from '$app/navigation';
 import { resolve } from '$app/paths';
+import { fetchDiscogs } from '#lib/discogs-fetch.js';
 import { href } from '#lib/i18n.js';
 import { refreshLibrary } from '#lib/offline/client.js';
 import { createSyncRunner, newSyncState } from '#lib/sync-core.js';
@@ -11,17 +12,14 @@ export type { SyncProgress, SyncStatus } from '#lib/sync-core.js';
 /** Reactive state of the running (or last) sync: idle | running | done | error, progress, error code. */
 export const syncState = $state(newSyncState());
 
+/** Identifies this tab in the cross-tab lock; the background worker shares it, so the lock is this tab's for both. */
+export const tabId = Math.random().toString(36).slice(2);
+
 const runner = createSyncRunner(syncState, {
+	ownerId: tabId,
 	next: (signal) => fetch(resolve('/api/sync/next'), { method: 'POST', signal }),
-	// A bare GET (no custom headers, so no preflight). Anything but an answer from Discogs counts as a network error.
-	fetchDiscogs: async (url, signal) => {
-		try {
-			const res = await fetch(url, { signal });
-			return { status: res.status, body: await res.json().catch(() => null) };
-		} catch {
-			return { status: 0, body: null };
-		}
-	},
+	// A bare GET (no custom headers, so no preflight). A 401 (revoked token) arrives without CORS headers: fetchDiscogs tells it from a network failure or a 429 (status 0).
+	fetchDiscogs: (url, signal) => fetchDiscogs(url, { signal }),
 	post: (step, responses, signal) =>
 		fetch(resolve('/api/sync/step'), {
 			method: 'POST',

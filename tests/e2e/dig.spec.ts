@@ -324,6 +324,8 @@ test('the stale detail is fetched again and shows the new price when the network
 test('an aborted Discogs release call shows the rate-limited message and keeps the result list', async ({ page }) => {
 	// A Discogs 429 arrives without CORS headers, so the browser sees a network error: an abort is the same thing.
 	await page.route('**/__mock/discogs/releases/*', (route) => route.abort());
+	// The public probe (the API root) fails too: a Discogs 429 is a network error all the way. With the root answering, a failed call reads as a revoked token (401).
+	await page.route('**/__mock/discogs/', (route) => route.abort());
 	await open(page);
 	await search(page, 'kilo kane');
 	await expect(page.getByTestId('dig-release-error')).toContainText('O Discogs está limitando as chamadas');
@@ -332,6 +334,8 @@ test('an aborted Discogs release call shows the rate-limited message and keeps t
 
 test('an aborted Discogs search shows the rate-limited message', async ({ page }) => {
 	await page.route('**/__mock/discogs/database/search*', (route) => route.abort());
+	// The public probe (the API root) fails too: a Discogs 429 is a network error all the way. With the root answering, a failed call reads as a revoked token (401).
+	await page.route('**/__mock/discogs/', (route) => route.abort());
 	await open(page);
 	await search(page, 'golden orchestra');
 	await expect(page.getByTestId('dig-error')).toContainText('O Discogs está limitando as chamadas');

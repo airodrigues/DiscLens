@@ -4,7 +4,7 @@ import seed from '../../seed/dev.sql?raw';
 import { badgeUpdateStatement, BADGE_COLUMNS, BADGE_MIN, readBadge, type BadgeRow } from '../../src/lib/server/db/badge';
 import { getShell } from '../../src/lib/server/db/library';
 import { upsertUser } from '../../src/lib/server/db/users';
-import { createDiscogsClient } from '../../src/lib/server/discogs/client';
+import { createDiscogsClient } from './support/discogs-client';
 import { createMockFetch } from '../../src/lib/server/discogs/mock';
 import { runSyncStep } from './sync-helpers';
 import { POST as seen } from '../../src/routes/api/badge/seen/+server';

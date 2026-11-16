@@ -1,6 +1,6 @@
 // Test stand-in for the browser half of the sync: asks for the step's URLs, answers each one from a Discogs client
 // (the fixture-backed one), and hands the answers back, as src/lib/sync-core.ts does with fetch.
-import { DiscogsError, type DiscogsClient } from '../../src/lib/server/discogs/client';
+import { DiscogsError, type DiscogsClient } from './support/discogs-client';
 import type { DiscogsQuery } from '../../src/lib/server/discogs/sign';
 import { applySyncResponses, nextSyncRequests, SyncBusyError, type SyncProgress, type SyncResponse } from '../../src/lib/server/sync';
 import type { User } from '../../src/lib/types';

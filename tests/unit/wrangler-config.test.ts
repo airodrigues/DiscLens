@@ -13,10 +13,9 @@ describe('wrangler configs', () => {
 			expect(config.preview_urls).toBe(false);
 		});
 	}
-	it('cron: the slow-tick interval is set to every minute and the mock cannot be switched on', () => {
-		const vars = parse(cron).vars;
-		expect(vars.TICK_SLOW_EVERY).toBe('1');
-		expect(vars.DISCOGS_MOCK).toBeUndefined();
-		expect(vars.ALLOW_MOCK).toBeUndefined();
+	it('cron: cleanup only, hourly, with no vars (no Discogs secrets, no TICK_*) and no way to switch the mock on', () => {
+		const config = parse(cron);
+		expect(config.triggers.crons).toEqual(['0 * * * *']);
+		expect(config.vars).toBeUndefined();
 	});
 });

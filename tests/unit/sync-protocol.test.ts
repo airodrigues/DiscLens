@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { getFolders, getShell } from '../../src/lib/server/db/library';
 import { getSyncState, releaseSyncLock } from '../../src/lib/server/db/sync';
 import { upsertUser } from '../../src/lib/server/db/users';
-import { createDiscogsClient } from '../../src/lib/server/discogs/client';
+import { createDiscogsClient } from './support/discogs-client';
 import { createMockFetch } from '../../src/lib/server/discogs/mock';
 import { allowedRequest, type DiscogsQuery } from '../../src/lib/server/discogs/sign';
 import { applySyncResponses, nextSyncRequests, SyncBusyError, type SyncResponse } from '../../src/lib/server/sync';

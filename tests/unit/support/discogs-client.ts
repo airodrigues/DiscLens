@@ -1,7 +1,10 @@
-// The only module that talks to api.discogs.com. Relative imports only: a separate cron Worker
-// imports this folder, so bindings arrive as parameters, never via $app/* or cloudflare:workers.
-import { decrypt } from '../crypto';
-import { createMockFetch, mockActive, type MockFail } from './mock';
+// TEST SUPPORT ONLY. A fake server-side Discogs client driving the server's sync/validation code in unit tests (with
+// createMockFetch, never the real API). Nothing under src/ or workers/ may call Discogs: see tests/unit/no-discogs-fetch.test.ts.
+import { decrypt } from '../../../src/lib/server/crypto';
+import { DiscogsError } from '../../../src/lib/server/discogs/errors';
+import { createMockFetch, mockActive, type MockFail } from '../../../src/lib/server/discogs/mock';
+
+export { DiscogsError };
 
 export const USER_AGENT = 'DiscLens/1.0 +https://toolcraftweb.com/disclens';
 const BASE = 'https://api.discogs.com';
@@ -15,15 +18,6 @@ export interface DiscogsEnv {
 	DISCOGS_MOCK?: string;
 	/** Mock mode also needs this to be '1' (see mockActive). */
 	ALLOW_MOCK?: string;
-}
-
-export class DiscogsError extends Error {
-	status: number;
-	constructor(status: number, message: string) {
-		super(message);
-		this.name = 'DiscogsError';
-		this.status = status;
-	}
 }
 
 export interface Rate {

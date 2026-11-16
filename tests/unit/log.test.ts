@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DiscogsError } from '../../src/lib/server/discogs/client';
+import { DiscogsError } from './support/discogs-client';
 import { authFailureLine } from '../../src/lib/server/log';
 
 const LEAK = 'oauth_token=SECRETTOKEN123&oauth_token_secret=SECRETSECRET456';

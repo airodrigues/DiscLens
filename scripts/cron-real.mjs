@@ -1,5 +1,5 @@
 // Runs the scheduled Worker locally against the real-login database (.wrangler/real, the one `npm run dev:real` uses)
-// and fires it once a minute, like Cloudflare does in production. Fills pressing countries and wantlist prices.
+// and fires it once a minute (the app only needs it for the cleanup now: countries and prices come from the browser worker).
 // Usage: `npm run dev:real` in one terminal, `npm run cron:real` in another. Ctrl+C stops it.
 // Secrets come from .dev.vars (same names as the app); nothing is printed. The path must be absolute: wrangler resolves
 // --env-file from the config folder (workers/cron), and a missing key makes the tick treat the user as a dead token for 24 h.

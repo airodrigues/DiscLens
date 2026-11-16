@@ -2,6 +2,7 @@
 // makes the GET, so Discogs sees the person's own address, and posts the raw answers back to be matched against the library.
 import { resolve } from '$app/paths';
 import { isBarcode } from './barcode';
+import { fetchDiscogs } from './discogs-fetch';
 import type { ReleaseDetail, ReleaseWithStatus } from './types';
 
 /** `offline`: our own server could not be reached; the others are the short codes the Garimpo screen already words. */
@@ -44,23 +45,14 @@ async function sign(path: string, query: Query, signal: AbortSignal | undefined,
 }
 
 /**
- * One GET to Discogs (no custom headers: a "simple" request, no preflight). A rejection while the device is online is
- * the Discogs 429, which arrives without CORS headers: it reads as "rate limited".
+ * One GET to Discogs (see fetchDiscogs). Status 0 is a network failure or the Discogs 429 (no CORS headers): while
+ * online it reads as "rate limited". A 401 means the token is revoked.
  */
 async function discogsGet(url: string, signal: AbortSignal | undefined, f: typeof fetch): Promise<{ status: number; body: unknown }> {
-	let res: Response;
-	try {
-		res = await f(url, { signal });
-	} catch (err) {
-		if (isAbort(err)) throw err;
-		throw new GarimpoError(navigator.onLine ? 'rate_limited' : 'offline');
-	}
-	if (!res.ok) return { status: res.status, body: null };
-	try {
-		return { status: 200, body: await res.json() };
-	} catch {
-		return { status: 502, body: null };
-	}
+	const res = await fetchDiscogs(url, { signal, fetchImpl: f });
+	if (res.status === 0) throw new GarimpoError(navigator.onLine ? 'rate_limited' : 'offline');
+	if (res.status !== 200) return { status: res.status, body: null };
+	return res.body === null ? { status: 502, body: null } : res;
 }
 
 /** A Discogs answer that is not 200 becomes the matching error; a 401 first tells our server, which ends the session. */

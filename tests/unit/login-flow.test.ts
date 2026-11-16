@@ -14,8 +14,8 @@ describe('finishLogin', () => {
 		const f = (async (url: string | URL | Request) => {
 			const u = String(url);
 			calls.push(u);
-			if (u.endsWith('/api/auth/access')) return jsonRes({ url: 'https://discogs.test/access' });
-			if (u === 'https://discogs.test/access') return text('oauth_token=a&oauth_token_secret=b');
+			if (u.endsWith('/api/auth/access')) return jsonRes({ url: 'https://discogs.test/oauth/access_token' });
+			if (u === 'https://discogs.test/oauth/access_token') return text('oauth_token=a&oauth_token_secret=b');
 			if (u.endsWith('/api/auth/identity')) return jsonRes({ url: 'https://discogs.test/identity' });
 			if (u === 'https://discogs.test/identity') return jsonRes({ id: 1, username: 'x' });
 			if (u.endsWith('/api/auth/complete')) return jsonRes({ ok: true });
@@ -35,8 +35,8 @@ describe('finishLogin', () => {
 		vi.stubGlobal('location', { assign });
 		const f = (async (url: string | URL | Request) => {
 			const u = String(url);
-			if (u.endsWith('/api/auth/access')) return jsonRes({ url: 'https://discogs.test/access' });
-			if (u === 'https://discogs.test/access') return text('oauth_token=a&oauth_token_secret=b');
+			if (u.endsWith('/api/auth/access')) return jsonRes({ url: 'https://discogs.test/oauth/access_token' });
+			if (u === 'https://discogs.test/oauth/access_token') return text('oauth_token=a&oauth_token_secret=b');
 			if (u.endsWith('/api/auth/identity')) return jsonRes({ url: 'https://discogs.test/identity' });
 			if (u === 'https://discogs.test/identity') return jsonRes({ id: 1, username: 'x' });
 			return new Response('no', { status: 400 });

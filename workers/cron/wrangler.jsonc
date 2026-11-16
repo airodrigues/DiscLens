@@ -7,9 +7,8 @@
 	// A cron-only Worker: nothing should answer HTTP for it.
 	"workers_dev": false,
 	"preview_urls": false,
-	"triggers": { "crons": ["* * * * *"] },
-	// Deliberately small to stay under the free plan's 10 ms CPU per invocation; raise without a code change.
-	"vars": { "TICK_BUDGET": "6", "TICK_USERS": "3", "TICK_SLOW_EVERY": "1" },
+	// Cleanup only (see src/lib/server/jobs/tick.ts): once an hour is plenty. No secrets and no vars: nothing here calls Discogs.
+	"triggers": { "crons": ["0 * * * *"] },
 	"d1_databases": [
 		{
 			"binding": "DB",

@@ -72,6 +72,8 @@ test('login auto-starts the sync, shows page progress and ends with the collecti
 test('an aborted Discogs call on collection page 2 shows the rate-limit copy and "Tentar de novo" resumes at page 2', async ({ page }) => {
 	// A Discogs 429 reaches the browser as a network error (no CORS headers), so an abort is the faithful stand-in.
 	await page.route(isMockCollectionPage(2), (route) => route.abort());
+	// The public probe (the API root) fails too: a Discogs 429 is a network error all the way. With the root answering, a failed call reads as a revoked token (401).
+	await page.route('**/__mock/discogs/', (route) => route.abort());
 	await mockLogin(page);
 	await expect(page.getByTestId('sync-status')).toHaveText('O Discogs está limitando as chamadas. Tente de novo em um minuto.');
 	const retry = page.getByTestId('sync-retry');

@@ -1,0 +1,131 @@
+// The client side of the background work: while the app is open and visible in ONE tab, fetches the pressing country
+// and the price of releases from Discogs with this browser's own address (at most 20 calls a minute) and posts them to
+// the server. The loop itself lives in work-core.ts. It never runs during a sync, and holds the same cross-tab lock.
+import { invalidateAll } from '$app/navigation';
+import { page } from '$app/state';
+import { resolve } from '$app/paths';
+import { basePath, href } from '#lib/i18n.js';
+import { fetchDiscogs } from '#lib/discogs-fetch.js';
+import { LOCK_KEY, LOCK_STALE_MS } from '#lib/sync-core.js';
+import { syncState, tabId } from '#lib/sync-driver.svelte.js';
+import { createWorker, type WorkerResult, type WorkerTask } from '#lib/work-core.js';
+import { deLocalizeHref } from '#lib/paraglide/runtime.js';
+
+/** The page data (prices, countries) changes under these screens; elsewhere nothing needs reloading. */
+const LIVE_SCREENS = new Set(['dashboard', 'wantlist', 'deals', 'collection']);
+const RELOAD_MS = 60_000;
+const HEARTBEAT_MS = 30_000;
+
+function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
+	try {
+		return localStorage;
+	} catch {
+		return undefined;
+	}
+}
+
+function readLock(): { owner: string; at: number } | null {
+	try {
+		const raw = storage()?.getItem(LOCK_KEY) ?? null;
+		if (raw === null) return null;
+		const i = raw.lastIndexOf('|');
+		return i < 0 ? { owner: '', at: Number(raw) } : { owner: raw.slice(0, i), at: Number(raw.slice(i + 1)) };
+	} catch {
+		return null;
+	}
+}
+
+/** Takes (or refreshes) the cross-tab lock; false while another tab holds a fresh one. */
+function acquire(): boolean {
+	const lock = readLock();
+	if (lock && lock.owner !== tabId && Date.now() - lock.at < LOCK_STALE_MS) return false;
+	try {
+		storage()?.setItem(LOCK_KEY, `${tabId}|${Date.now()}`);
+	} catch {
+		/* storage unavailable: no cross-tab protection, the server still validates everything */
+	}
+	return true;
+}
+function release() {
+	try {
+		if (readLock()?.owner === tabId) storage()?.removeItem(LOCK_KEY);
+	} catch {
+		/* ignore */
+	}
+}
+
+const canRun = () => {
+	if (document.visibilityState !== 'visible' || !navigator.onLine || syncState.status === 'running') {
+		release();
+		return false;
+	}
+	return acquire();
+};
+
+// Reloads the open screen's data at most once a minute (a trailing reload catches what arrived in between).
+let lastReload = 0;
+let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+function reloadSoon() {
+	const screen = deLocalizeHref(page.url.pathname).slice(basePath().length).split('/').filter(Boolean)[0] ?? '';
+	if (!LIVE_SCREENS.has(screen) || reloadTimer) return;
+	const wait = Math.max(0, lastReload + RELOAD_MS - Date.now());
+	reloadTimer = setTimeout(() => {
+		reloadTimer = undefined;
+		lastReload = Date.now();
+		void invalidateAll().catch(() => {});
+	}, wait);
+}
+
+const worker = createWorker({
+	next: async () => {
+		const res = await fetch(resolve('/api/work/next'), { method: 'POST' });
+		if (res.status === 401) {
+			window.location.assign(`${href('/')}?auth=expired`);
+			return [];
+		}
+		if (!res.ok) throw new Error(String(res.status));
+		return ((await res.json()) as { tasks: WorkerTask[] }).tasks;
+	},
+	fetchDiscogs: (url) => fetchDiscogs(url),
+	done: async (results: WorkerResult[]) => {
+		try {
+			const res = await fetch(resolve('/api/work/done'), {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ results })
+			});
+			return res.status === 401 ? 'unauthorized' : res.ok ? 'ok' : 'error';
+		} catch {
+			return 'error';
+		}
+	},
+	canRun,
+	onApplied: reloadSoon,
+	onUnauthorized: () => window.location.assign(`${href('/')}?auth=expired`)
+});
+
+/** Starts the worker for this tab; returns the cleanup (the layout calls it for a signed-in user). */
+export function startWork(): () => void {
+	const wake = () => worker.wake();
+	// Keeps the lock fresh (it goes stale after two minutes) and lets it go when the tab is hidden.
+	const heartbeat = setInterval(canRun, HEARTBEAT_MS);
+	document.addEventListener('visibilitychange', wake);
+	window.addEventListener('online', wake);
+	// A finished sync may have brought new releases while the worker was idling: look again at once.
+	const stopWatching = $effect.root(() => {
+		$effect(() => {
+			if (syncState.status === 'done') worker.wake();
+		});
+	});
+	void worker.start();
+	return () => {
+		stopWatching();
+		clearInterval(heartbeat);
+		document.removeEventListener('visibilitychange', wake);
+		window.removeEventListener('online', wake);
+		worker.stop();
+		clearTimeout(reloadTimer);
+		reloadTimer = undefined;
+		release();
+	};
+}

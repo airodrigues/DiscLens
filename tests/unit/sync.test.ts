@@ -7,7 +7,7 @@ import {
 	DiscogsError,
 	createDiscogsClient,
 	type DiscogsClient
-} from '../../src/lib/server/discogs/client';
+} from './support/discogs-client';
 import { createMockFetch, forcedMockFail, parseMockFail } from '../../src/lib/server/discogs/mock';
 import { applySyncResponses, nextSyncRequests, SyncBusyError, type SyncProgress } from '../../src/lib/server/sync';
 import type { User } from '../../src/lib/types';

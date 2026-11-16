@@ -1,4 +1,4 @@
-import { DiscogsError } from './discogs/client';
+import { DiscogsError } from './discogs/errors';
 
 /**
  * One safe log line for an auth failure: fixed prefix, error class name and, for Discogs errors,
