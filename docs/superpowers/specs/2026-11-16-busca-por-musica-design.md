@@ -74,20 +74,22 @@ O dono preferiu um **campo próprio para música** (separado do campo "Artista, 
 
 - `releases.tracks_text TEXT` — nomes das faixas já normalizados (`normalizeText`: sem acento, minúsculas, espaços simples), um por linha (`\n`). Entram `type_ = 'track'` e os `sub_tracks` de um `index`; `heading` fica de fora. Limite de 8.000 caracteres (caixas enormes são cortadas no fim). Disco sem faixas = texto vazio `''`.
 - `releases.tracks_at TEXT` — quando as faixas foram lidas. `NULL` = ainda não lidas.
-- Índice `idx_releases_user_tracks ON releases(user_id, tracks_at)`.
+- Índice parcial `idx_releases_tracks_todo ON releases(user_id) WHERE tracks_at IS NULL AND enriched_at IS NOT NULL`: fica vazio numa conta nova (discos ainda sem enriquecer) e de novo quando a releitura termina, então a fila de releitura nunca percorre a coleção inteira.
 - Tamanho: ~400 bytes por disco (12 faixas). 2.000 discos ≈ 0,8 MB por pessoa.
 - A sincronização não mexe nessas colunas. Um disco novo entra com `tracks_at` nulo e é lido pela primeira consulta do trabalhador.
 
 ### Gravação (trabalhador, `applyWork`)
 
 - Quem extrai as faixas é o **navegador**: uma função pura compartilhada (por exemplo `src/lib/tracks.ts`, imports relativos) monta `tracks_text` a partir de `tracklist`, e `slimBody` (`src/lib/work-core.ts`) passa a mandar só esse texto (`tracks`), nunca a `tracklist` crua. Assim cinco resultados por lote continuam pequenos (até 5 × 8.000 caracteres; conferir o limite de corpo de `/api/work/done`). O servidor não confia no texto: aceita só `string`, aplica `normalizeText` linha a linha de novo e corta em 8.000. Na pior hipótese, um cliente adulterado grava texto ruim nas próprias linhas, e só a própria busca dele sai prejudicada.
-- Toda resposta 200 válida de `/releases/{id}` (enriquecimento **ou** preço) grava `tracks_text` e `tracks_at`. Para não gastar escrita a cada preço renovado (wants a cada 5 h), a gravação só acontece quando o texto mudou ou `tracks_at` é nulo (`WHERE tracks_at IS NULL OR tracks_text IS NOT ?`). No enriquecimento, as faixas entram no mesmo `UPDATE` do país.
+- Uma resposta 200 sem `tracks` (aba antiga) grava país e preço como hoje e deixa `tracks_at` nulo.
+- Toda resposta 200 válida de `/releases/{id}` (enriquecimento **ou** preço) com `tracks` grava `tracks_text` e `tracks_at`. Para não gastar escrita a cada preço renovado (wants a cada 5 h), a gravação só acontece quando o texto mudou ou `tracks_at` é nulo (`WHERE tracks_at IS NULL OR tracks_text IS NOT ?`). No enriquecimento, as faixas entram no mesmo `UPDATE` do país.
 - Respostas 404/410 marcam `tracks_at` com texto vazio (como já acontece com `enriched_at`), para o disco não voltar à fila.
 - Frescor: as faixas **nunca são exibidas**, só servem para decidir quais discos aparecem em "Na sua coleção". O que a seção mostra (título, artista, capa, ano) são os dados do disco que já ficam guardados e são renovados a cada sincronização. Mesmo assim, as faixas se renovam sozinhas a cada resposta nova de `/releases/{id}`: a cada 5 h para os discos da wantlist e a cada 7 dias para os da coleção (P4). Não há fila extra de renovação.
 
 ### Releitura dos discos antigos (`nextWork`)
 
-- Nova prioridade **PT** depois de P2 (preços da wantlist) e antes de P3: discos da pessoa (coleção ou wantlist) com `tracks_at IS NULL`, `enriched_at` preenchido, sem backoff ativo, **sem `ORDER BY`** (com o índice novo, a leitura para nos primeiros 5, como em P1). Não depende de `work_scan_after` (como P1, esvazia sozinha).
+- Nova prioridade **PT** depois de P2 (preços da wantlist) e antes de P3: discos da pessoa (coleção ou wantlist) com `tracks_at IS NULL`, `enriched_at` preenchido, sem backoff ativo, **sem `ORDER BY`** (com o índice parcial, a leitura para nos primeiros 5, como em P1). Não depende de `work_scan_after` (como P1, esvazia sozinha).
+- O navegador novo sempre manda `tracks` (texto vazio quando o disco não tem faixas) e pede trabalho com `POST /api/work/next?tracks=1`. Só quem manda essa marca recebe tarefas PT: uma aba antiga, aberta durante a publicação, continua buscando países e preços, mas nunca recebe PT, então os mesmos discos não voltam em laço.
 - A tarefa PT é do tipo `price`: busca `/releases/{id}` na moeda da pessoa e grava preço e faixas. Não gera evento de país (o mapa não muda).
 - Ordem final: P1 (países) → 1 vaga de P2 quando há atraso → P2 → PT → P3 → P4. O ritmo continua o mesmo (no máximo 50 chamadas por minuto, a aba precisa estar aberta e visível): 1.000 discos levam uns 20 minutos.
 - Custo: ~2 escritas por disco, uma única vez (faixas + preço).

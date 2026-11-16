@@ -23,7 +23,7 @@
 
 ## Review Focus
 
-1. **An old client (cached by the service worker) posts a work result without `tracks`** → the price/country is stored as today and `tracks_at` stays NULL (the release is re-read later); it must never be marked read with empty tracks. → Task 2 test.
+1. **An old client (a tab open across the deploy, or cached by the service worker) runs the worker** → it posts results without `tracks`: price/country stored as today, `tracks_at` stays NULL (never marked read with empty tracks), and it is never handed PT tasks (it does not send `?tracks=1`), so the same releases cannot loop. A new client always sends `tracks` as a string. → Tasks 1 and 2 tests.
 2. **A song term with `%`, `_`, `'` or `"`** (e.g. `100% pure`) → matched literally, never as a wildcard. → Task 3 test.
 3. **A release whose tracklist is empty, missing or only headings** → `tracks_text = ''` and `tracks_at` set, so PT never hands it out again. → Tasks 1 and 2 tests.
 4. **The user types in the song field, then in the title field (or a new song) while a page is still loading** → the late answer is dropped; it never appends to the new list. → Task 5 e2e.
@@ -31,22 +31,25 @@
 
 ---
 
-### Task 1: Track text — migration, extraction, worker payload (Haiku)
+### Task 1: Track text — migration, extraction, worker payload, fixtures (Haiku)
 
 **Files:**
 - Create: `migrations/0017_release_tracks.sql`, `src/lib/tracks.ts`, `tests/unit/tracks.test.ts`
-- Modify: `src/lib/work-core.ts` (`slimBody`), `tests/unit/helpers.ts` (migrate list), `tests/unit/work-core.test.ts` (`slimBody` block)
+- Modify: `src/lib/work-core.ts` (`slimBody`), `src/lib/work-driver.svelte.ts` (`/api/work/next?tracks=1`), `src/lib/server/discogs/fixtures/releases.json` and `generatedRelease` in `src/lib/server/discogs/mock.ts` (add `tracklist`), `tests/unit/helpers.ts` (migrate list), `tests/unit/work-core.test.ts` (`slimBody` block)
 
 **Interfaces:**
-- Produces: `TRACKS_MAX = 8000`; `tracksText(tracklist: unknown): string`; `cleanTracksText(v: unknown): string | null`; `slimBody(body)` now returns `{ id, country, lowest_price, num_for_sale, tracks }` where `tracks = tracksText(body.tracklist)` when `tracklist` is an array, else the key is absent.
-- Columns: `releases.tracks_text TEXT`, `releases.tracks_at TEXT`; index `idx_releases_user_tracks ON releases(user_id, tracks_at)`.
+- Produces: `TRACKS_MAX = 8000`; `tracksText(tracklist: unknown): string`; `cleanTracksText(v: unknown): string | null`; `slimBody(body)` now returns `{ id, country, lowest_price, num_for_sale, tracks }` where `tracks = tracksText(body.tracklist)` — **always a string** (`''` when `tracklist` is missing or not an array), so a new client's 200 always settles the row.
+- The browser worker calls `POST /api/work/next?tracks=1` (the flag tells the server this client sends `tracks`; Task 2 reads it).
+- Columns: `releases.tracks_text TEXT`, `releases.tracks_at TEXT`; **partial** index `idx_releases_tracks_todo ON releases(user_id) WHERE tracks_at IS NULL AND enriched_at IS NOT NULL` (empty for a fresh account whose releases are not enriched yet, and empty again once the re-read is done — a plain `(user_id, tracks_at)` index would make PT walk the whole unenriched backlog every round).
+- Mock: every release in `releases.json` gets a `tracklist`; `generatedRelease(id)` gets a two-track `tracklist` (e.g. `Track ${id} A`, `Track ${id} B`).
 
 - [ ] **Step 1: Write failing tests** in `tests/unit/tracks.test.ts`:
   - `tracksText([{type_:'track',title:'Águas de  Março'},{type_:'heading',title:'Side B'},{type_:'index',title:'Suite',sub_tracks:[{type_:'track',title:'Part I'}]}])` → `'aguas de marco\npart i'` (the index title itself is left out; sub_tracks enter).
   - entries without `type_` count as tracks; empty or non-string titles are skipped; `tracksText(undefined)`, `tracksText([])` and headings-only → `''`.
   - output longer than 8,000 chars is cut at 8,000 and never ends with `\n`.
   - `cleanTracksText('Águas De Março\n\nX')` → `'aguas de marco\nx'` (re-normalizes each line, drops empty lines); a number, object or null → `null`; a 20,000-char string → length ≤ 8,000.
-  - `slimBody` (work-core test): with `tracklist` it has `tracks`; without `tracklist` it has no `tracks` key; it never carries `tracklist`.
+  - `slimBody` (work-core test): with `tracklist` it has `tracks`; without `tracklist` (or with a non-array) `tracks === ''`; it never carries `tracklist`.
+  - the work driver's request to `/api/work/next` carries `tracks=1` (existing worker test harness).
 - [ ] **Step 2: Run** `npx vitest run tests/unit/tracks.test.ts tests/unit/work-core.test.ts` — expect FAIL (module missing).
 - [ ] **Step 3: Implement** `src/lib/tracks.ts` (uses `normalizeText` from `./text`) and the `slimBody` change; write the migration (two `ALTER TABLE releases ADD COLUMN`, one `CREATE INDEX`) and add it to `migrate()` in `helpers.ts`.
 - [ ] **Step 4: Run** `npm run test` — expect PASS (whole unit suite, the migration runs everywhere).
@@ -59,7 +62,8 @@
 
 **Interfaces:**
 - Consumes: `cleanTracksText` (Task 1), columns from Task 1.
-- Produces: `PT_SQL` (exported, like `P1_SQL`); `nextWork` order P1 → (1 P2 slot when P1 fills) → P2 → **PT** → P3 → P4; PT tasks are `kind: 'price'`, no `copies`.
+- Produces: `PT_SQL` (exported, like `P1_SQL`); `nextWork(db, user, signer, limit = MAX_RESULTS, now = new Date(), withTracks = false)` — PT runs only when `withTracks` is true; order P1 → (1 P2 slot when P1 fills) → P2 → **PT** → P3 → P4; PT tasks are `kind: 'price'`, no `copies`.
+- Modify also: `src/routes/api/work/next/+server.ts` passes `withTracks = url.searchParams.get('tracks') === '1'`.
 
 - [ ] **Step 1: Write failing tests** in `work.test.ts` (`applyWork` and `nextWork` blocks):
   - enrich 200 with `tracks: 'a\nb'` → row has `tracks_text='a\nb'`, `tracks_at=now`, country stored as before.
@@ -67,10 +71,13 @@
   - 200 **without** `tracks` (enrich and price) → `tracks_at` stays NULL (Review Focus 1).
   - `tracks: ''` → `tracks_text=''`, `tracks_at` set; `tracks: 42` → treated as absent.
   - 404/410 → `tracks_text=''`, `tracks_at` set (only when NULL before).
-  - `nextWork`: a held release with `enriched_at` set and `tracks_at` NULL is handed out as `price`; it comes after due wants and before never-priced (P3) ones; it never displaces P1 enrich tasks; a release in active backoff is skipped; a release with `tracks_at` set is not handed out by PT; PT runs even when `work_scan_after` is in the future.
+  - `nextWork(..., withTracks = true)`: a held release with `enriched_at` set and `tracks_at` NULL is handed out as `price`; it comes after due wants and before never-priced (P3) ones; it never displaces P1 enrich tasks; a release in active backoff is skipped; a release with `tracks_at` set is not handed out by PT; PT runs even when `work_scan_after` is in the future.
+  - `nextWork` with `withTracks = false` (an old client) never hands out PT tasks, so a result without `tracks` cannot bring the same releases back next round (Review Focus 1).
+  - rows read (extend the "large backlog (rows read)" block): with 2,000 held releases that are **not** enriched, PT reads ~0 rows (`EXPLAIN QUERY PLAN` uses `idx_releases_tracks_todo`); with 2,000 enriched releases whose tracks are NULL, one round reads about `limit` rows from PT, not 2,000.
+  - route `POST /api/work/next?tracks=1` passes `withTracks: true`; without the flag, false.
 - [ ] **Step 2: Run** `npx vitest run tests/unit/work.test.ts` — expect FAIL.
-- [ ] **Step 3: Implement.** `PT_SQL` mirrors `P1_SQL` (`INDEXED BY idx_releases_user_tracks`, `tracks_at IS NULL AND enriched_at IS NOT NULL`, held by collection or wants, not backed off, no `ORDER BY`, `LIMIT ?3`) and joins the **first** `db.batch` (no new round trip). In `applyWork`: the enrich `UPDATE` also sets `tracks_text`/`tracks_at` when `cleanTracksText(body.tracks)` is a string; for price results a separate `UPDATE … WHERE user_id=?1 AND id=?2 AND (tracks_at IS NULL OR tracks_text IS NOT ?3)`; 404/410 set `tracks_text = COALESCE(tracks_text, '')`, `tracks_at = COALESCE(tracks_at, ?)`. Keep it one `db.batch()`.
-- [ ] **Step 4: Run** `npm run test` — expect PASS, including the existing "large backlog (rows read)" test unchanged.
+- [ ] **Step 3: Implement.** `PT_SQL` mirrors `P1_SQL` (`INDEXED BY idx_releases_tracks_todo`, the WHERE repeats `tracks_at IS NULL AND enriched_at IS NOT NULL` literally so SQLite can use the partial index, held by collection or wants, not backed off, no `ORDER BY`, `LIMIT ?3`) and joins the **first** `db.batch` (no new round trip; when `withTracks` is false, leave it out of the batch). In `applyWork`: the enrich `UPDATE` also sets `tracks_text`/`tracks_at` when `cleanTracksText(body.tracks)` is a string; for price results a separate `UPDATE … WHERE user_id=?1 AND id=?2 AND (tracks_at IS NULL OR tracks_text IS NOT ?3)`; 404/410 set `tracks_text = COALESCE(tracks_text, '')`, `tracks_at = COALESCE(tracks_at, ?)`. Keep it one `db.batch()`.
+- [ ] **Step 4: Run** `npm run test` — expect PASS (the existing rows-read cases unchanged); then `npx playwright test tests/e2e/worker.spec.ts` — expect PASS (seed users 41–45 now get PT work too; the worker must still go idle).
 - [ ] **Step 5: Commit** `feat: the worker stores track titles and re-reads older releases once`.
 
 ### Task 3: Local song search endpoint (Sonnet)
@@ -90,7 +97,7 @@
   - status `have` when in the collection (even if also wanted), `want` otherwise; releases of other users never appear; a release with matching tracks that is neither held nor wanted does not appear.
   - rows carry `ReleaseSummary` fields from `releases` (`format`, `formatText`, `genres` parsed from JSON, `thumb`…), ordered by artist then title, at most 50.
   - `total` = held releases; `read` = `total` minus releases with `tracks_at` NULL that are not in an active backoff.
-  - route: 400 for `q` of 1 or 101 chars; 401 without session; 200 shape.
+  - route: 400 for `q` of 1 or 101 chars, and when `normalizeText(q)` is shorter than 2 (e.g. `"´ ´"`: an empty needle would match every row); 401 without session; 200 shape.
 - [ ] **Step 2: Run** `npx vitest run tests/unit/track-search.test.ts` — expect FAIL.
 - [ ] **Step 3: Implement** (relative imports in `db/tracks.ts`; map rows the way `releases` rows become `ReleaseSummary` elsewhere — reuse the existing mapper in `src/lib/server/db/library.ts` if it fits).
 - [ ] **Step 4: Run** `npm run test` and `npm run check` — expect PASS.
