@@ -1,6 +1,6 @@
 // The loop behind the browser worker (src/lib/work-driver.svelte.ts), free of SvelteKit and rune imports so it can be unit
 // tested: everything environmental is passed in. It fetches the Discogs URLs the server handed out (countries and prices),
-// at most 20 calls per rolling minute, and reports the answers back.
+// at most 50 calls per rolling minute, and reports the answers back.
 
 import type { CountryEvent } from './country-progress';
 
@@ -41,8 +41,9 @@ export interface WorkerDeps {
 	sleep?: (ms: number) => Promise<void>;
 }
 
-/** At most this many Discogs calls in any rolling minute: most of the person's own quota stays for the person. */
-export const MAX_CALLS_PER_MINUTE = 20;
+/** At most this many Discogs calls in any rolling minute. Discogs allows 60 per person (per address); the other 10 stay for
+ * the Garimpo, the sync and the public probe, so a first fill of the map is fast without hitting the limit. */
+export const MAX_CALLS_PER_MINUTE = 50;
 export const PAUSE_MS = 60_000;
 /** The shortest and longest idle wait when the server says nothing is due (the server caps `nextAt` at an hour as well). */
 export const IDLE_MS = 5 * 60_000;

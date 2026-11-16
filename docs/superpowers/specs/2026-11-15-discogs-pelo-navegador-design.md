@@ -150,7 +150,7 @@ Hoje a tarefa agendada (`workers/cron`) busca países (P1) e preços da wantlist
 - Um **trabalhador no navegador** roda enquanto o app está aberto e visível, em qualquer tela logada:
   - pede ao servidor `POST /api/work/next` uma lista de até 5 tarefas devidas, cada uma com URL e cabeçalho assinados, usando a mesma priorização de hoje (P1 enriquecer, P2 preço de want vencendo em 5 h, P3 nunca precificado, P4 preço antigo);
   - chama o Discogs e manda cada resultado a `POST /api/work/done`.
-- Ritmo: no máximo 20 chamadas por minuto, deixando a maior parte da cota da pessoa para ela. **O trabalhador para quando não há nada devido**, ou seja, todos os discos têm país e toda want tem preço com menos de 5 h. Em regime normal ele só acorda para renovar as wants que vão vencer (uma wantlist de 100 discos dá cerca de 20 chamadas por hora); não roda sem parar. Pausa quando a aba fica oculta, quando está offline, durante uma sincronização ou depois de um 429 (espera 60 s).
+- Ritmo: no máximo 50 chamadas por minuto (era 20; o dono pediu o máximo em 2026-11-16), deixando 10 da cota de 60 da pessoa para o Garimpo, a sincronização e a sonda. **O trabalhador para quando não há nada devido**, ou seja, todos os discos têm país e toda want tem preço com menos de 5 h. Em regime normal ele só acorda para renovar as wants que vão vencer (uma wantlist de 100 discos dá cerca de 20 chamadas por hora); não roda sem parar. Pausa quando a aba fica oculta, quando está offline, durante uma sincronização ou depois de um 429 (espera 60 s).
 - Só roda em uma aba: a mesma trava entre abas da sincronização.
 - Quem fica dias sem abrir o app vê "atualizando…" nos preços até o trabalhador alcançar. É o que os termos exigem. Uma wantlist de 180 discos leva cerca de 9 minutos com o app aberto.
 - O histórico diário de preços continua (um snapshot por disco por dia por usuário), alimentado pelo trabalhador. Fica menos regular, e os motivos "voltou ao menor preço" e "menor em 90 dias" dependem disso.
@@ -202,7 +202,7 @@ Os limites que passam a mandar são os **diários**: 100 mil requisições ao Wo
 - Tabelas por usuário (seção 3), em vez de manter compartilhadas com filtros.
 - Conta identificada pelo hash de key e secret juntos; troca de token só com sessão ativa e mesmo `discogs_id` (seção 2).
 - Assinatura na URL, sem cabeçalho, para evitar a consulta prévia que gasta cota.
-- Ritmo do trabalhador: 20 chamadas por minuto, uma aba, só com o app visível (seção 6).
+- Ritmo do trabalhador: 50 chamadas por minuto (era 20, mudado pelo dono em 2026-11-16), uma aba, só com o app visível (seção 6).
 - O cron vira só limpeza.
 
 ## Fica com quem implementar

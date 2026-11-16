@@ -1,5 +1,5 @@
 // The client side of the background work: while the app is open and visible in ONE tab, fetches the pressing country
-// and the price of releases from Discogs with this browser's own address (at most 20 calls a minute) and posts them to
+// and the price of releases from Discogs with this browser's own address (at most 50 calls a minute) and posts them to
 // the server. The loop itself lives in work-core.ts. It never runs during a sync, and holds its own cross-tab lock (dl_work_lock) and yields to a sync running in any tab.
 import { invalidate, invalidateAll } from '$app/navigation';
 import { page } from '$app/state';

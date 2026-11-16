@@ -62,14 +62,16 @@ describe('createWorker', () => {
 		]);
 		expect(s.state().applied).toBe(1);
 	});
-	it('never makes more than 20 fetches in any rolling 60 s', async () => {
-		const batches = Array.from({ length: 12 }, (_, b) => Array.from({ length: 5 }, (_, k) => task(b * 5 + k + 1))); // 60 tasks
+	it('uses up to 50 fetches in any rolling 60 s and never more', async () => {
+		const batches = Array.from({ length: 30 }, (_, b) => Array.from({ length: 5 }, (_, k) => task(b * 5 + k + 1))); // 150 tasks
 		const s = setup({ batches });
 		await s.worker.start();
-		expect(s.fetches).toHaveLength(60);
-		for (const t of s.fetches) expect(s.fetches.filter((x) => x >= t && x < t + 60_000).length).toBeLessThanOrEqual(20);
-		// 60 calls cannot fit in under two minutes at 20 per minute.
-		expect(s.fetches[59] - s.fetches[0]).toBeGreaterThanOrEqual(120_000);
+		expect(s.fetches).toHaveLength(150);
+		for (const t of s.fetches) expect(s.fetches.filter((x) => x >= t && x < t + 60_000).length).toBeLessThanOrEqual(50);
+		// The first 50 go out within the first minute (a 33-record collection is done in under a minute)...
+		expect(s.fetches[49] - s.fetches[0]).toBeLessThan(60_000);
+		// ...and 150 calls cannot fit in under two minutes at 50 per minute.
+		expect(s.fetches[149] - s.fetches[0]).toBeGreaterThanOrEqual(120_000);
 	});
 	it('a network failure (status 0) pauses 60 s with no fetch, drops the unreported results, and asks again', async () => {
 		let n = 0;
