@@ -14,7 +14,8 @@ export const POST: RequestHandler = async ({ request, url, locals }) => {
 	const b = guard.body as { user?: { curr_abbr?: unknown } } | null | undefined;
 	if (typeof b !== 'object' || b === null) return badRequest();
 	const abbr = b.user?.curr_abbr;
-	const currency = typeof abbr === 'string' && /^[A-Z]{3}$/.test(abbr) ? abbr : 'USD';
-	await setCurrency(env.DB, user.id, currency);
+	// An odd or missing value is ignored (the current currency stays); forcing USD would wipe the valid prices of an
+	// existing account on a hash hit or token swap. setCurrency clears prices in the same batch only when it changes.
+	if (typeof abbr === 'string' && /^[A-Z]{3}$/.test(abbr) && abbr !== user.currency) await setCurrency(env.DB, user.id, abbr);
 	return json({ ok: true }, noStore);
 };

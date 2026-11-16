@@ -7,6 +7,8 @@ import { mockActive } from '../../../../lib/server/discogs/mock';
 import { badRequest, guardedBody, noStore } from '../../../../lib/server/post-guard';
 import type { RequestHandler } from './$types';
 
+// dl_oauth is not a credential: any same-origin script may seal its own pair here, and that is harmless (see `complete`,
+// which enforces single use by deleting the cookie and keys accounts by the access token, not by this cookie).
 // Step 2: the browser hands over the request token it got; it is sealed in dl_oauth and the page to authorize is returned.
 export const POST: RequestHandler = async ({ request, url, cookies }) => {
 	const guard = await guardedBody(request, url);

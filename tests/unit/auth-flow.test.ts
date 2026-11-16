@@ -158,10 +158,54 @@ describe('login routes', () => {
 	});
 });
 
+describe('complete with an existing session', () => {
+	const sessionIds = async (userId: number) =>
+		(await db.prepare('SELECT id FROM sessions WHERE user_id = ?').bind(userId).all<{ id: string }>()).results.map((r) => r.id);
+
+	it('same discogs_id: token swapped into the same account, old session replaced', async () => {
+		await db.prepare('DELETE FROM sessions').run();
+		const first = await sealed(fakeCookies());
+		await call(complete, 'auth/complete', { key: 'k1', secret: 's1', identity: { id: 7001, username: 'same' } }, { cookies: first });
+		const row = (await db.prepare('SELECT id FROM users WHERE discogs_id = 7001').first<{ id: number }>())!;
+		const oldSession = first.jar.get('dl_session')!;
+		const me = { id: row.id, username: 'same', currency: 'USD', locale: 'pt' };
+		const cookies = await sealed(fakeCookies({ dl_session: oldSession }));
+		const res = await call(complete, 'auth/complete', { key: 'k2', secret: 's2', identity: { id: 7001, username: 'same' } }, { cookies, user: me });
+		expect(res.status).toBe(200);
+		expect((await db.prepare('SELECT COUNT(*) AS n FROM users WHERE discogs_id = 7001').first<{ n: number }>())!.n).toBe(1);
+		const u = await getUserWithToken(db, row.id);
+		expect(JSON.parse(await decrypt(u!.tokenEnc!, TEST_KEY_B64, 'user-token'))).toEqual({ key: 'k2', secret: 's2' });
+		const fresh = cookies.jar.get('dl_session')!;
+		expect(fresh).not.toBe(oldSession);
+		const ids = await sessionIds(row.id);
+		expect(ids).toHaveLength(1);
+		expect(ids).not.toContain(oldSession);
+		expect(ids.length).toBe(1);
+	});
+
+	it('different discogs_id: the old session is destroyed and another account is used', async () => {
+		await db.prepare('DELETE FROM sessions').run();
+		const first = await sealed(fakeCookies());
+		await call(complete, 'auth/complete', { key: 'k3', secret: 's3', identity: { id: 7002, username: 'one' } }, { cookies: first });
+		const one = (await db.prepare('SELECT id FROM users WHERE discogs_id = 7002').first<{ id: number }>())!;
+		const oldSession = first.jar.get('dl_session')!;
+		const me = { id: one.id, username: 'one', currency: 'USD', locale: 'pt' };
+		const cookies = await sealed(fakeCookies({ dl_session: oldSession }));
+		const res = await call(complete, 'auth/complete', { key: 'k4', secret: 's4', identity: { id: 7003, username: 'two' } }, { cookies, user: me });
+		expect(res.status).toBe(200);
+		const two = (await db.prepare('SELECT id FROM users WHERE discogs_id = 7003').first<{ id: number }>())!;
+		expect(two.id).not.toBe(one.id);
+		expect(await sessionIds(one.id)).toHaveLength(0);
+		expect(await sessionIds(two.id)).toHaveLength(1);
+		const u = await getUserWithToken(db, one.id);
+		expect(JSON.parse(await decrypt(u!.tokenEnc!, TEST_KEY_B64, 'user-token'))).toEqual({ key: 'k3', secret: 's3' });
+	});
+});
+
 describe('profile and sign', () => {
 	const user = () => db.prepare("SELECT id FROM users WHERE discogs_id = 4242").first<{ id: number }>();
 
-	it('profile needs a session, sets the currency (USD for garbage) and clears prices when it changes', async () => {
+	it('profile needs a session, sets the currency (odd values are ignored) and clears prices when it changes', async () => {
 		const id = (await user())!.id;
 		const me = { id, username: 'someone', currency: 'USD', locale: 'pt' };
 		expect((await call(profile, 'auth/profile', { user: { curr_abbr: 'BRL' } })).status).toBe(401);
@@ -172,8 +216,13 @@ describe('profile and sign', () => {
 		await db.prepare("INSERT OR REPLACE INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (?, 1, 5, 1, '2026-11-15T00:00:00Z')").bind(id).run();
 		await call(profile, 'auth/profile', { user: { curr_abbr: 'BRL' } }, { user: { ...me, currency: 'BRL' } });
 		expect((await db.prepare('SELECT COUNT(*) AS n FROM release_prices WHERE user_id = ?').bind(id).first<{ n: number }>())!.n).toBe(1);
-		await call(profile, 'auth/profile', { user: { curr_abbr: 'real!' } }, { user: { ...me, currency: 'BRL' } });
-		expect((await db.prepare('SELECT currency FROM users WHERE id = ?').bind(id).first<{ currency: string }>())!.currency).toBe('USD');
+		for (const odd of [{ curr_abbr: 'real!' }, { curr_abbr: 'brl' }, { curr_abbr: 5 }, {}]) {
+			const res = await call(profile, 'auth/profile', { user: odd }, { user: { ...me, currency: 'BRL' } });
+			expect(res.status).toBe(200);
+			expect((await db.prepare('SELECT currency FROM users WHERE id = ?').bind(id).first<{ currency: string }>())!.currency).toBe('BRL');
+			expect((await db.prepare('SELECT COUNT(*) AS n FROM release_prices WHERE user_id = ?').bind(id).first<{ n: number }>())!.n).toBe(1);
+		}
+		expect((await call(profile, 'auth/profile', {}, { user: { ...me, currency: 'BRL' } })).status).toBe(200);
 	});
 
 	it('sign needs a session and only signs the allowlist for that account', async () => {

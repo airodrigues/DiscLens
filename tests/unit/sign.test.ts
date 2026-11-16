@@ -114,6 +114,8 @@ describe('allowedRequest', () => {
 		['/oauth/identity', {}, me, true],
 		['/oauth/request_token', {}, null, true],
 		['/oauth/access_token', {}, null, true],
+		['/oauth/request_token', {}, me, false],
+		['/oauth/access_token', {}, me, false],
 		['/users/me/wants', {}, null, false]
 	] as const)('%s %j -> %s', (path, query, who, ok) => {
 		expect(allowedRequest(path, query, who)).toBe(ok);

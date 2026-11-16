@@ -88,7 +88,8 @@ export function allowedRequest(
 ): boolean {
 	const keys = Object.keys(query);
 	const none = keys.length === 0;
-	if (path === '/oauth/request_token' || path === '/oauth/access_token') return none;
+	// The two token-exchange paths are signable only by the auth routes (logged out); a logged-in account never signs them.
+	if (path === '/oauth/request_token' || path === '/oauth/access_token') return !me && none;
 	if (!me) return false;
 	if (path === '/oauth/identity') return none;
 

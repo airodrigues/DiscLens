@@ -57,13 +57,18 @@ export async function finishLogin(params: URLSearchParams, fetchImpl: Fetch = fe
 		const ident = await post<{ url: string }>(fetchImpl, '/api/auth/identity', token);
 		const identity = (await (await discogsGet(fetchImpl, ident.url)).json()) as { id: number; username: string };
 		await post(fetchImpl, '/api/auth/complete', { ...token, identity: { id: identity.id, username: identity.username } });
-		// The session exists now: read the profile (currency) with a URL signed for this account.
-		const sign = await post<{ url: string }>(fetchImpl, '/api/discogs/sign', {
-			path: `/users/${encodeURIComponent(identity.username)}`,
-			query: {}
-		});
-		const user = await (await discogsGet(fetchImpl, sign.url)).json();
-		await post(fetchImpl, '/api/auth/profile', { user });
+		// The session exists now. Reading the profile (currency) is best effort: any failure here is silent and the flow
+		// still goes on to the first sync (the currency stays as it is until the next sync).
+		try {
+			const sign = await post<{ url: string }>(fetchImpl, '/api/discogs/sign', {
+				path: `/users/${encodeURIComponent(identity.username)}`,
+				query: {}
+			});
+			const user = await (await discogsGet(fetchImpl, sign.url)).json();
+			await post(fetchImpl, '/api/auth/profile', { user });
+		} catch {
+			// ignored on purpose
+		}
 	} catch {
 		failed();
 		return 'error';
