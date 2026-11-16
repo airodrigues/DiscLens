@@ -62,22 +62,34 @@ describe('runTick (cleanup only)', () => {
 		await addUser(2, { lastSync: 40 });
 		await session('live', 2, 10); // has a session
 		await addUser(3, { lastSync: 5 }); // no session but synced 5 days ago
-		await addUser(4, { created: 10, lastSync: null }); // created 10 days ago
+		await addUser(4, { created: 10, lastSync: null }); // created 10 days ago, never synced: pruned by the never-synced rule
 		await addUser(5, { lastSync: null }); // created 90 days ago, never synced, no session: orphan
 		await addUser(6, { lastSync: 40, token: false }); // seed/dev user without a token: never pruned
 		await db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles) VALUES (1, 1, 't', 'a', 'LP', 'LP', '[]', '[]')").run();
 		await runTick({ DB: db }, NOW);
-		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([2, 3, 4, 6]);
+		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([2, 3, 6]);
 		expect(await count('releases')).toBe(0);
 	});
 	it('never deletes an account created within 30 days; an orphan needs created_at and last_sync_at both older than 30 days', async () => {
 		await addUser(1, { created: 10, lastSync: 60 }); // odd data, but created recently: kept
-		await addUser(2, { created: 29, lastSync: null });
+		await addUser(2, { created: 29, lastSync: null }); // never synced for over 2 days: pruned by that rule
 		await addUser(3, { created: 31, lastSync: 29 }); // synced within 30 days: kept
 		await addUser(4, { created: 31, lastSync: 31 }); // orphan
 		await addUser(5, { created: 31, lastSync: null }); // orphan
 		await runTick({ DB: db }, NOW);
-		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([1, 2, 3]);
+		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([1, 3]);
+	});
+	it('prunes an account that never finished a first sync after two days, even with a live session, with its sessions', async () => {
+		await addUser(1, { created: 3, lastSync: null });
+		await session('minted', 1, 300);
+		await addUser(2, { created: 1, lastSync: null }); // young: kept
+		await session('fresh', 2, 300);
+		await addUser(3, { created: 3, lastSync: 1 }); // synced once: kept
+		await session('real', 3, 300);
+		await addUser(4, { created: 3, lastSync: null, token: false }); // seed user without a token: kept
+		await runTick({ DB: db }, NOW);
+		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([2, 3, 4]);
+		expect(await count('sessions')).toBe(2);
 	});
 	it('is idempotent and never throws on an empty database', async () => {
 		await expect(runTick({ DB: db }, NOW)).resolves.toBeDefined();

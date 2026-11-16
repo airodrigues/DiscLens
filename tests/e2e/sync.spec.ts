@@ -160,7 +160,7 @@ test('a user without a token sees a hint instead of a progress bar', async ({ pa
 	await expect(page.getByTestId('sync-button')).toBeEnabled();
 });
 
-test('a 401 from Discogs during sync ends the session and answers 401 JSON', async ({ page, context }) => {
+test('a 401 from Discogs during sync flags the account for reconnecting and keeps the session', async ({ page, context }) => {
 	await mockLogin(page);
 	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 15_000 });
 	const id = ((await (await page.request.get('/disclens/api/library')).json()) as { userId: number }).userId;
@@ -171,10 +171,16 @@ test('a 401 from Discogs during sync ends the session and answers 401 JSON', asy
 		headers: { origin },
 		data: { phase: claim.phase, page: claim.page, token: claim.token, responses: claim.urls.map(() => ({ status: 401, body: null })) }
 	});
-	expect(res.status()).toBe(401);
-	expect(await res.json()).toEqual({ error: 'unauthorized' });
-	// The session is gone: the next call is anonymous.
-	expect((await page.request.get('/disclens/api/library')).status()).toBe(401);
+	expect(res.status()).toBe(403);
+	expect(await res.json()).toEqual({ error: 'reconnect_needed' });
+	// The session stays, and the account is the same one.
+	const after = await page.request.get('/disclens/api/library');
+	expect(after.status()).toBe(200);
+	expect(((await after.json()) as { userId: number }).userId).toBe(id);
+	// Nothing more is handed out until the person reconnects.
+	expect((await page.request.post('/disclens/api/sync/next', { headers: { origin } })).status()).toBe(403);
+	await page.goto('/disclens/settings');
+	await expect(page.getByTestId('reconnect-notice')).toBeVisible();
 	await context.addCookies([{ name: 'dl_dev_user', value: String(id), domain: 'localhost', path: '/' }]);
 	expect((await page.request.delete('/disclens/api/account', { headers: { origin: 'http://localhost:4173' } })).status()).toBe(204);
 });

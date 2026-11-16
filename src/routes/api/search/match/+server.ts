@@ -6,8 +6,8 @@ import { apiUser } from '../../../../lib/server/require-user';
 import type { RequestHandler } from './$types';
 
 // Takes the `/database/search` answer the browser fetched (`{status, body}`) and answers the matches against the
-// library. A Discogs 401 reported by the browser ends the session (the token was revoked).
-export const POST: RequestHandler = async ({ locals, cookies, request, url }) => {
+// library. A Discogs 401 reported by the browser flags the account for reconnecting (the token was revoked).
+export const POST: RequestHandler = async ({ locals, request, url }) => {
 	const guard = await cappedBody(request, url, MATCH_MAX_BYTES);
 	if (guard instanceof Response) return guard;
 	const user = apiUser(locals);
@@ -19,6 +19,6 @@ export const POST: RequestHandler = async ({ locals, cookies, request, url }) =>
 		}
 		return json(await matchSearch(env.DB, user.id, b.body), noStore);
 	} catch (err) {
-		return digErrorResponse(err, env.DB, cookies, 'search');
+		return digErrorResponse(err, env.DB, user.id, 'search');
 	}
 };

@@ -1,10 +1,11 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { applyWork, nextWork, STALE_PRICE_DAYS, WANT_DUE_MS, type WorkResult } from '../../src/lib/server/work';
+import { applyWork, nextWork as nextWorkFull, MAX_IDLE_MS, STALE_PRICE_DAYS, WANT_DUE_MS, type WorkResult } from '../../src/lib/server/work';
 import type { User } from '../../src/lib/types';
 import { migrate } from './helpers';
 
 const db = env.DB;
+const nextWork = async (...a: Parameters<typeof nextWorkFull>) => (await nextWorkFull(...a)).tasks;
 const NOW = new Date('2026-11-14T12:00:00.000Z');
 const TODAY = '2026-11-14';
 const HOUR = 3_600_000;
@@ -109,11 +110,11 @@ describe('nextWork', () => {
 		await want(2, 9, null);
 		expect(await nextWork(db, U1, signer, 5, NOW)).toEqual([]);
 	});
-	it('reads in at most two batches and no other query', async () => {
+	it('reads in at most three batches and no other query', async () => {
 		await own(1, 1, null);
 		const c = counted();
 		await nextWork(c.db, U1, signer, 5, NOW);
-		expect(c.tally).toEqual({ batches: 2, singles: 0 });
+		expect(c.tally).toEqual({ batches: 3, singles: 0 });
 	});
 	it('a backlog of unenriched releases fills the batch from P1 alone: the P3/P4 collection scans never run', async () => {
 		const stmts: string[] = [];
@@ -153,6 +154,88 @@ describe('nextWork', () => {
 			NOW
 		);
 		expect((await nextWork(db, U1, signer, 5, NOW)).map((t) => t.releaseId)).toEqual([6, 7]);
+	});
+});
+
+describe('nextWork idle', () => {
+	it('answers when to ask again: the earliest want due time, a backoff end, never more than an hour away', async () => {
+		await want(1, 1);
+		await setPrice(1, 1, iso(-WANT_DUE_MS + 20 * 60_000)); // due in 20 minutes
+		const a = await nextWorkFull(db, U1, signer, 5, NOW);
+		expect(a.tasks).toEqual([]);
+		expect(a.nextAt).toBe(iso(20 * 60_000));
+		await backoff(1, 1, iso(7 * 60_000));
+		expect((await nextWorkFull(db, U1, signer, 5, NOW)).nextAt).toBe(iso(7 * 60_000));
+		await db.prepare('DELETE FROM fetch_backoff').run();
+		await db.prepare('DELETE FROM release_prices').run();
+		await setPrice(1, 1, iso(-HOUR / 2)); // due in 4.5 h: capped
+		expect((await nextWorkFull(db, U1, signer, 5, NOW)).nextAt).toBe(iso(MAX_IDLE_MS));
+	});
+	it('an idle 2,000-item user: the first poll scans once, every later poll reads a handful of rows', async () => {
+		const ids = Array.from({ length: 2000 }, (_, i) => i + 1);
+		for (let i = 0; i < ids.length; i += 100) {
+			await db.batch(
+				ids.slice(i, i + 100).flatMap((id) => [
+					db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text, enriched_at) VALUES (1, ?, 't', 'a', 'LP', 'LP', '[]', '[]', 'x', ?)").bind(id, iso(-HOUR)),
+					db.prepare('INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (1, ?, ?, 1, ?)').bind(id, id, iso(-HOUR)),
+					db.prepare('INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (1, ?, 1, 1, ?)').bind(id, iso(-HOUR))
+				])
+			);
+		}
+		const rowsRead = async (at: Date) => {
+			const reads = { n: 0 };
+			const spy = new Proxy(db, {
+				get(t, p) {
+					const v = Reflect.get(t, p, t);
+					if (p === 'batch')
+						return async (...a: Parameters<D1Database['batch']>) => {
+							const out = await t.batch(...a);
+							for (const r of out) reads.n += (r.meta as { rows_read?: number }).rows_read ?? 0;
+							return out;
+						};
+					if (p === 'prepare')
+						return (sql: string) => {
+							const st = (v as (s: string) => D1PreparedStatement).call(t, sql);
+							return new Proxy(st, {
+								get(x, q) {
+									const m = Reflect.get(x, q, x);
+									if (q === 'bind') return (...b: unknown[]) => new Proxy(m.apply(x, b), this);
+									if (q === 'run')
+										return async () => {
+											const r = await m.apply(x);
+											reads.n += (r.meta as { rows_read?: number }).rows_read ?? 0;
+											return r;
+										};
+									return typeof m === 'function' ? m.bind(x) : m;
+								}
+							});
+						};
+					return typeof v === 'function' ? v.bind(t) : v;
+				}
+			}) as D1Database;
+			const out = await nextWorkFull(spy, U1, signer, 5, at);
+			expect(out.tasks).toEqual([]);
+			return reads.n;
+		};
+		const firstPoll = await rowsRead(NOW);
+		const second = await rowsRead(new Date(NOW.getTime() + 5 * 60_000));
+		const third = await rowsRead(new Date(NOW.getTime() + 10 * 60_000));
+		expect(firstPoll).toBeGreaterThan(2000); // one full scan
+		expect(second).toBeLessThan(20);
+		expect(third).toBeLessThan(20);
+		// an hour later the scan runs once more; a finished sync (which clears the marker) lets it run at once
+		expect(await rowsRead(new Date(NOW.getTime() + MAX_IDLE_MS + 1000))).toBeGreaterThan(2000);
+		await db.prepare('UPDATE users SET work_scan_after = NULL WHERE id = 1').run();
+		expect(await rowsRead(new Date(NOW.getTime() + MAX_IDLE_MS + 2000))).toBeGreaterThan(2000);
+	});
+	it('a never-priced release shows up even right after an empty scan once the marker is cleared', async () => {
+		await own(1, 1);
+		await setPrice(1, 1, iso(-HOUR));
+		expect((await nextWorkFull(db, U1, signer, 5, NOW)).tasks).toEqual([]);
+		await own(1, 2);
+		expect((await nextWorkFull(db, U1, signer, 5, NOW)).tasks).toEqual([]); // inside the quiet hour
+		await db.prepare('UPDATE users SET work_scan_after = NULL WHERE id = 1').run();
+		expect((await nextWorkFull(db, U1, signer, 5, NOW)).tasks.map((t) => t.releaseId)).toEqual([2]);
 	});
 });
 

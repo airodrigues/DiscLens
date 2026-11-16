@@ -148,20 +148,39 @@ test('GET on the logout route is refused and keeps the session', async ({ page }
 	expect((await page.request.get('/disclens/api/library')).status()).toBe(200);
 });
 
-test('a 401 from Discogs ends the session and asks to reconnect', async ({ page }) => {
+test('a 401 from Discogs keeps the user signed in, shows the reconnect line, and reconnecting clears it on the same account', async ({ page }) => {
 	await mockLogin(page);
-	// Discogs (here the local mock path) answers the browser's Garimpo call with 401: the page reports it and leaves.
+	const id = await accountId(page);
+	// Discogs (here the local mock path) answers the browser's Garimpo call with 401: the app asks to reconnect, nothing is signed out.
 	await page.route('**/__mock/discogs/database/search*', (route) => route.fulfill({ status: 401, body: '{}' }));
 	await page.goto('/disclens/dig');
 	await page.getByTestId('dig-input').fill('golden orchestra');
-	await expect(page).toHaveURL(/\/disclens\/?\?auth=expired$/);
+	await expect(page.getByTestId('reconnect-line')).toBeVisible();
+	await expect(page).toHaveURL(/\/disclens\/dig/);
 	await page.unroute('**/__mock/discogs/database/search*');
+	await page.goto('/disclens/dashboard');
+	await expect(page.getByTestId('reconnect-line')).toBeVisible();
 	await page.goto('/disclens/settings');
-	await expect(page).toHaveURL(/\/disclens\/?$/);
+	await expect(page.getByTestId('reconnect-notice')).toBeVisible();
+	expect(await accountId(page)).toBe(id);
+	await page.getByTestId('reconnect-notice').getByRole('button', { name: 'Reconectar' }).click();
+	await expect(page).toHaveURL(/\/disclens\/settings(\?sync=1)?$/);
+	await expect(page.getByTestId('settings-account')).toContainText('mockuser');
+	await expect(page.getByTestId('reconnect-notice')).toHaveCount(0);
+	// Read from the page itself: the browser holds the fresh cookie the reconnect just set.
+	// Polled: right after the redirect the browser may still be swapping the session cookie.
+	await expect
+		.poll(() => page.evaluate(async () => ((await (await fetch('/disclens/api/library')).json()) as { userId?: number }).userId))
+		.toBe(id);
+	// The login ends in a sync; let it finish before leaving the page.
+	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 15_000 });
+	await page.goto('/disclens/dashboard');
+	await expect(page.getByTestId('reconnect-line')).toHaveCount(0);
+});
+
+test('the landing page words a session that is really gone', async ({ page }) => {
 	await page.goto('/disclens?auth=expired');
-	await expect(page.getByTestId('auth-notice')).toHaveText(
-		'Sua conexão com o Discogs expirou. Reconecte sua conta.'
-	);
+	await expect(page.getByTestId('auth-notice')).toHaveText('Sua conexão com o Discogs expirou. Reconecte sua conta.');
 });
 
 test('account deletion needs a same-origin Origin header', async ({ page, context }) => {

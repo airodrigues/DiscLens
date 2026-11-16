@@ -277,5 +277,8 @@
 	"landing_code_error": "Não foi possível entrar. Tente de novo.",
 	"signout_confirm_text": "Seu histórico fica nesta conta; para entrar em outro aparelho, use \"Conectar outro aparelho\" antes de sair.",
 	"signout_confirm_action": "Confirmar saída",
-	"signout_cancel": "Cancelar"
+	"signout_cancel": "Cancelar",
+	"reconnect_message": "O Discogs recusou o acesso da sua conta. Reconecte sua conta do Discogs: seus dados e o histórico de preços continuam aqui.",
+	"reconnect_button": "Reconectar",
+	"reconnect_dismiss": "Dispensar"
 }

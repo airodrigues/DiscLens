@@ -50,14 +50,37 @@ export async function setCurrency(db: D1Database, id: number, currency: string):
 export async function getUserWithToken(
 	db: D1Database,
 	id: number
-): Promise<{ user: User; tokenEnc: string | null } | null> {
+): Promise<{ user: User; tokenEnc: string | null; reconnectNeeded: boolean } | null> {
 	const user = await getUserById(db, id);
 	if (!user) return null;
-	const row = await db.prepare('SELECT token_enc FROM users WHERE id = ?').bind(id).first<{ token_enc: string | null }>();
-	return { user, tokenEnc: row?.token_enc ?? null };
+	const row = await db
+		.prepare('SELECT token_enc, reconnect_needed_at FROM users WHERE id = ?')
+		.bind(id)
+		.first<{ token_enc: string | null; reconnect_needed_at: string | null }>();
+	return { user, tokenEnc: row?.token_enc ?? null, reconnectNeeded: !!row?.reconnect_needed_at };
 }
 
 /** Deletes the user; collection, wants, sync state and sessions cascade. */
 export async function deleteUser(db: D1Database, id: number): Promise<void> {
 	await db.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
 }
+
+/**
+ * Discogs refused this account's token (reported by the browser, so always an inference): the session stays, the app
+ * asks the person to reconnect, and a login from the live session swaps the token into this same account (see
+ * findOrCreateAccount), which clears the flag.
+ */
+export async function flagReconnect(db: D1Database, userId: number, now: Date = new Date()): Promise<void> {
+	await db
+		.prepare('UPDATE users SET reconnect_needed_at = COALESCE(reconnect_needed_at, ?) WHERE id = ?')
+		.bind(now.toISOString(), userId)
+		.run();
+}
+
+export async function needsReconnect(db: D1Database, userId: number): Promise<boolean> {
+	const row = await db.prepare('SELECT reconnect_needed_at AS at FROM users WHERE id = ?').bind(userId).first<{ at: string | null }>();
+	return !!row?.at;
+}
+
+/** The answer routes give once an account is flagged: 403 with a code the clients recognise (a 401 means "no session"). */
+export const RECONNECT_BODY = { error: 'reconnect_needed' } as const;

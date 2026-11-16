@@ -9,11 +9,14 @@
 //   - expired device codes, and device-code failure windows older than a day;
 //   - accounts (with a token) that have no session left and have not synced for 30 days, with all their data
 //     (foreign keys cascade). A session lives 365 days, so an account only gets here after a year without use, or after
-//     its owner logged out everywhere (logout deletes the session) and never came back for a month.
+//     its owner logged out everywhere (logout deletes the session) and never came back for a month;
+//   - accounts (with a token) that never finished a first sync and are more than two days old, session or not (the login
+//     takes a token on trust, so a script can mint accounts; they and their sessions go).
 const DAY_MS = 86_400_000;
 const PRUNE_SNAPSHOT_DAYS = 90;
 const PRUNE_BACKOFF_DAYS = 30;
 const ORPHAN_ACCOUNT_DAYS = 30;
+const NEVER_SYNCED_DAYS = 2;
 const LOG = '[disclens:tick]';
 
 export interface TickEnv {
@@ -41,7 +44,10 @@ export async function runTick(env: TickEnv, now: Date): Promise<TickResult> {
 					`DELETE FROM users WHERE token_enc IS NOT NULL AND created_at < ?1 AND COALESCE(last_sync_at, created_at) < ?1
 					   AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = users.id)`
 				)
-				.bind(before(ORPHAN_ACCOUNT_DAYS))
+				.bind(before(ORPHAN_ACCOUNT_DAYS)),
+			db
+				.prepare('DELETE FROM users WHERE token_enc IS NOT NULL AND last_sync_at IS NULL AND created_at < ?')
+				.bind(before(NEVER_SYNCED_DAYS))
 		]);
 		return { ok: true };
 	} catch {

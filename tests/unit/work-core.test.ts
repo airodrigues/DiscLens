@@ -12,13 +12,14 @@ function clock() {
 const task = (id: number): WorkerTask => ({ kind: 'price', releaseId: id, url: `https://x/${id}`, currency: 'BRL' });
 const good = (url: string) => ({ status: 200, body: { id: Number(url.split('/').pop()) } });
 
-function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: number) => { status: number; body: unknown }; canRun?: () => boolean; doneResult?: 'ok' | 'unauthorized' | 'error' }) {
+function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: number) => { status: number; body: unknown }; canRun?: () => boolean; doneResult?: 'ok' | 'unauthorized' | 'reconnect' | 'error'; nextAtIso?: string }) {
 	const c = clock();
 	const fetches: number[] = [];
 	const urls: string[] = [];
 	const dones: unknown[][] = [];
 	const nextAt: number[] = [];
 	let unauthorized = 0;
+	let reconnect = 0;
 	let applied = 0;
 	let i = 0;
 	const worker = createWorker({
@@ -26,9 +27,9 @@ function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: numb
 			nextAt.push(c.now());
 			if (i >= opts.batches.length) {
 				worker.stop();
-				return [];
+				return { tasks: [] };
 			}
-			return opts.batches[i++];
+			return { tasks: opts.batches[i++], nextAt: opts.nextAtIso };
 		},
 		fetchDiscogs: async (url) => {
 			fetches.push(c.now());
@@ -41,11 +42,12 @@ function setup(opts: { batches: WorkerTask[][]; fetchFn?: (url: string, at: numb
 		},
 		canRun: opts.canRun ?? (() => true),
 		onUnauthorized: () => void unauthorized++,
+		onReconnect: () => void reconnect++,
 		onApplied: () => void applied++,
 		now: c.now,
 		sleep: c.sleep
 	});
-	return { worker, c, fetches, urls, dones, nextAt, state: () => ({ unauthorized, applied }) };
+	return { worker, c, fetches, urls, dones, nextAt, state: () => ({ unauthorized, reconnect, applied }) };
 }
 
 describe('createWorker', () => {
@@ -88,7 +90,7 @@ describe('createWorker', () => {
 			next: async () => {
 				asks.push(c.now());
 				if (asks.length === 2) worker.stop();
-				return [];
+				return { tasks: [] };
 			},
 			fetchDiscogs: async () => ({ status: 200, body: null }),
 			done: async () => 'ok',
@@ -99,6 +101,25 @@ describe('createWorker', () => {
 		await worker.start();
 		expect(asks).toHaveLength(2);
 		expect(asks[1] - asks[0]).toBeGreaterThanOrEqual(300_000);
+	});
+	it('sleeps until the server nextAt, within 5 minutes and one hour', async () => {
+		const c = clock();
+		const asks: number[] = [];
+		const nextAts = [c.now() + 20 * 60_000, c.now() + 30_000, c.now() + 5 * 3_600_000];
+		const worker = createWorker({
+			next: async () => {
+				asks.push(c.now());
+				if (asks.length === 4) worker.stop();
+				return { tasks: [], nextAt: new Date(nextAts[asks.length - 1] ?? 0).toISOString() };
+			},
+			fetchDiscogs: async () => ({ status: 200, body: null }),
+			done: async () => 'ok',
+			canRun: () => true,
+			now: c.now,
+			sleep: c.sleep
+		});
+		await worker.start();
+		expect(asks.slice(1).map((t, i) => t - asks[i])).toEqual([20 * 60_000, 5 * 60_000, 60 * 60_000]);
 	});
 	it('does nothing while canRun() is false (hidden tab, offline, sync running) and resumes when it turns true', async () => {
 		let allowed = false;
@@ -129,12 +150,18 @@ describe('createWorker', () => {
 		expect(s.urls).toEqual(['https://x/1']);
 		expect(s.dones[0]).toHaveLength(1);
 	});
-	it('a 401 is reported to the server, ends the worker and signals unauthorized', async () => {
-		const s = setup({ batches: [[task(1), task(2)], [task(3)]], fetchFn: () => ({ status: 401, body: null }), doneResult: 'unauthorized' });
+	it('a 401 is reported to the server, ends the worker and signals a reconnect (not a logout)', async () => {
+		const s = setup({ batches: [[task(1), task(2)], [task(3)]], fetchFn: () => ({ status: 401, body: null }), doneResult: 'reconnect' });
 		await s.worker.start();
 		expect(s.urls).toEqual(['https://x/1']);
 		expect((s.dones[0] as Array<{ status: number }>)[0].status).toBe(401);
-		expect(s.state().unauthorized).toBe(1);
+		expect(s.state()).toMatchObject({ reconnect: 1, unauthorized: 0 });
+		expect(s.nextAt).toHaveLength(1);
+	});
+	it('a server that says there is no session any more ends the worker and signals unauthorized', async () => {
+		const s = setup({ batches: [[task(1)], [task(2)]], doneResult: 'unauthorized' });
+		await s.worker.start();
+		expect(s.state()).toMatchObject({ reconnect: 0, unauthorized: 1 });
 		expect(s.nextAt).toHaveLength(1);
 	});
 	it('a done failure pauses 60 s before asking again', async () => {

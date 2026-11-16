@@ -3,10 +3,11 @@
 import { resolve } from '$app/paths';
 import { isBarcode } from './barcode';
 import { fetchDiscogs } from './discogs-fetch';
+import { isReconnectAnswer } from './reconnect';
 import type { ReleaseDetail, ReleaseWithStatus } from './types';
 
 /** `offline`: our own server could not be reached; the others are the short codes the Garimpo screen already words. */
-export type GarimpoCode = 'offline' | 'rate_limited' | 'discogs_unavailable' | 'unauthorized' | 'not_found' | 'no_token' | 'not_allowed' | 'unknown';
+export type GarimpoCode = 'offline' | 'rate_limited' | 'discogs_unavailable' | 'unauthorized' | 'reconnect_needed' | 'not_found' | 'no_token' | 'not_allowed' | 'unknown';
 
 export class GarimpoError extends Error {
 	code: GarimpoCode;
@@ -33,6 +34,7 @@ async function ours(path: string, body: unknown, signal: AbortSignal | undefined
 
 async function errorOf(res: Response): Promise<GarimpoError> {
 	if (res.status === 401) return new GarimpoError('unauthorized');
+	if (await isReconnectAnswer(res)) return new GarimpoError('reconnect_needed');
 	const body = (await res.json().catch(() => ({}))) as { error?: string };
 	const known: GarimpoCode[] = ['rate_limited', 'discogs_unavailable', 'not_found', 'no_token', 'not_allowed'];
 	return new GarimpoError(known.find((c) => c === body.error) ?? 'unknown');
@@ -55,12 +57,12 @@ async function discogsGet(url: string, signal: AbortSignal | undefined, f: typeo
 	return res.body === null ? { status: 502, body: null } : res;
 }
 
-/** A Discogs answer that is not 200 becomes the matching error; a 401 first tells our server, which ends the session. */
+/** A Discogs answer that is not 200 becomes the matching error; a 401 first tells our server, which flags the account for reconnecting (the session stays). */
 async function failIfBad(status: number, route: string, signal: AbortSignal | undefined, f: typeof fetch): Promise<void> {
 	if (status === 200) return;
 	if (status === 401) {
 		await ours(route, { status: 401 }, signal, f).catch(() => {});
-		throw new GarimpoError('unauthorized');
+		throw new GarimpoError('reconnect_needed');
 	}
 	throw new GarimpoError(status === 404 ? 'not_found' : status === 429 ? 'rate_limited' : 'discogs_unavailable');
 }
@@ -95,7 +97,7 @@ export async function releaseDetail(id: number, currency: string, signal?: Abort
 			if (v.status === 401) await failIfBad(401, route, signal, f);
 			if (v.status === 200) versions = v.body;
 		} catch (err) {
-			if (isAbort(err) || (err instanceof GarimpoError && err.code === 'unauthorized')) throw err;
+			if (isAbort(err) || (err instanceof GarimpoError && err.code === 'reconnect_needed')) throw err;
 		}
 	}
 	return match<ReleaseDetail>(route, { release: release.body, versions, currency }, signal, f);

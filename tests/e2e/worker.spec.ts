@@ -81,7 +81,7 @@ test.describe('a revoked token', () => {
 		await page.request.delete('/disclens/api/account', { headers: { origin: ORIGIN } });
 	});
 
-	test('a call that fails while the public root answers is first a pause; the SAME call failing again after the pause ends the session', async ({ page }) => {
+	test('a call that fails while the public root answers is first a pause; the SAME call failing again after the pause flags the account for reconnecting (the session stays)', async ({ page }) => {
 		// Discogs answers 401 without CORS headers, so the browser sees a failed call; the root probe still answers.
 		// One such failure alone could be a 429 (the root has its own limit), so the first one only pauses the worker.
 		await page.clock.install();
@@ -91,10 +91,11 @@ test.describe('a revoked token', () => {
 		await page.getByRole('link', { name: 'Conectar com Discogs' }).click();
 		await expect.poll(() => calls.length, { timeout: 30_000 }).toBeGreaterThan(0);
 		await expect(page).not.toHaveURL(/auth=expired/);
-		for (let i = 0; i < 20 && !/auth=expired/.test(page.url()); i++) {
+		for (let i = 0; i < 20 && !(await page.getByTestId('reconnect-line').or(page.getByTestId('reconnect-notice')).isVisible().catch(() => false)); i++) {
 			await page.clock.runFor(61_000);
 			await page.waitForTimeout(500);
 		}
-		await expect(page).toHaveURL(/\/disclens\/?\?auth=expired$/, { timeout: 30_000 });
+		await expect(page.getByTestId('reconnect-line').or(page.getByTestId('reconnect-notice'))).toBeVisible({ timeout: 30_000 });
+		await expect(page).not.toHaveURL(/auth=expired/);
 	});
 });

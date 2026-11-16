@@ -199,6 +199,32 @@ function sweepOrphanReleases(db: D1Database, userId: number, lock: string) {
 
 const placeholders = (rows: number, perRow: string) => Array(rows).fill(perRow).join(', ');
 
+/**
+ * The ids this phase has confirmed so far live in sync_state.seen_ids (comma separated), so a row never has to be
+ * rewritten just to be marked: an unchanged row costs no write at all. Fenced like every state write.
+ */
+function recordSeen(db: D1Database, userId: number, ids: number[], first: boolean, lock: string) {
+	const csv = ids.join(',');
+	return db
+		.prepare(
+			`UPDATE sync_state SET seen_ids = CASE WHEN ?3 THEN ?4 WHEN ?4 = '' THEN seen_ids WHEN seen_ids = '' THEN ?4
+			   ELSE seen_ids || ',' || ?4 END
+			 WHERE user_id = ?1 AND locked_at = ?2`
+		)
+		.bind(userId, lock, first ? 1 : 0, csv);
+}
+const SEEN = `json_each('[' || (SELECT seen_ids FROM sync_state WHERE user_id = ?1) || ']')`;
+/** Deletes the rows of `table` (keyed by `key`) that the phase did not see, when exactly `?2` distinct ones were seen and the lock (`?3`) is still ours. */
+function sweepUnseen(db: D1Database, userId: number, table: 'collection_items' | 'wants', key: 'instance_id' | 'release_id', total: number, lock: string) {
+	return db
+		.prepare(
+			`DELETE FROM ${table} WHERE user_id = ?1 AND ${key} NOT IN (SELECT value FROM ${SEEN})
+			 AND (SELECT COUNT(*) FROM ${table} WHERE user_id = ?1 AND ${key} IN (SELECT value FROM ${SEEN})) = ?2
+			 AND EXISTS (SELECT 1 FROM sync_state WHERE user_id = ?1 AND locked_at = ?3)`
+		)
+		.bind(userId, total, lock);
+}
+
 // country and enriched_at are not in basic_information: they are never written here, so a value
 // filled in later (by the enrichment job) survives every re-sync.
 function upsertReleases(db: D1Database, userId: number, releases: ReleaseSummary[]) {
@@ -210,7 +236,13 @@ function upsertReleases(db: D1Database, userId: number, releases: ReleaseSummary
 				 ON CONFLICT(user_id, id) DO UPDATE SET master_id = excluded.master_id, title = excluded.title,
 				   artist = excluded.artist, year = excluded.year, format = excluded.format,
 				   format_text = excluded.format_text, genres = excluded.genres, styles = excluded.styles,
-				   label = excluded.label, thumb = excluded.thumb, search_text = excluded.search_text`
+				   label = excluded.label, thumb = excluded.thumb, search_text = excluded.search_text
+				 WHERE releases.master_id IS NOT excluded.master_id OR releases.title IS NOT excluded.title
+				   OR releases.artist IS NOT excluded.artist OR releases.year IS NOT excluded.year
+				   OR releases.format IS NOT excluded.format OR releases.format_text IS NOT excluded.format_text
+				   OR releases.genres IS NOT excluded.genres OR releases.styles IS NOT excluded.styles
+				   OR releases.label IS NOT excluded.label OR releases.thumb IS NOT excluded.thumb
+				   OR releases.search_text IS NOT excluded.search_text`
 			)
 			.bind(
 				...rows.flatMap((r) => [
@@ -233,9 +265,9 @@ function upsertReleases(db: D1Database, userId: number, releases: ReleaseSummary
 }
 
 export interface PageCommit {
-	/** First page of the phase: mark the user's existing rows as not yet seen. */
+	/** First page of the phase: the list of ids seen so far starts over. */
 	first: boolean;
-	/** Last page of the phase: remove the rows still not seen, if the count of seen rows is consistent. */
+	/** Last page of the phase: remove the rows whose id was not seen, if the count of seen rows is consistent. */
 	last: boolean;
 	/** `pagination.items` of this response: the sweep only runs when exactly this many rows were seen. */
 	total: number;
@@ -265,21 +297,17 @@ export async function commitCollectionPage(
 	const items = chunks(uniqueBy(entries, (e) => e.instanceId), ITEMS_PER_STATEMENT).map((rows) =>
 		db
 			.prepare(
-				`INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added, seen)
-				 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?, 1)')}
+				`INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added)
+				 VALUES ${placeholders(rows.length, '(?, ?, ?, ?, ?)')}
 				 ON CONFLICT(user_id, instance_id) DO UPDATE SET release_id = excluded.release_id,
-				   folder_id = excluded.folder_id, date_added = excluded.date_added, seen = 1`
+				   folder_id = excluded.folder_id, date_added = excluded.date_added
+				 WHERE collection_items.release_id IS NOT excluded.release_id
+				   OR collection_items.folder_id IS NOT excluded.folder_id OR collection_items.date_added IS NOT excluded.date_added`
 			)
 			.bind(...rows.flatMap((e) => [userId, e.instanceId, e.release.id, e.folderId, e.dateAdded]))
 	);
 	return applied(db, [
-		...(c.first
-			? [
-					db
-						.prepare(`UPDATE collection_items SET seen = 0 WHERE user_id = ? AND ${HOLDS_LOCK}`)
-						.bind(userId, userId, lock)
-				]
-			: []),
+		recordSeen(db, userId, [...new Set(entries.map((e) => e.instanceId))], c.first, lock),
 		...upsertReleases(
 			db,
 			userId,
@@ -287,16 +315,7 @@ export async function commitCollectionPage(
 		),
 		...items,
 		...(c.last
-			? [
-					db
-						.prepare(
-							`DELETE FROM collection_items WHERE user_id = ?1 AND seen = 0
-							 AND (SELECT COUNT(*) FROM collection_items WHERE user_id = ?1 AND seen = 1) = ?2
-							 AND EXISTS (SELECT 1 FROM sync_state WHERE user_id = ?1 AND locked_at = ?3)`
-						)
-						.bind(userId, c.total, lock),
-					sweepOrphanReleases(db, userId, lock)
-				]
+			? [sweepUnseen(db, userId, 'collection_items', 'instance_id', c.total, lock), sweepOrphanReleases(db, userId, lock)]
 			: []),
 		advance(db, userId, c.next, now, lock)
 	]);
@@ -318,15 +337,14 @@ export async function commitWantsPage(
 	const wants = chunks(uniqueBy(entries, (e) => e.release.id), WANTS_PER_STATEMENT).map((rows) =>
 		db
 			.prepare(
-				`INSERT INTO wants (user_id, release_id, date_added, seen) VALUES ${placeholders(rows.length, '(?, ?, ?, 1)')}
-				 ON CONFLICT(user_id, release_id) DO UPDATE SET date_added = excluded.date_added, seen = 1`
+				`INSERT INTO wants (user_id, release_id, date_added) VALUES ${placeholders(rows.length, '(?, ?, ?)')}
+				 ON CONFLICT(user_id, release_id) DO UPDATE SET date_added = excluded.date_added
+				 WHERE wants.date_added IS NOT excluded.date_added`
 			)
 			.bind(...rows.flatMap((e) => [userId, e.release.id, e.dateAdded]))
 	);
 	return applied(db, [
-		...(c.first
-			? [db.prepare(`UPDATE wants SET seen = 0 WHERE user_id = ? AND ${HOLDS_LOCK}`).bind(userId, userId, lock)]
-			: []),
+		recordSeen(db, userId, [...new Set(entries.map((e) => e.release.id))], c.first, lock),
 		...upsertReleases(
 			db,
 			userId,
@@ -334,16 +352,7 @@ export async function commitWantsPage(
 		),
 		...wants,
 		...(c.last
-			? [
-					db
-						.prepare(
-							`DELETE FROM wants WHERE user_id = ?1 AND seen = 0
-							 AND (SELECT COUNT(*) FROM wants WHERE user_id = ?1 AND seen = 1) = ?2
-							 AND EXISTS (SELECT 1 FROM sync_state WHERE user_id = ?1 AND locked_at = ?3)`
-						)
-						.bind(userId, c.total, lock),
-					sweepOrphanReleases(db, userId, lock)
-				]
+			? [sweepUnseen(db, userId, 'wants', 'release_id', c.total, lock), sweepOrphanReleases(db, userId, lock)]
 			: []),
 		advance(db, userId, c.next, now, lock)
 	]);
@@ -366,7 +375,7 @@ export async function commitValue(
 				   maximum = excluded.maximum, fetched_at = excluded.fetched_at`
 			)
 			.bind(userId, v.minimum, v.median, v.maximum, now, userId, lock),
-		db.prepare(`UPDATE users SET last_sync_at = ? WHERE id = ? AND ${HOLDS_LOCK}`).bind(now, userId, userId, lock),
+		db.prepare(`UPDATE users SET last_sync_at = ?, work_scan_after = NULL WHERE id = ? AND ${HOLDS_LOCK}`).bind(now, userId, userId, lock),
 		// Only a sync that reaches 'done' (the whole collection was read) touches the badge.
 		badgeUpdateStatement(db, userId, { sql: HOLDS_LOCK, binds: [userId, lock] }),
 		advance(db, userId, { phase: 'done', page: 1, pages: null }, now, lock)
@@ -378,9 +387,11 @@ export async function commitValue(
  * price in the old currency is ever shown (prices carry no currency of their own: they are in the user's current one).
  */
 export function clearUserPrices(db: D1Database, userId: number): D1PreparedStatement[] {
-	return ['release_prices', 'price_snapshots', 'fetch_backoff'].map((table) =>
-		db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId)
-	);
+	return [
+		...['release_prices', 'price_snapshots', 'fetch_backoff'].map((table) => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId)),
+		// the worker's "nothing to price" memory is void now
+		db.prepare('UPDATE users SET work_scan_after = NULL WHERE id = ?').bind(userId)
+	];
 }
 
 /** Drops the step lock (logout: the step this session had in flight will never be applied, so nobody should wait 30 s for it). */

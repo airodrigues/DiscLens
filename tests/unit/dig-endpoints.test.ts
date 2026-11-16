@@ -6,6 +6,7 @@ import { answerMockUrl } from '../../src/lib/server/discogs/mock';
 import { searchLocal } from '../../src/lib/offline/library';
 import { countingDb } from './counting-db';
 import { DiscogsError } from './support/discogs-client';
+import { needsReconnect } from '../../src/lib/server/db/users';
 import { createSession, SESSION_COOKIE } from '../../src/lib/server/session';
 import { GET as getLibrary } from '../../src/routes/api/library/+server';
 import { POST as postRelease } from '../../src/routes/api/release/[id]/match/+server';
@@ -151,29 +152,30 @@ describe('POST /api/search/match', () => {
 	it('a user without a token matches like anyone', async () => {
 		expect((await search(noToken, { q: 'golden orchestra' })).status).toBe(200);
 	});
-	it('a Discogs 401 reported by the browser destroys the session', async () => {
+	it('a Discogs 401 reported by the browser flags the account for reconnecting and keeps the session', async () => {
 		const cookies = fakeCookies();
 		await createSession(db, 5001, cookies);
-		expect(cookies.jar.get(SESSION_COOKIE)).toBeTruthy();
 		const res = await postMatch(withToken, 'search', '', { status: 401, body: null }, cookies);
-		expect([res.status, await res.json()]).toEqual([401, { error: 'unauthorized' }]);
-		expect(cookies.jar.has(SESSION_COOKIE)).toBe(false);
-		expect((await db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = 5001').first<{ n: number }>())?.n).toBe(0);
+		expect([res.status, await res.json()]).toEqual([403, { error: 'reconnect_needed' }]);
+		expect(cookies.jar.has(SESSION_COOKIE)).toBe(true);
+		expect((await db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = 5001').first<{ n: number }>())?.n).toBe(1);
+		expect(await needsReconnect(db, 5001)).toBe(true);
+		await db.prepare('UPDATE users SET reconnect_needed_at = NULL WHERE id = 5001').run();
 	});
 });
 
 describe('error mapping', () => {
 	it('429 -> 503 rate_limited and a failed Discogs call -> 503 discogs_unavailable', async () => {
-		const limited = await digErrorResponse(new DiscogsError(429, 'x'), db, fakeCookies(), 'search');
+		const limited = await digErrorResponse(new DiscogsError(429, 'x'), db, 5001, 'search');
 		expect([limited.status, await limited.json()]).toEqual([503, { error: 'rate_limited' }]);
-		const net = await digErrorResponse(new DigFailure(503, 'discogs_unavailable'), db, fakeCookies(), 'search');
+		const net = await digErrorResponse(new DigFailure(503, 'discogs_unavailable'), db, 5001, 'search');
 		expect([net.status, await net.json()]).toEqual([503, { error: 'discogs_unavailable' }]);
 	});
 	it('a non-Discogs error is a 500 unknown and logs only the stage and the error name', async () => {
 		const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
 		try {
 			const secret = 'D1_ERROR: oauth_token=SECRETTOKEN123 cookie=dl_session';
-			const res = await digErrorResponse(new Error(secret), db, fakeCookies(), 'release');
+			const res = await digErrorResponse(new Error(secret), db, 5001, 'release');
 			expect([res.status, await res.json()]).toEqual([500, { error: 'unknown' }]);
 			expect(spy).toHaveBeenCalledTimes(1);
 			const line = String(spy.mock.calls[0].join(' '));
@@ -212,8 +214,7 @@ describe('POST /api/release/[id]/match', () => {
 	it('a release without a master or price answers with null price and no versions', async () => {
 		const body = (await (await release(withToken, '910401')).json()) as any;
 		expect(body).toMatchObject({ lowestPrice: null, numForSale: 0, otherVersions: [], status: 'none' });
-		const row = await db.prepare('SELECT lowest_price FROM release_prices WHERE user_id = 5001 AND release_id = 910401').first();
-		expect(row).toEqual({ lowest_price: null });
+		expect(await db.prepare('SELECT lowest_price FROM release_prices WHERE user_id = 5001 AND release_id = 910401').first()).toBeNull();
 	});
 	it('without the versions body the release still answers, with otherVersions []', async () => {
 		const res = await release(withToken, '1002', { versions: null });
@@ -259,12 +260,27 @@ describe('POST /api/release/[id]/match', () => {
 		const res = await postMatch(withToken, 'release', '1002', { release: rel.body, versions: null, currency: 'euro' });
 		expect(res.status).toBe(400);
 	});
-	it('a Discogs 401 reported by the browser destroys the session', async () => {
+	it('a Discogs 401 reported by the browser flags the account for reconnecting and keeps the session', async () => {
 		const cookies = fakeCookies();
 		await createSession(db, 5001, cookies);
 		const res = await postMatch(withToken, 'release', '1002', { status: 401 }, cookies);
-		expect([res.status, await res.json()]).toEqual([401, { error: 'unauthorized' }]);
-		expect(cookies.jar.has(SESSION_COOKIE)).toBe(false);
+		expect([res.status, await res.json()]).toEqual([403, { error: 'reconnect_needed' }]);
+		expect(cookies.jar.has(SESSION_COOKIE)).toBe(true);
+		expect(await needsReconnect(db, 5001)).toBe(true);
+		await db.prepare('UPDATE users SET reconnect_needed_at = NULL WHERE id = 5001').run();
+	});
+	it('stores the price only for a release in the collection or wantlist; any other is answered without being stored', async () => {
+		const body = (await (await release(withToken, '910401')).json()) as any;
+		expect(body.priceUpdating).toBeUndefined();
+		expect(body).toMatchObject({ lowestPrice: null, numForSale: 0 }); // this fixture has no price
+		expect(await db.prepare('SELECT 1 FROM release_prices WHERE user_id = 5001 AND release_id = 910401').first()).toBeNull();
+		const rel = await discogsAnswer('/releases/910401');
+		const priced = { ...(rel.body as object), lowest_price: 7.5, num_for_sale: 4 };
+		const res = await postMatch(withToken, 'release', '910401', { release: priced, versions: null, currency: 'EUR' });
+		const out = (await res.json()) as any;
+		expect(out).toMatchObject({ lowestPrice: 7.5, numForSale: 4 });
+		expect(out.priceUpdating).toBeUndefined();
+		expect(await db.prepare('SELECT 1 FROM release_prices WHERE user_id = 5001 AND release_id = 910401').first()).toBeNull();
 	});
 });
 

@@ -13,3 +13,10 @@ describe('Garimpo sign refusals keep their own code (the screen words them)', ()
 		expect(err.code).toBe(code);
 	});
 });
+
+describe('Garimpo reconnect', () => {
+	it('a 403 reconnect_needed from our server is its own code; a 401 stays "no session"', async () => {
+		expect(((await searchDiscogs('miles', undefined, refusing(403, 'reconnect_needed')).catch((e) => e)) as GarimpoError).code).toBe('reconnect_needed');
+		expect(((await searchDiscogs('miles', undefined, refusing(401, 'unauthorized')).catch((e) => e)) as GarimpoError).code).toBe('unauthorized');
+	});
+});

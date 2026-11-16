@@ -1,6 +1,8 @@
 // The sync loop behind the client driver (src/lib/sync-driver.svelte.ts), free of SvelteKit and rune imports so it
 // can be unit tested: the reactive state object and everything environmental are passed in.
 
+import { isReconnectAnswer } from './reconnect';
+
 export interface SyncProgress {
 	phase: 'folders' | 'collection' | 'wants' | 'value' | 'done';
 	page: number;
@@ -43,6 +45,8 @@ export interface SyncDeps {
 	post(step: SyncStep, responses: DiscogsAnswer[], signal: AbortSignal): Promise<Response>;
 	/** Called on a 401 (session gone). */
 	onUnauthorized(): void;
+	/** Called on a 403 `reconnect_needed`: Discogs refused the token; the session stays and the app asks the person to reconnect. */
+	onReconnect?(): void;
 	/** Called after a completed sync: refresh page data and the offline copy. */
 	onDone(): Promise<void>;
 	/** Identifies this tab in the cross-tab lock; defaults to a random id. */
@@ -163,6 +167,11 @@ export function createSyncRunner(state: SyncState, deps: SyncDeps) {
 				}
 				if (res.status === 401) {
 					deps.onUnauthorized();
+					return;
+				}
+				if (await isReconnectAnswer(res)) {
+					state.status = 'idle';
+					deps.onReconnect?.();
 					return;
 				}
 				if (res.status === 409) {

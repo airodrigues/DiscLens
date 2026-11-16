@@ -52,10 +52,11 @@
 	// being signed in (`signedIn`); user and lastSyncAt are read untracked, so the data reload that follows a finished
 	// sync does not re-run the effect.
 	const signedIn = $derived(!!data.user);
+	const reconnectNeeded = $derived(!!data.reconnectNeeded);
 	$effect(() => {
 		if (!signedIn) return;
 		const maybeSync = () => {
-			if (untrack(() => data.user) && navigator.onLine && !isFresh(untrack(() => data.lastSyncAt))) void startSync({ auto: true });
+			if (untrack(() => data.user) && !untrack(() => reconnectNeeded) && navigator.onLine && !isFresh(untrack(() => data.lastSyncAt))) void startSync({ auto: true });
 		};
 		const onVisible = () => {
 			if (document.visibilityState === 'visible') maybeSync();
@@ -69,7 +70,7 @@
 	$effect(() => {
 		if (!signedIn) return;
 		return startClock(() => {
-			if (untrack(() => data.user) && navigator.onLine && !isFresh(untrack(() => data.lastSyncAt))) void startSync({ auto: true });
+			if (untrack(() => data.user) && !untrack(() => reconnectNeeded) && navigator.onLine && !isFresh(untrack(() => data.lastSyncAt))) void startSync({ auto: true });
 		});
 	});
 
@@ -80,7 +81,7 @@
 </script>
 
 {#if data.user}
-	<AppShell {current} lastSyncAt={data.lastSyncAt} badge={data.badge.badge}>
+	<AppShell {current} lastSyncAt={data.lastSyncAt} badge={data.badge.badge} reconnectNeeded={data.reconnectNeeded}>
 		{@render children()}
 	</AppShell>
 {:else}

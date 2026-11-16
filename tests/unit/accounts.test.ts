@@ -128,17 +128,28 @@ describe('device codes', () => {
 		const { code } = await issueDeviceCode(db, userId);
 		const now = new Date('2030-01-01T10:03:00Z');
 		const wrong = code === '000000' ? '000001' : '000000';
-		for (let i = 0; i < 30; i++) expect(await redeemDeviceCode(db, wrong, now)).toBe('invalid');
-		expect(await redeemDeviceCode(db, wrong, now)).toBe('rate_limited');
-		expect(await redeemDeviceCode(db, code, new Date(now.getTime() + 60_000))).toBe('rate_limited');
+		// Different addresses, so only the global cap is in play.
+		for (let i = 0; i < 30; i++) expect(await redeemDeviceCode(db, wrong, now, `10.0.0.${i}`)).toBe('invalid');
+		expect(await redeemDeviceCode(db, wrong, now, '10.1.0.1')).toBe('rate_limited');
+		expect(await redeemDeviceCode(db, code, new Date(now.getTime() + 60_000), '10.1.0.2')).toBe('rate_limited');
 		// The next 10-minute window starts clean (the code itself has expired by then, so it is just invalid).
-		expect(await redeemDeviceCode(db, wrong, new Date('2030-01-01T10:10:00Z'))).toBe('invalid');
+		expect(await redeemDeviceCode(db, wrong, new Date('2030-01-01T10:10:00Z'), '10.1.0.3')).toBe('invalid');
+	});
+
+	it('one address is limited after 10 failures in a window while everybody else can still link a device', async () => {
+		const now = new Date('2030-03-03T10:03:00Z');
+		const { code } = await issueDeviceCode(db, userId, now);
+		const wrong = code === '000000' ? '000001' : '000000';
+		for (let i = 0; i < 10; i++) expect(await redeemDeviceCode(db, wrong, now, '203.0.113.7')).toBe('invalid');
+		expect(await redeemDeviceCode(db, wrong, now, '203.0.113.7')).toBe('rate_limited');
+		expect(await redeemDeviceCode(db, code, now, '203.0.113.7')).toBe('rate_limited'); // even the right code
+		expect(await redeemDeviceCode(db, code, now, '198.51.100.9')).toBe(userId); // another address is fine
 	});
 
 
 	it('parallel bad guesses cannot exceed the 30 failure limit', async () => {
 		const now = new Date('2030-02-02T10:03:00Z');
-		const results = await Promise.all(Array.from({ length: 40 }, () => redeemDeviceCode(db, '000000', now)));
+		const results = await Promise.all(Array.from({ length: 40 }, (_, i) => redeemDeviceCode(db, '000000', now, `10.2.0.${i}`)));
 		expect(results.filter((r) => r !== 'rate_limited').length).toBeLessThanOrEqual(30);
 		expect(results.filter((r) => r === 'rate_limited').length).toBeGreaterThanOrEqual(10);
 	});

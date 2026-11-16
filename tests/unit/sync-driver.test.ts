@@ -17,7 +17,7 @@ function setup(
 	storage: ReturnType<typeof memory> = memory(),
 	now = () => 1_000_000,
 	ownerId?: string,
-	over: { next?: () => Response | Promise<Response>; fetchDiscogs?: (url: string) => Promise<{ status: number; body: unknown }>; onUnauthorized?: () => void } = {}
+	over: { next?: () => Response | Promise<Response>; fetchDiscogs?: (url: string) => Promise<{ status: number; body: unknown }>; onUnauthorized?: () => void; onReconnect?: () => void } = {}
 ) {
 	const state = newSyncState();
 	let calls = 0;
@@ -39,6 +39,7 @@ function setup(
 			return steps[Math.min(calls++, steps.length - 1)]();
 		},
 		onUnauthorized: over.onUnauthorized ?? (() => {}),
+		onReconnect: over.onReconnect,
 		onDone: async () => void done++,
 		storage,
 		now,
@@ -165,6 +166,18 @@ describe('sync runner', () => {
 		const onNext = setup([], memory(), () => 1_000_000, undefined, { next: () => json(401, {}), onUnauthorized: () => void out++ });
 		await onNext.runner.start({ auto: true });
 		expect(out).toBe(2);
+		expect(onNext.log).toEqual(['next']);
+	});
+
+	it('a 403 reconnect_needed (on next or on post) stops the sync without a logout and asks the app to show the reconnect line', async () => {
+		let reconnect = 0;
+		let out = 0;
+		const onPost = setup([() => json(403, { error: 'reconnect_needed' })], memory(), () => 1_000_000, undefined, { onReconnect: () => void reconnect++, onUnauthorized: () => void out++ });
+		await onPost.runner.start({ auto: false });
+		expect(onPost.state.status).toBe('idle');
+		const onNext = setup([], memory(), () => 1_000_000, undefined, { next: () => json(403, { error: 'reconnect_needed' }), onReconnect: () => void reconnect++, onUnauthorized: () => void out++ });
+		await onNext.runner.start({ auto: true });
+		expect([reconnect, out]).toEqual([2, 0]);
 		expect(onNext.log).toEqual(['next']);
 	});
 

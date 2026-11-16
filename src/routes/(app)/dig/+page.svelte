@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
@@ -17,6 +18,7 @@
 	import CoverThumb from '#lib/components/CoverThumb.svelte';
 	import InstallHint from '#lib/components/InstallHint.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
+	import ReconnectNotice from '#lib/components/ReconnectNotice.svelte';
 	import SecondaryRow from '#lib/components/SecondaryRow.svelte';
 	import StatusBanner from '#lib/components/StatusBanner.svelte';
 
@@ -106,9 +108,13 @@
 		});
 	});
 
-	/** A revoked Discogs token (the server already ended the session) sends the user back to the landing page. */
+	/** The session is gone: back to the landing page. */
 	function expired() {
 		window.location.assign(`${href('/')}?auth=expired`);
+	}
+	/** Discogs refused the token (the server flagged the account and kept the session): the reconnect line appears in the shell. */
+	function reconnect() {
+		void invalidate('app:shell').catch(() => {});
 	}
 
 	/** `quiet` re-fetches the detail on screen without clearing it (it already shows "updating…"). */
@@ -133,6 +139,7 @@
 		} catch (err) {
 			if (seq !== detailSeq || abort.signal.aborted) return;
 			if (err instanceof GarimpoError && err.code === 'unauthorized') return expired();
+			if (err instanceof GarimpoError && err.code === 'reconnect_needed') reconnect();
 			if (quiet) return;
 			if (err instanceof GarimpoError && err.code === 'no_token') {
 				errorCode = err.code;
@@ -174,6 +181,7 @@
 			if (seq !== searchSeq || abort.signal.aborted) return;
 			if (err instanceof GarimpoError && err.code !== 'offline') {
 				if (err.code === 'unauthorized') return expired();
+				if (err.code === 'reconnect_needed') reconnect();
 				errorCode = err.code;
 				phase = 'error';
 				return;
@@ -348,6 +356,8 @@
 					actionLabel={m.dig_no_token_action()}
 				/>
 			</div>
+		{:else if errorCode === 'reconnect_needed'}
+			<ReconnectNotice testid="dig-reconnect" />
 		{:else}
 			<div data-testid="dig-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
 				<p class="m-0 text-[15px]">{errorText}</p>
@@ -467,6 +477,8 @@
 						</ul>
 					</section>
 				{/if}
+			{:else if detailFailed && detailCode === 'reconnect_needed'}
+				<ReconnectNotice testid="dig-reconnect" />
 			{:else if detailFailed}
 				<div data-testid="dig-release-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
 					<p class="m-0 text-[15px]">

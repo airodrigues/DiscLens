@@ -18,15 +18,17 @@ export interface WorkerResult {
 }
 
 export interface WorkerDeps {
-	/** Asks the server for up to 5 due tasks (empty when nothing is due). */
-	next(): Promise<WorkerTask[]>;
+	/** Asks the server for up to 5 due tasks (empty when nothing is due) and the instant (ISO) to ask again when there are none. */
+	next(): Promise<{ tasks: WorkerTask[]; nextAt?: string | null }>;
 	/** One signed GET from this browser. Status 0 is a network failure or a Discogs 429; 401 a revoked token (see discogs-fetch.ts). */
 	fetchDiscogs(url: string): Promise<{ status: number; body: unknown }>;
-	/** Posts the results: 'unauthorized' when the server ended the session, 'error' when it could not store them. */
-	done(results: WorkerResult[]): Promise<'ok' | 'unauthorized' | 'error'>;
+	/** Posts the results: 'unauthorized' when there is no session any more, 'reconnect' when the server flagged the account (Discogs refused its token), 'error' when it could not store them. */
+	done(results: WorkerResult[]): Promise<'ok' | 'unauthorized' | 'reconnect' | 'error'>;
 	/** Visible, online, no sync running, and this tab holds the cross-tab lock. */
 	canRun(): boolean;
 	onUnauthorized?(): void;
+	/** Discogs refused the token (a 401 the browser inferred): the worker stops; the app asks the person to reconnect. */
+	onReconnect?(): void;
 	/** After the server stored results: the page data may have changed. */
 	onApplied?(): void;
 	now?: () => number;
@@ -36,7 +38,9 @@ export interface WorkerDeps {
 /** At most this many Discogs calls in any rolling minute: most of the person's own quota stays for the person. */
 export const MAX_CALLS_PER_MINUTE = 20;
 export const PAUSE_MS = 60_000;
+/** The shortest and longest idle wait when the server says nothing is due (the server caps `nextAt` at an hour as well). */
 export const IDLE_MS = 5 * 60_000;
+export const MAX_IDLE_MS = 60 * 60_000;
 /** While canRun() is false, look again this often. */
 export const WAIT_MS = 2_000;
 const WINDOW_MS = 60_000;
@@ -82,9 +86,13 @@ export function createWorker(deps: WorkerDeps) {
 	}
 
 	async function round(): Promise<void> {
-		const tasks = await deps.next();
+		const { tasks, nextAt } = await deps.next();
 		if (stopped) return;
-		if (tasks.length === 0) return void (await sleep(IDLE_MS));
+		if (tasks.length === 0) {
+			// Sleep until the server says something can be due (never under 5 minutes, never over an hour).
+			const until = nextAt ? Date.parse(nextAt) - now() : IDLE_MS;
+			return void (await sleep(Number.isFinite(until) ? Math.min(MAX_IDLE_MS, Math.max(IDLE_MS, until)) : IDLE_MS));
+		}
 		const results: WorkerResult[] = [];
 		let pause = false;
 		let revoked = false;
@@ -106,9 +114,14 @@ export function createWorker(deps: WorkerDeps) {
 		}
 		if (results.length) {
 			const outcome = await deps.done(results);
-			if (outcome === 'unauthorized' || revoked) {
+			if (outcome === 'unauthorized') {
 				stopped = true;
 				deps.onUnauthorized?.();
+				return;
+			}
+			if (outcome === 'reconnect' || revoked) {
+				stopped = true;
+				deps.onReconnect?.();
 				return;
 			}
 			if (outcome === 'error') pause = true;

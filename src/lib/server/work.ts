@@ -49,7 +49,7 @@ function selects(db: D1Database, userId: number, now: Date, limit: number): { fi
 	const queries = [
 		() =>
 			bind(
-			`SELECT r.id AS release_id FROM releases r
+			`SELECT r.id AS release_id FROM releases r INDEXED BY idx_releases_user_enriched
 			 WHERE r.user_id = ?1 AND r.enriched_at IS NULL AND NOT ${backedOff('r.id')}
 			   AND (EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND c.release_id = r.id)
 			     OR EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = r.id))
@@ -85,14 +85,29 @@ function selects(db: D1Database, userId: number, now: Date, limit: number): { fi
 	return { first: queries.slice(0, 2).map((q) => q()), rest: () => queries.slice(2).map((q) => q()) };
 }
 
-/** Up to `limit` due tasks (none when nothing is due), each with a signed `/releases/{id}` URL in the user's currency. One db.batch(). */
+/** The longest the browser is told to sleep when nothing is due: a finished sync or a newly opened tab wakes it earlier. */
+export const MAX_IDLE_MS = HOUR_MS;
+
+export interface NextWork {
+	tasks: WorkTask[];
+	/** ISO instant of the earliest moment something can become due (a want's price turns 5 h old, a backoff ends), at most MAX_IDLE_MS ahead. */
+	nextAt: string;
+}
+
+/**
+ * Up to `limit` due tasks (none when nothing is due), each with a signed `/releases/{id}` URL in the user's currency, and
+ * the instant the browser should ask again. P1/P2 are cheap (the user's unenriched index and wantlist). The P3/P4 scans
+ * walk the whole collection, so they run only when P1/P2 left room AND the last scan that found nothing is over
+ * (`users.work_scan_after`, set to at most an hour ahead and cleared by a sync); an idle user therefore costs two small
+ * batches per poll instead of a full-collection scan.
+ */
 export async function nextWork(
 	db: D1Database,
 	user: User,
 	signer: (path: string, query: DiscogsQuery) => Promise<string>,
 	limit = MAX_RESULTS,
 	now: Date = new Date()
-): Promise<Array<WorkTask>> {
+): Promise<NextWork> {
 	const kinds: WorkKind[] = ['enrich', 'price', 'price', 'price'];
 	const { first, rest } = selects(db, user.id, now, limit);
 	const picked = new Map<number, WorkKind>();
@@ -100,9 +115,36 @@ export async function nextWork(
 		sets.forEach((set, i) => {
 			for (const row of set.results) if (picked.size < limit && !picked.has(row.release_id)) picked.set(row.release_id, kinds[offset + i]);
 		});
+	const at = now.toISOString();
+	const wantBefore = new Date(now.getTime() - WANT_DUE_MS).toISOString();
+	let nextMs = now.getTime() + MAX_IDLE_MS;
 	take(await db.batch<{ release_id: number }>(first), 0);
-	if (picked.size < limit) take(await db.batch<{ release_id: number }>(rest()), 2);
-	return Promise.all(
+	if (picked.size < limit) {
+		const [scan, want, back] = await db.batch<{ v: string | null }>([
+			db.prepare('SELECT work_scan_after AS v FROM users WHERE id = ?').bind(user.id),
+			db
+				.prepare(
+					`SELECT MIN(rp.checked_at) AS v FROM wants w CROSS JOIN release_prices rp ON rp.user_id = w.user_id AND rp.release_id = w.release_id
+					 WHERE w.user_id = ?1 AND rp.checked_at >= ?2`
+				)
+				.bind(user.id, wantBefore),
+			db.prepare('SELECT MIN(retry_after) AS v FROM fetch_backoff WHERE user_id = ?1 AND retry_after > ?2').bind(user.id, at)
+		]);
+		const wantAt = want.results[0]?.v;
+		if (wantAt) nextMs = Math.min(nextMs, new Date(wantAt).getTime() + WANT_DUE_MS);
+		const backAt = back.results[0]?.v;
+		if (backAt) nextMs = Math.min(nextMs, new Date(backAt).getTime());
+		const scanAfter = scan.results[0]?.v;
+		if (!scanAfter || scanAfter <= at) {
+			take(await db.batch<{ release_id: number }>(rest()), 2);
+			// Nothing in the whole collection is due: do not scan again before the earliest backoff end (at most an hour).
+			if (picked.size === 0) {
+				const resume = backAt ? Math.min(new Date(backAt).getTime(), now.getTime() + MAX_IDLE_MS) : now.getTime() + MAX_IDLE_MS;
+				await db.prepare('UPDATE users SET work_scan_after = ? WHERE id = ?').bind(new Date(resume).toISOString(), user.id).run();
+			}
+		}
+	}
+	const tasks = await Promise.all(
 		[...picked].map(async ([releaseId, kind]) => ({
 			kind,
 			releaseId,
@@ -110,6 +152,7 @@ export async function nextWork(
 			url: await signer(`/releases/${releaseId}`, { curr_abbr: user.currency })
 		}))
 	);
+	return { tasks, nextAt: new Date(Math.max(nextMs, now.getTime())).toISOString() };
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -119,7 +162,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
  * releases (collection or wantlist rows are not required, a row in `releases` is), and a price only while the user's
  * currency is still the `currency` the URL was signed with. A 200 whose body is not the release asked for (or is
  * empty, or another 2xx/3xx) starts a backoff like a failure, so it cannot block the queue; 0 (network) and 429 write nothing either (the caller pauses); 404/410 settle the release with "no market
- * data"; any other status starts or lengthens a backoff. A 401 is the route's business (it ends the session).
+ * data"; any other status starts or lengthens a backoff. A 401 is the route's business (it flags the account for reconnecting).
  *
  * Per applied price: release_prices 1 row, price_snapshots 1 row the first time of the day (INSERT OR IGNORE; only for a
  * want), releases 1 row for an enrichment.

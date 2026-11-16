@@ -10,6 +10,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Button from '#lib/components/Button.svelte';
+	import ReconnectNotice from '#lib/components/ReconnectNotice.svelte';
 	import InstallHint from '#lib/components/InstallHint.svelte';
 	import MonoLabel from '#lib/components/MonoLabel.svelte';
 	import { codeExpired } from '#lib/device-code.js';
@@ -171,6 +172,9 @@
 				onclick={runSync}>{running ? m.sync_running() : m.sync_button()}</Button
 			>
 		</div>
+		{#if data.reconnectNeeded}
+			<ReconnectNotice />
+		{/if}
 		{#if noToken}
 			<p data-testid="sync-no-token" role="status" class="m-0 text-[15px] text-muted">{m.sync_no_token()}</p>
 		{/if}

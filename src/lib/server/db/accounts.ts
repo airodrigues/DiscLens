@@ -2,6 +2,8 @@ import { encrypt } from '../crypto';
 
 const CODE_TTL_MS = 10 * 60_000;
 const MAX_FAILURES = 30;
+/** One address may fail this many times per window before it alone is limited. */
+export const MAX_IP_FAILURES = 10;
 
 function hex(bytes: Uint8Array): string {
 	return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -37,7 +39,7 @@ export async function findOrCreateAccount(
 	if (current && claimedDiscogsId !== null && current.discogsId === claimedDiscogsId) {
 		try {
 			const swap = await db
-				.prepare('UPDATE users SET token_enc = ?, token_hash = ? WHERE id = ?')
+				.prepare('UPDATE users SET token_enc = ?, token_hash = ?, reconnect_needed_at = NULL WHERE id = ?')
 				.bind(tokenEnc, hash, current.userId)
 				.run();
 			// 0 changes: the account vanished (deleted in another tab); fall through to a new account.
@@ -73,7 +75,7 @@ export async function setAccountIdentity(
 	identity: { id: number; username: string }
 ): Promise<void> {
 	await db.batch([
-		db.prepare('UPDATE users SET username = ?, discogs_id = ? WHERE id = ?').bind(identity.username, identity.id, userId),
+		db.prepare('UPDATE users SET username = ?, discogs_id = ?, reconnect_needed_at = NULL WHERE id = ?').bind(identity.username, identity.id, userId),
 		db.prepare('DELETE FROM job_state WHERE user_id = ?').bind(userId)
 	]);
 }
@@ -110,15 +112,19 @@ export async function issueDeviceCode(
 export async function redeemDeviceCode(
 	db: D1Database,
 	code: string,
-	now: Date = new Date()
+	now: Date = new Date(),
+	ip = 'local'
 ): Promise<number | 'invalid' | 'rate_limited'> {
-	// Failures are counted globally per 10-minute window (the ISO string up to the tens-of-minutes digit).
+	// Failures are counted per 10-minute window (the ISO string up to the tens-of-minutes digit): once for everybody,
+	// and once per address under the key `<window>|<hash of the address>` (older than a day, both are pruned by the same rule).
 	const window = now.toISOString().slice(0, 15);
+	const ipWindow = `${window}|${(await sha256(ip)).slice(0, 16)}`;
 	const spent = await db
-		.prepare('SELECT count FROM device_code_failures WHERE window = ?')
-		.bind(window)
-		.first<{ count: number }>();
-	if ((spent?.count ?? 0) >= MAX_FAILURES) return 'rate_limited';
+		.prepare('SELECT window, count FROM device_code_failures WHERE window IN (?, ?)')
+		.bind(window, ipWindow)
+		.all<{ window: string; count: number }>();
+	const countOf = (w: string) => spent.results.find((r) => r.window === w)?.count ?? 0;
+	if (countOf(window) >= MAX_FAILURES || countOf(ipWindow) >= MAX_IP_FAILURES) return 'rate_limited';
 
 	const row = /^\d{6}$/.test(code)
 		? await db
@@ -128,13 +134,12 @@ export async function redeemDeviceCode(
 		: null;
 	if (row) return row.user_id;
 
-	// The counter moves in one statement and the answer comes from its result, so parallel guesses cannot all
-	// pass the check above and then fail: the 31st failure and later ones are rate-limited.
-	const counted = await db
-		.prepare(
-			'INSERT INTO device_code_failures (window, count) VALUES (?, 1) ON CONFLICT(window) DO UPDATE SET count = count + 1 RETURNING count'
-		)
-		.bind(window)
-		.first<{ count: number }>();
-	return (counted?.count ?? 1) > MAX_FAILURES ? 'rate_limited' : 'invalid';
+	// The counters move in one statement each and the answer comes from their results, so parallel guesses cannot all
+	// pass the check above and then fail: failure 31 overall (or 11 from one address) and later ones are rate-limited.
+	const bump = (w: string) =>
+		db
+			.prepare('INSERT INTO device_code_failures (window, count) VALUES (?, 1) ON CONFLICT(window) DO UPDATE SET count = count + 1 RETURNING count')
+			.bind(w);
+	const [all, mine] = await db.batch<{ count: number }>([bump(window), bump(ipWindow)]);
+	return (all.results[0]?.count ?? 1) > MAX_FAILURES || (mine.results[0]?.count ?? 1) > MAX_IP_FAILURES ? 'rate_limited' : 'invalid';
 }

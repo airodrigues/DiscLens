@@ -277,5 +277,8 @@
 	"landing_code_error": "Could not sign in. Try again.",
 	"signout_confirm_text": "Your history stays with this account; to sign in on another device, use \"Connect another device\" before signing out.",
 	"signout_confirm_action": "Confirm sign out",
-	"signout_cancel": "Cancel"
+	"signout_cancel": "Cancel",
+	"reconnect_message": "Discogs refused your account's access. Reconnect your Discogs account: your data and price history stay here.",
+	"reconnect_button": "Reconnect",
+	"reconnect_dismiss": "Dismiss"
 }

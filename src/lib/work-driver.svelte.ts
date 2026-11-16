@@ -1,11 +1,12 @@
 // The client side of the background work: while the app is open and visible in ONE tab, fetches the pressing country
 // and the price of releases from Discogs with this browser's own address (at most 20 calls a minute) and posts them to
 // the server. The loop itself lives in work-core.ts. It never runs during a sync, and holds its own cross-tab lock (dl_work_lock) and yields to a sync running in any tab.
-import { invalidateAll } from '$app/navigation';
+import { invalidate, invalidateAll } from '$app/navigation';
 import { page } from '$app/state';
 import { resolve } from '$app/paths';
 import { basePath, href } from '#lib/i18n.js';
 import { fetchDiscogs } from '#lib/discogs-fetch.js';
+import { isReconnectAnswer } from '#lib/reconnect.js';
 import { LOCK_KEY, LOCK_STALE_MS } from '#lib/sync-core.js';
 import { syncState, tabId } from '#lib/sync-driver.svelte.js';
 import { createWorker, type WorkerResult, type WorkerTask } from '#lib/work-core.js';
@@ -88,10 +89,10 @@ const worker = createWorker({
 		const res = await fetch(resolve('/api/work/next'), { method: 'POST' });
 		if (res.status === 401) {
 			window.location.assign(`${href('/')}?auth=expired`);
-			return [];
+			return { tasks: [] };
 		}
 		if (!res.ok) throw new Error(String(res.status));
-		return ((await res.json()) as { tasks: WorkerTask[] }).tasks;
+		return (await res.json()) as { tasks: WorkerTask[]; nextAt?: string };
 	},
 	fetchDiscogs: (url) => fetchDiscogs(url),
 	done: async (results: WorkerResult[]) => {
@@ -101,14 +102,16 @@ const worker = createWorker({
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ results })
 			});
-			return res.status === 401 ? 'unauthorized' : res.ok ? 'ok' : 'error';
+			return res.status === 401 ? 'unauthorized' : res.status === 403 && (await isReconnectAnswer(res)) ? 'reconnect' : res.ok ? 'ok' : 'error';
 		} catch {
 			return 'error';
 		}
 	},
 	canRun,
 	onApplied: reloadSoon,
-	onUnauthorized: () => window.location.assign(`${href('/')}?auth=expired`)
+	onUnauthorized: () => window.location.assign(`${href('/')}?auth=expired`),
+	// The server flagged the account: reload the shell data so the reconnect line shows up.
+	onReconnect: () => void invalidate('app:shell').catch(() => {})
 });
 
 /** Starts the worker for this tab; returns the cleanup (the layout calls it for a signed-in user). */

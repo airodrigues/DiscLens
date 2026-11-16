@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { json } from '@sveltejs/kit';
 import { isSameOrigin } from '../../../../lib/server/origin';
 import { badRequest, noStore, readCapped } from '../../../../lib/server/post-guard';
-import { destroySession } from '../../../../lib/server/session';
+import { flagReconnect, RECONNECT_BODY } from '../../../../lib/server/db/users';
 import { applySyncResponses, SyncBusyError, type SyncPhase, type SyncResponse } from '../../../../lib/server/sync';
 import { apiUser } from '../../../../lib/server/require-user';
 import type { RequestHandler } from './$types';
@@ -12,7 +12,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const PHASES: SyncPhase[] = ['folders', 'collection', 'wants', 'value'];
 
 // Takes the raw Discogs answers the browser fetched for the step /api/sync/next handed out, validates and stores them.
-export const POST: RequestHandler = async ({ locals, cookies, request, url }) => {
+export const POST: RequestHandler = async ({ locals, request, url }) => {
 	if (!isSameOrigin(request, url)) return json({ error: 'forbidden' }, { status: 403 });
 	const user = apiUser(locals);
 	if (user instanceof Response) return user;
@@ -44,10 +44,10 @@ export const POST: RequestHandler = async ({ locals, cookies, request, url }) =>
 			body.responses as SyncResponse[]
 		);
 		if (progress.error === 'unauthorized') {
-			// Same outcome as withDiscogsAuth (revoked token ends the session), but as JSON: this is a
-			// fetch endpoint, so the page navigates to the landing URL with ?auth=expired itself.
-			await destroySession(env.DB, cookies);
-			return json({ error: 'unauthorized' }, { status: 401 });
+			// The browser inferred a refused token: flag the account, keep the session (a reconnect swaps the token
+			// into this same account and keeps its history). 403, because a 401 here means "no session".
+			await flagReconnect(env.DB, user.id);
+			return json(RECONNECT_BODY, { status: 403 });
 		}
 		return json(progress, noStore);
 	} catch (err) {

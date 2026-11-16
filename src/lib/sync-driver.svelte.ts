@@ -1,6 +1,6 @@
 // The client side of the sync (the browser calls Discogs itself), shared by the Settings page (manual and post-login runs) and the app layout
 // (automatic run when the data is older than six hours). The loop itself lives in sync-core.ts.
-import { invalidateAll } from '$app/navigation';
+import { invalidate, invalidateAll } from '$app/navigation';
 import { resolve } from '$app/paths';
 import { fetchDiscogs } from '#lib/discogs-fetch.js';
 import { href } from '#lib/i18n.js';
@@ -28,6 +28,8 @@ const runner = createSyncRunner(syncState, {
 			signal
 		}),
 	onUnauthorized: () => window.location.assign(`${href('/')}?auth=expired`),
+	// The server flagged the account: reload the shell data so the reconnect line shows up.
+	onReconnect: () => void invalidate('app:shell').catch(() => {}),
 	onDone: async () => {
 		// The sync is complete; failing to refresh the page data must not look like a sync error.
 		await invalidateAll().catch(() => {});

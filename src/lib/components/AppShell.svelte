@@ -8,13 +8,16 @@
 	import Logo from './Logo.svelte';
 	import Sidebar from './Sidebar.svelte';
 	import { syncState } from '#lib/sync-driver.svelte.js';
+	import ReconnectNotice from './ReconnectNotice.svelte';
+	import { reconnectLine } from '#lib/reconnect-line.svelte.js';
 
 	let {
 		current,
 		lastSyncAt,
 		badge = null,
+		reconnectNeeded = false,
 		children
-	}: { current: string; lastSyncAt: string | null; badge?: Badge | null; children: Snippet } = $props();
+	}: { current: string; lastSyncAt: string | null; badge?: Badge | null; reconnectNeeded?: boolean; children: Snippet } = $props();
 </script>
 
 <div class="flex min-h-screen flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] lg:flex-row">
@@ -36,6 +39,9 @@
 		<!-- Sits in the padding above the page, out of the flow: it appearing or going away never moves the content. -->
 		{#if syncState.status === 'running'}
 			<p data-testid="sync-auto" role="status" class="absolute top-1.5 left-5 m-0 font-mono text-[12px] leading-4 text-muted lg:top-3 lg:left-12">{m.sync_auto()}</p>
+		{/if}
+		{#if reconnectNeeded && !reconnectLine.dismissed && current !== 'settings'}
+			<ReconnectNotice testid="reconnect-line" ondismiss={() => (reconnectLine.dismissed = true)} />
 		{/if}
 		{@render children()}
 	</main>

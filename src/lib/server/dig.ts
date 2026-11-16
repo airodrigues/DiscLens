@@ -1,9 +1,8 @@
 // Server logic for the Garimpo (crate digging) endpoints. Relative imports only.
-import type { Cookies } from '@sveltejs/kit';
 import { matchRelease, type LibraryEntry } from '../match';
 import type { ReleaseDetail, ReleaseSummary, ReleaseWithStatus, User } from '../types';
 import { digFailureLine } from './log';
-import { destroySession } from './session';
+import { flagReconnect, RECONNECT_BODY } from './db/users';
 import { DiscogsError } from './discogs/errors';
 import { toReleaseSummary } from './discogs/normalize';
 import { toSearchSummary, toVersionSummary } from './discogs/search';
@@ -32,14 +31,14 @@ export function toFailure(err: unknown): DigFailure {
 }
 
 /**
- * JSON answer for a failed dig request. `unauthorized` (Discogs revoked the token) also ends the session; the
- * page then navigates to the landing URL with ?auth=expired. Failures of the Discogs call arrive already mapped
+ * JSON answer for a failed dig request. `unauthorized` (the browser inferred that Discogs refused the token) flags the
+ * account for reconnecting and answers 403 `reconnect_needed`; the session stays. Failures of the Discogs call arrive already mapped
  * (DigFailure); anything else (D1, a bug) is a 500 `unknown`, logged with its class name only.
  */
 export async function digErrorResponse(
 	err: unknown,
 	db: D1Database,
-	cookies: Cookies,
+	userId: number,
 	stage: 'search' | 'release'
 ): Promise<Response> {
 	const f = err instanceof DigFailure || err instanceof DiscogsError ? toFailure(err) : undefined;
@@ -50,7 +49,10 @@ export async function digErrorResponse(
 			headers: { 'content-type': 'application/json' }
 		});
 	}
-	if (f.code === 'unauthorized') await destroySession(db, cookies);
+	if (f.code === 'unauthorized') {
+		await flagReconnect(db, userId);
+		return new Response(JSON.stringify(RECONNECT_BODY), { status: 403, headers: { 'content-type': 'application/json' } });
+	}
 	return new Response(JSON.stringify({ error: f.code }), {
 		status: f.status,
 		headers: { 'content-type': 'application/json' }
@@ -163,18 +165,33 @@ export async function matchReleaseDetail(
 	// Without a valid num_for_sale (say, a body with only an id) there is no price to store: the stored one stays and the page shows "updating…".
 	const hasPrice = typeof releaseBody.num_for_sale === 'number' && Number.isInteger(releaseBody.num_for_sale) && releaseBody.num_for_sale >= 0;
 	const numForSale = hasPrice ? (releaseBody.num_for_sale as number) : 0;
+	// The price is stored only for a release the user holds (collection or wantlist): a lookup of anything else
+	// would leave a row nobody ever refreshes or prunes. It is answered either way.
 	const stored = !hasPrice
 		? null
 		: await db
-		.prepare(
-			`INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at)
-			 SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1 AND currency = ?6)
-			 ON CONFLICT(user_id, release_id) DO UPDATE SET lowest_price = excluded.lowest_price,
-			   num_for_sale = excluded.num_for_sale, checked_at = excluded.checked_at`
-		)
-		.bind(user.id, id, price, numForSale, new Date().toISOString(), currency)
-		.run();
-	const kept = stored !== null && stored.meta.changes > 0;
+				.prepare(
+					`INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at)
+					 SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1 AND currency = ?6)
+					   AND (EXISTS (SELECT 1 FROM collection_items WHERE user_id = ?1 AND release_id = ?2)
+					     OR EXISTS (SELECT 1 FROM wants WHERE user_id = ?1 AND release_id = ?2))
+					 ON CONFLICT(user_id, release_id) DO UPDATE SET lowest_price = excluded.lowest_price,
+					   num_for_sale = excluded.num_for_sale, checked_at = excluded.checked_at`
+				)
+				.bind(user.id, id, price, numForSale, new Date().toISOString(), currency)
+				.run();
+	let kept = stored !== null && stored.meta.changes > 0;
+	if (stored !== null && !kept) {
+		// Nothing written: either the release is not the user's (answer the price anyway) or the currency changed meanwhile (do not).
+		const row = await db
+			.prepare(
+				`SELECT currency, (EXISTS (SELECT 1 FROM collection_items WHERE user_id = ?1 AND release_id = ?2)
+				   OR EXISTS (SELECT 1 FROM wants WHERE user_id = ?1 AND release_id = ?2)) AS held FROM users WHERE id = ?1`
+			)
+			.bind(user.id, id)
+			.first<{ currency: string; held: number }>();
+		kept = !!row && !row.held && row.currency === currency;
+	}
 
 	let versions: ReleaseSummary[] = [];
 	if (release.masterId !== null && isRecord(versionsBody) && Array.isArray(versionsBody.versions)) {
