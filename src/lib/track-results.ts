@@ -6,9 +6,16 @@ import type { ReleaseWithStatus } from './types';
  */
 export function foldByMaster(shown: ReleaseWithStatus[], incoming: ReleaseWithStatus[]): ReleaseWithStatus[] {
 	const seen = new Set<number>();
-	for (const r of shown) if (r.masterId !== null) seen.add(r.masterId);
+	const ids = new Set<number>();
+	for (const r of shown) {
+		ids.add(r.id);
+		if (r.masterId !== null) seen.add(r.masterId);
+	}
 	const added: ReleaseWithStatus[] = [];
 	for (const r of incoming) {
+		// The same release can repeat across pages (the ranking shifts between calls), master or not.
+		if (ids.has(r.id)) continue;
+		ids.add(r.id);
 		if (r.masterId !== null) {
 			if (seen.has(r.masterId)) continue;
 			seen.add(r.masterId);

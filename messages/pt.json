@@ -156,6 +156,7 @@
 	"dig_track_reading": "lendo as faixas da sua coleção · {read} de {total}",
 	"dig_track_discogs": "No Discogs",
 	"dig_track_count": "{count} prensagens",
+	"dig_track_count_one": "1 prensagem",
 	"dig_track_more": "Carregar mais",
 	"dig_track_back": "Voltar aos resultados da música",
 	"dig_track_offline": "A busca por música precisa de conexão.",

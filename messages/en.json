@@ -156,6 +156,7 @@
 	"dig_track_reading": "reading your collection's tracks · {read} of {total}",
 	"dig_track_discogs": "On Discogs",
 	"dig_track_count": "{count} pressings",
+	"dig_track_count_one": "1 pressing",
 	"dig_track_more": "Load more",
 	"dig_track_back": "Back to song results",
 	"dig_track_offline": "Song search needs a connection.",

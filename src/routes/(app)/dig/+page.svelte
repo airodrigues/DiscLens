@@ -5,7 +5,7 @@
 	import { ArrowLeft, Music, ScanBarcode, Search } from 'lucide-svelte';
 	import { isBarcode } from '#lib/barcode.js';
 	import { FRESH_MS, isFresh } from '#lib/freshness.js';
-	import { formatPrice, mainPriceFontSize } from '#lib/format.js';
+	import { formatPrice, intlLocale, mainPriceFontSize } from '#lib/format.js';
 	import { GarimpoError, libraryTracks, releaseDetail, searchDiscogs, searchTracks } from '#lib/garimpo-client.js';
 	import { href } from '#lib/i18n.js';
 	import { loadLibrary, searchLocal } from '#lib/offline/library.js';
@@ -96,6 +96,7 @@
 					? m.dig_error_not_allowed()
 					: m.dig_error_generic();
 	const errorText = $derived(errorMessage(errorCode));
+	const fmt = (n: number) => n.toLocaleString(intlLocale());
 	const canLoadMore = $derived(discPage < Math.min(discPages, MAX_TRACK_PAGES));
 
 	// Text typed before hydration finished (the field is usable as soon as the HTML arrives) has no handler yet.
@@ -311,6 +312,7 @@
 		detailSeq++;
 		const abort = (searchAbort = new AbortController());
 		const seq = ++searchSeq;
+		clearTrack();
 		mode = 'track';
 		phase = 'idle';
 		errorCode = '';
@@ -320,12 +322,6 @@
 		detailLoading = false;
 		detailFailed = false;
 		trackTerm = term;
-		trackOffline = false;
-		local = null;
-		discRows = [];
-		discItems = discPages = 0;
-		discPage = 1;
-		moreLoading = moreFailed = false;
 		void loadLocal(term, seq, abort);
 		void loadDisc(term, seq, abort);
 	}
@@ -391,13 +387,16 @@
 			if (seq !== searchSeq) return;
 			discRows = foldByMaster(discRows, body.results);
 			discPage = next;
+			if (body.items > 0) discItems = body.items;
+			if (body.pages > 0) discPages = body.pages;
 		} catch (err) {
 			if (seq !== searchSeq || abort.signal.aborted) return;
-			const code = trackFailure(err);
-			if (code !== null) {
-				discCode = code;
-				moreFailed = true;
-			}
+			// A failed page keeps the rows already loaded (offline included); the button retries that page.
+			const code = err instanceof GarimpoError ? err.code : 'unknown';
+			if (code === 'unauthorized') return expired();
+			if (code === 'reconnect_needed') reconnect();
+			discCode = code;
+			moreFailed = true;
 		} finally {
 			if (seq === searchSeq && moreAbort === abort) moreLoading = false;
 		}
@@ -429,7 +428,7 @@
 	}
 
 	/** From a detail opened over the song lists back to the lists (kept in memory: no new Discogs call). */
-	function backToTrackResults() {
+	async function backToTrackResults() {
 		detailAbort?.abort();
 		detailSeq++;
 		selectedId = null;
@@ -438,7 +437,13 @@
 		detailLoading = false;
 		detailFailed = false;
 		if (phase === 'error') phase = 'idle';
-		window.scrollTo({ top: 0 });
+		const back = returnTo;
+		await tick();
+		if (!back) return window.scrollTo({ top: 0 });
+		window.scrollTo({ top: back.y });
+		document
+			.querySelector<HTMLElement>(`[data-testid="${back.from}"] li[data-release-id="${back.id}"] button`)
+			?.focus({ preventScroll: true });
 	}
 
 	function retry() {
@@ -446,7 +451,11 @@
 		void runSearch(lastSearch || query);
 	}
 
-	function select(id: number) {
+	// Where a song-list row was opened from, so "Back" can return to it.
+	let returnTo: { y: number; id: number; from: string } | null = null;
+
+	function select(id: number, from?: string) {
+		if (mode === 'track' && from) returnTo = { y: window.scrollY, id, from };
 		window.scrollTo({ top: 0 });
 		if (offline) selectedId = id;
 		else void loadDetail(id);
@@ -566,6 +575,26 @@
 	</section>
 {/snippet}
 
+{#snippet searchFailure(code: string, onretry: () => void)}
+	{#if code === 'no_token'}
+		<div data-testid="dig-no-token">
+			<EmptyState
+				title={m.dig_none_title()}
+				body={m.dig_no_token()}
+				actionHref={href('/auth/login')}
+				actionLabel={m.dig_no_token_action()}
+			/>
+		</div>
+	{:else if code === 'reconnect_needed'}
+		<ReconnectNotice testid="dig-reconnect" />
+	{:else}
+		<div data-testid="dig-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
+			<p class="m-0 text-[15px]">{errorMessage(code)}</p>
+			<Button variant="outline" onclick={onretry}>{m.dig_retry()}</Button>
+		</div>
+	{/if}
+{/snippet}
+
 {#snippet trackView()}
 	{#if selectedId !== null}
 		<button
@@ -578,14 +607,7 @@
 			{m.dig_track_back()}
 		</button>
 		{#if phase === 'error' && errorCode === 'no_token'}
-			<div data-testid="dig-no-token">
-				<EmptyState
-					title={m.dig_none_title()}
-					body={m.dig_no_token()}
-					actionHref={href('/auth/login')}
-					actionLabel={m.dig_no_token_action()}
-				/>
-			</div>
+			{@render searchFailure('no_token', () => {})}
 		{:else}
 			{@render mainResult()}
 		{/if}
@@ -615,7 +637,7 @@
 				{#if local.results.length > 0}
 					<ul class="m-0 flex list-none flex-col border-t border-line p-0">
 						{#each local.results as r (r.id)}
-							<SecondaryRow testid="track-local-item" release={r} badge={r.status} coverMark onselect={() => select(r.id)} />
+							<SecondaryRow testid="track-local-item" release={r} badge={r.status} coverMark onselect={() => select(r.id, 'track-local')} />
 						{/each}
 					</ul>
 				{:else}
@@ -623,7 +645,7 @@
 				{/if}
 				{#if local.read < local.total}
 					<p data-testid="track-reading" class="m-0 py-2 font-mono text-[12px] text-muted">
-						{m.dig_track_reading({ read: local.read, total: local.total })}
+						{m.dig_track_reading({ read: fmt(local.read), total: fmt(local.total) })}
 					</p>
 				{/if}
 			</section>
@@ -631,7 +653,7 @@
 
 		<section data-testid="track-discogs" aria-label={m.dig_track_discogs()} class="flex flex-col gap-3">
 			<h2 class="m-0 {MONO_LABEL}">
-				{m.dig_track_discogs()}{#if discLoad === 'ready' && discItems > 0} · {m.dig_track_count({ count: discItems })}{/if}
+				{m.dig_track_discogs()}{#if discLoad === 'ready' && discItems > 0} · {discItems === 1 ? m.dig_track_count_one() : m.dig_track_count({ count: fmt(discItems) })}{/if}
 			</h2>
 			{#if discLoad === 'loading'}
 				<div data-testid="track-discogs-loading" aria-hidden="true" class="flex animate-pulse flex-col gap-px border-t border-line motion-reduce:animate-none">
@@ -640,23 +662,7 @@
 					<div class="h-[76px] bg-line/40"></div>
 				</div>
 			{:else if discLoad === 'error'}
-				{#if discCode === 'no_token'}
-					<div data-testid="dig-no-token">
-						<EmptyState
-							title={m.dig_none_title()}
-							body={m.dig_no_token()}
-							actionHref={href('/auth/login')}
-							actionLabel={m.dig_no_token_action()}
-						/>
-					</div>
-				{:else if discCode === 'reconnect_needed'}
-					<ReconnectNotice testid="dig-reconnect" />
-				{:else}
-					<div data-testid="dig-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
-						<p class="m-0 text-[15px]">{errorMessage(discCode)}</p>
-						<Button variant="outline" onclick={() => retryTrack('disc')}>{m.dig_retry()}</Button>
-					</div>
-				{/if}
+				{@render searchFailure(discCode, () => retryTrack('disc'))}
 			{:else if discRows.length === 0}
 				<div data-testid="dig-none">
 					<EmptyState title={m.dig_none_title()} body={m.dig_none_body()} />
@@ -664,7 +670,7 @@
 			{:else}
 				<ul class="m-0 flex list-none flex-col border-t border-line p-0">
 					{#each discRows as r (r.id)}
-						<SecondaryRow testid="track-discogs-item" release={r} badge={r.status} coverMark onselect={() => select(r.id)} />
+						<SecondaryRow testid="track-discogs-item" release={r} badge={r.status} coverMark onselect={() => select(r.id, 'track-discogs')} />
 					{/each}
 				</ul>
 				{#if moreFailed}
@@ -770,23 +776,7 @@
 			<EmptyState title={m.dig_none_title()} body={m.dig_none_body()} />
 		</div>
 	{:else if phase === 'error'}
-		{#if errorCode === 'no_token'}
-			<div data-testid="dig-no-token">
-				<EmptyState
-					title={m.dig_none_title()}
-					body={m.dig_no_token()}
-					actionHref={href('/auth/login')}
-					actionLabel={m.dig_no_token_action()}
-				/>
-			</div>
-		{:else if errorCode === 'reconnect_needed'}
-			<ReconnectNotice testid="dig-reconnect" />
-		{:else}
-			<div data-testid="dig-error" role="alert" class="flex flex-col items-start gap-3 border-t border-line pt-4">
-				<p class="m-0 text-[15px]">{errorText}</p>
-				<Button variant="outline" onclick={retry}>{m.dig_retry()}</Button>
-			</div>
-		{/if}
+		{@render searchFailure(errorCode, retry)}
 	{:else if phase === 'offline'}
 		<div
 			data-testid="offline-notice"

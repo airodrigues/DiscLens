@@ -15,6 +15,9 @@ describe('foldByMaster', () => {
 	it('null masters never fold', () => {
 		expect(foldByMaster([r(1, null)], [r(2, null), r(3, null)]).map((x) => x.id)).toEqual([1, 2, 3]);
 	});
+	it('a repeated release id is never appended, with or without a master', () => {
+		expect(foldByMaster([r(1, null), r(2, 10)], [r(1, null), r(2, 10), r(3, null), r(3, null)]).map((x) => x.id)).toEqual([1, 2, 3]);
+	});
 	it('a page that adds nothing returns the same array', () => {
 		const shown = [r(1, 10)];
 		expect(foldByMaster(shown, [r(2, 10)])).toBe(shown);

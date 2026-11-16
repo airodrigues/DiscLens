@@ -155,6 +155,8 @@ test('opening a row shows the detail and hides the lists; "Voltar" restores them
 	await expect(discogsRows(page)).toHaveCount(before);
 	await expect(page.getByTestId('main-price')).toHaveCount(0);
 	expect(searches).toBe(searchesBefore);
+	// The opened row's button has focus again.
+	await expect(discogsRows(page).filter({ hasText: /está na sua wantlist/i }).first().getByRole('button')).toBeFocused();
 });
 
 test('user 3 (collection half read): the reading line shows and an unmatched song says so', async ({ page }) => {
@@ -193,4 +195,26 @@ test('a Discogs 500 on the song search shows the error and a retry; the local se
 	await page.getByTestId('dig-error').getByRole('button', { name: 'Tentar de novo' }).click();
 	await expect(discogsRows(page).first()).toBeVisible();
 	await expect(page.getByTestId('dig-error')).toHaveCount(0);
+});
+
+test('a failed page 2 keeps the loaded rows, shows an error and retries that page', async ({ page }) => {
+	let fail = true;
+	await page.route(SEARCH_URL, (route) => {
+		if (fail && route.request().url().includes('page=2')) return route.abort();
+		return route.continue();
+	});
+	await open(page);
+	await song(page, TERM);
+	await expect(discogsRows(page).first()).toBeVisible();
+	const first = await discogsRows(page).count();
+	const more = page.getByRole('button', { name: 'Carregar mais' });
+	await more.click();
+	await expect(page.getByTestId('track-more-error')).toBeVisible();
+	await expect(discogsRows(page)).toHaveCount(first);
+	await expect(page.getByTestId('dig-track-offline')).toHaveCount(0);
+	fail = false;
+	await more.click();
+	await expect(more).toHaveCount(0);
+	expect(await discogsRows(page).count()).toBeGreaterThan(first);
+	await expect(page.getByTestId('track-more-error')).toHaveCount(0);
 });

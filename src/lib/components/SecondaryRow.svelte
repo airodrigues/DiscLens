@@ -16,7 +16,7 @@
 </script>
 
 <!-- The row is a button; the Discogs link is its sibling, never nested inside it. -->
-<li data-testid={testid} class="flex items-stretch">
+<li data-testid={testid} data-release-id={release.id} class="flex items-stretch">
 	<button
 		type="button"
 		onclick={onselect}
