@@ -127,3 +127,10 @@ export interface BadgeState {
 	badge: Badge | null;
 	seenGenre: string | null;
 }
+
+/** Answer of GET /api/search/tracks: the user's releases with a track title matching the term; `read` of `total` held releases have their tracks stored. */
+export interface TrackLibraryAnswer {
+	results: ReleaseWithStatus[];
+	read: number;
+	total: number;
+}

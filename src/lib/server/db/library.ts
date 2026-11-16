@@ -12,7 +12,7 @@ import { BADGE_COLUMNS, ensureBadge, readBadge, type BadgeStateRow } from './bad
 
 export const PAGE_SIZE = 60;
 
-interface ReleaseRow {
+export interface ReleaseRow {
 	id: number;
 	master_id: number | null;
 	title: string;
@@ -38,7 +38,7 @@ interface WantRow extends ReleaseRow {
 	checked_at: string | null;
 }
 
-const RELEASE_COLS =
+export const RELEASE_COLS =
 	'r.id, r.master_id, r.title, r.artist, r.year, r.country, r.format, r.format_text, r.genres, r.styles, r.label, r.thumb';
 const COLLECTION_SELECT = `SELECT ${RELEASE_COLS}, ci.instance_id, ci.folder_id, ci.date_added
 	FROM collection_items ci JOIN releases r ON r.user_id = ci.user_id AND r.id = ci.release_id`;
@@ -52,7 +52,7 @@ function parseList(json: string): string[] {
 	}
 }
 
-function toRelease(r: ReleaseRow) {
+export function toRelease(r: ReleaseRow) {
 	return {
 		id: r.id,
 		masterId: r.master_id,
