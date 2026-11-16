@@ -155,11 +155,12 @@ export function startWork(): () => void {
 		$effect(() => {
 			if (syncState.status === 'done') worker.wake();
 		});
-		// Any end of a sync run in this tab (done, error, stopped) starts the quiet minute.
+		// A sync in this tab that ended badly (error, stopped: maybe Discogs is limiting) starts the quiet minute. A finished
+		// one does not: its calls are already in this tab's shared budget, and the map must start filling right away.
 		let was = syncState.status;
 		$effect(() => {
 			const now = syncState.status;
-			if (was === 'running' && now !== 'running') gate.syncEnded();
+			if (was === 'running' && now !== 'running' && now !== 'done') gate.syncEnded();
 			was = now;
 		});
 	});

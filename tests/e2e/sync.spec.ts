@@ -196,3 +196,18 @@ test('a first sync that finishes while the dashboard is open celebrates the new 
 	await expect(page.getByRole('dialog')).toBeVisible({ timeout: 25_000 });
 	await expect(page).toHaveURL(/\/disclens\/dashboard/);
 });
+
+test('after a login sync ends in this tab, the worker starts looking up countries at once', async ({ page, context }) => {
+	// The quiet minute after a sync is only for a sync that failed or ran in another tab: a finished sync's calls are already
+	// in this tab's shared budget, and the dashboard must not sit at "0 de N" for a minute after the first login.
+	await context.addCookies([{ name: 'dl_work', value: '1', domain: 'localhost', path: '/' }]);
+	const releaseCalls: number[] = [];
+	page.on('request', (r) => {
+		if (/\/__mock\/discogs\/releases\/\d+/.test(r.url())) releaseCalls.push(Date.now());
+	});
+	await mockLogin(page);
+	await expect(page.getByTestId('sync-status')).toHaveText('Sincronização concluída', { timeout: 15_000 });
+	const doneAt = Date.now();
+	await expect.poll(() => releaseCalls.length, { timeout: 20_000 }).toBeGreaterThan(0);
+	expect(releaseCalls[0] - doneAt).toBeLessThan(20_000);
+});
