@@ -5,7 +5,7 @@
 	"description": "Painel da sua coleção do Discogs e consulta de bolso para o garimpo.",
 	"lang": "pt-BR",
 	"dir": "ltr",
-	"start_url": "/disclens/dig",
+	"start_url": "/disclens/dashboard",
 	"scope": "/disclens/",
 	"display": "standalone",
 	"background_color": "#1C1B19",

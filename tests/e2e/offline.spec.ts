@@ -112,7 +112,7 @@ test.describe('installable app and offline Garimpo (seed user 1)', () => {
 		const manifest = await res.json();
 		expect(manifest).toMatchObject({
 			name: 'DiscLens',
-			start_url: '/disclens/dig',
+			start_url: '/disclens/dashboard',
 			scope: '/disclens/',
 			id: '/disclens/',
 			display: 'standalone',
