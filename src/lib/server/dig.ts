@@ -135,12 +135,12 @@ const withStatus = (r: ReleaseSummary, library: LibraryEntry[]): ReleaseWithStat
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * Up to 20 results of a `/database/search` body the browser fetched (one record per result, invalid ones dropped),
+ * Up to 50 results of a `/database/search` body the browser fetched (one record per result, invalid ones dropped),
  * matched against the user's library. Nothing is stored: results are not the user's records.
  */
 export async function matchSearch(db: D1Database, userId: number, body: unknown): Promise<ReleaseWithStatus[]> {
 	if (!isRecord(body)) throw new DigFailure(400, 'invalid');
-	const results = Array.isArray(body.results) ? body.results.slice(0, 20) : [];
+	const results = Array.isArray(body.results) ? body.results.slice(0, 50) : [];
 	const found = results.map(toSearchSummary).filter((r): r is ReleaseSummary => r !== null);
 	const library = await getMatchEntries(db, userId, found);
 	return found.map((r) => withStatus(r, library));

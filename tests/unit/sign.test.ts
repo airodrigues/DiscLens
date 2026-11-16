@@ -171,3 +171,32 @@ describe('mock route', () => {
 		expect(res.status).toBe(404);
 	});
 });
+
+describe('allowedRequest /database/search song query', () => {
+	const song = { track: 'lua de marco', type: 'release', sort: 'have', sort_order: 'desc', per_page: 50, page: 1 };
+	const without = (k: string) => Object.fromEntries(Object.entries(song).filter(([key]) => key !== k));
+	it.each([
+		['page 1', song, true],
+		['page 20', { ...song, page: 20 }, true],
+		['page 0', { ...song, page: 0 }, false],
+		['page 21', { ...song, page: 21 }, false],
+		['per_page 20', { ...song, per_page: 20 }, false],
+		['per_page 100', { ...song, per_page: 100 }, false],
+		['sort year', { ...song, sort: 'year' }, false],
+		['sort_order asc', { ...song, sort_order: 'asc' }, false],
+		['type master', { ...song, type: 'master' }, false],
+		['track of 1', { ...song, track: 'x' }, false],
+		['track of 101', { ...song, track: 'x'.repeat(101) }, false],
+		['track of 100', { ...song, track: 'x'.repeat(100) }, true],
+		['track with q', { ...song, q: 'abc' }, false],
+		['track with barcode', { ...song, barcode: '0123456789012' }, false],
+		['no sort', without('sort'), false],
+		['sort without track', { q: 'abc', sort: 'have' }, false],
+		['sort_order without track', { q: 'abc', sort_order: 'desc' }, false],
+		['page without track', { q: 'abc', page: 1 }, false],
+		['per_page 50 without track', { q: 'abc', type: 'release', per_page: 50 }, false],
+		['per_page 20 q still fine', { q: 'abc', type: 'release', per_page: 20 }, true]
+	] as const)('%s', (_name, query, ok) => {
+		expect(allowedRequest('/database/search', query as Record<string, string | number>, me)).toBe(ok);
+	});
+});

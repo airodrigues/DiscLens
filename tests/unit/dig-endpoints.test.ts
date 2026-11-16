@@ -137,11 +137,11 @@ describe('POST /api/search/match', () => {
 		expect(((await (await search(withToken, { barcode: '7891234567895' })).json()) as unknown[]).length).toBe(1);
 		expect(await (await search(withToken, { q: 'zzzz nothing' })).json()).toEqual([]);
 	});
-	it('keeps at most 20 results and drops the ones without a release id', async () => {
-		const results = [{ title: 'No id' }, ...Array.from({ length: 30 }, (_, i) => ({ id: 700000 + i, title: `A - B${i}` }))];
+	it('keeps at most 50 results and drops the ones without a release id', async () => {
+		const results = [{ title: 'No id' }, ...Array.from({ length: 70 }, (_, i) => ({ id: 700000 + i, title: `A - B${i}` }))];
 		const res = await postMatch(withToken, 'search', '', { status: 200, body: { results } });
 		const body = (await res.json()) as unknown[];
-		expect(body.length).toBeLessThanOrEqual(20);
+		expect(body.length).toBeLessThanOrEqual(50);
 		expect(body.length).toBeGreaterThan(0);
 	});
 	it('stores nothing from search results', async () => {
@@ -357,5 +357,13 @@ describe('Garimpo queries stay small (F2)', () => {
 		expect(detail.status).toBe('have');
 		expect(c.stats.trips).toBe(2);
 		expect(c.stats.maxBinds).toBeLessThanOrEqual(6);
+	});
+});
+
+describe('matchSearch result cap', () => {
+	it('keeps up to 50 results', async () => {
+		const results = Array.from({ length: 60 }, (_, i) => ({ id: 810000 + i, type: 'release', title: `A - T${i}`, master_id: 0 }));
+		const found = await matchSearch(db, 5001, { results });
+		expect(found).toHaveLength(50);
 	});
 });

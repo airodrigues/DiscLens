@@ -478,5 +478,2112 @@
 				"resource_url": "https://api.discogs.com/releases/910401"
 			}
 		]
-	}
+	},
+	"tracks": [
+		{
+			"match": "lua de marco",
+			"results": [
+				{
+					"id": 1001,
+					"type": "release",
+					"title": "Ana Calderon - Midnight Garden",
+					"year": "1950",
+					"country": "US",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-1001.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/1001",
+					"resource_url": "https://api.discogs.com/releases/1001"
+				},
+				{
+					"id": 2001,
+					"type": "release",
+					"title": "Kilo Kane - Broken Garden (Want)",
+					"year": "1990",
+					"country": "Japan",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-2001.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/2001",
+					"resource_url": "https://api.discogs.com/releases/2001"
+				},
+				{
+					"id": 1902,
+					"type": "release",
+					"title": "Elektra Quartet - Golden Orchestra (Reissue)",
+					"year": "1999",
+					"country": "Brazil",
+					"master_id": 50001,
+					"thumb": "https://i.discogs.com/mock-1902.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/1902",
+					"resource_url": "https://api.discogs.com/releases/1902"
+				},
+				{
+					"id": 930001,
+					"type": "release",
+					"title": "Luna Verde - Lua de Março",
+					"year": "1972",
+					"country": "Brazil",
+					"master_id": 60001,
+					"thumb": "https://i.discogs.com/mock-930001.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930001",
+					"resource_url": "https://api.discogs.com/releases/930001"
+				},
+				{
+					"id": 930002,
+					"type": "release",
+					"title": "Luna Verde - Lua de Março (Reissue)",
+					"year": "1988",
+					"country": "Portugal",
+					"master_id": 60001,
+					"thumb": "https://i.discogs.com/mock-930002.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930002",
+					"resource_url": "https://api.discogs.com/releases/930002"
+				},
+				{
+					"id": 930003,
+					"type": "release",
+					"title": "Mock Artist 3 - Songs for March 3",
+					"year": "1963",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930003.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930003",
+					"resource_url": "https://api.discogs.com/releases/930003"
+				},
+				{
+					"id": 930004,
+					"type": "release",
+					"title": "Mock Artist 4 - Songs for March 4",
+					"year": "1964",
+					"country": "Japan",
+					"master_id": 960004,
+					"thumb": "https://i.discogs.com/mock-930004.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930004",
+					"resource_url": "https://api.discogs.com/releases/930004"
+				},
+				{
+					"id": 930005,
+					"type": "release",
+					"title": "Mock Artist 5 - Songs for March 5",
+					"year": "1965",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930005.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930005",
+					"resource_url": "https://api.discogs.com/releases/930005"
+				},
+				{
+					"id": 930006,
+					"type": "release",
+					"title": "Mock Artist 6 - Songs for March 6",
+					"year": "1966",
+					"country": "Brazil",
+					"master_id": 960006,
+					"thumb": "https://i.discogs.com/mock-930006.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930006",
+					"resource_url": "https://api.discogs.com/releases/930006"
+				},
+				{
+					"id": 930007,
+					"type": "release",
+					"title": "Mock Artist 7 - Songs for March 7",
+					"year": "1967",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930007.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930007",
+					"resource_url": "https://api.discogs.com/releases/930007"
+				},
+				{
+					"id": 930008,
+					"type": "release",
+					"title": "Mock Artist 8 - Songs for March 8",
+					"year": "1968",
+					"country": "US",
+					"master_id": 960008,
+					"thumb": "https://i.discogs.com/mock-930008.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930008",
+					"resource_url": "https://api.discogs.com/releases/930008"
+				},
+				{
+					"id": 930009,
+					"type": "release",
+					"title": "Mock Artist 9 - Songs for March 9",
+					"year": "1969",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930009.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930009",
+					"resource_url": "https://api.discogs.com/releases/930009"
+				},
+				{
+					"id": 930010,
+					"type": "release",
+					"title": "Mock Artist 10 - Songs for March 10",
+					"year": "1970",
+					"country": "Japan",
+					"master_id": 960010,
+					"thumb": "https://i.discogs.com/mock-930010.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930010",
+					"resource_url": "https://api.discogs.com/releases/930010"
+				},
+				{
+					"id": 930011,
+					"type": "release",
+					"title": "Mock Artist 11 - Songs for March 11",
+					"year": "1971",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930011.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930011",
+					"resource_url": "https://api.discogs.com/releases/930011"
+				},
+				{
+					"id": 930012,
+					"type": "release",
+					"title": "Mock Artist 12 - Songs for March 12",
+					"year": "1972",
+					"country": "Brazil",
+					"master_id": 960012,
+					"thumb": "https://i.discogs.com/mock-930012.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930012",
+					"resource_url": "https://api.discogs.com/releases/930012"
+				},
+				{
+					"id": 930013,
+					"type": "release",
+					"title": "Mock Artist 13 - Songs for March 13",
+					"year": "1973",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930013.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930013",
+					"resource_url": "https://api.discogs.com/releases/930013"
+				},
+				{
+					"id": 930014,
+					"type": "release",
+					"title": "Mock Artist 14 - Songs for March 14",
+					"year": "1974",
+					"country": "US",
+					"master_id": 960014,
+					"thumb": "https://i.discogs.com/mock-930014.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930014",
+					"resource_url": "https://api.discogs.com/releases/930014"
+				},
+				{
+					"id": 930015,
+					"type": "release",
+					"title": "Mock Artist 15 - Songs for March 15",
+					"year": "1975",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930015.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930015",
+					"resource_url": "https://api.discogs.com/releases/930015"
+				},
+				{
+					"id": 930016,
+					"type": "release",
+					"title": "Mock Artist 16 - Songs for March 16",
+					"year": "1976",
+					"country": "Japan",
+					"master_id": 960016,
+					"thumb": "https://i.discogs.com/mock-930016.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930016",
+					"resource_url": "https://api.discogs.com/releases/930016"
+				},
+				{
+					"id": 930017,
+					"type": "release",
+					"title": "Mock Artist 17 - Songs for March 17",
+					"year": "1977",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930017.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930017",
+					"resource_url": "https://api.discogs.com/releases/930017"
+				},
+				{
+					"id": 930018,
+					"type": "release",
+					"title": "Mock Artist 18 - Songs for March 18",
+					"year": "1978",
+					"country": "Brazil",
+					"master_id": 960018,
+					"thumb": "https://i.discogs.com/mock-930018.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930018",
+					"resource_url": "https://api.discogs.com/releases/930018"
+				},
+				{
+					"id": 930019,
+					"type": "release",
+					"title": "Mock Artist 19 - Songs for March 19",
+					"year": "1979",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930019.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930019",
+					"resource_url": "https://api.discogs.com/releases/930019"
+				},
+				{
+					"id": 930020,
+					"type": "release",
+					"title": "Mock Artist 20 - Songs for March 20",
+					"year": "1980",
+					"country": "US",
+					"master_id": 960020,
+					"thumb": "https://i.discogs.com/mock-930020.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930020",
+					"resource_url": "https://api.discogs.com/releases/930020"
+				},
+				{
+					"id": 930021,
+					"type": "release",
+					"title": "Mock Artist 21 - Songs for March 21",
+					"year": "1981",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930021.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930021",
+					"resource_url": "https://api.discogs.com/releases/930021"
+				},
+				{
+					"id": 930022,
+					"type": "release",
+					"title": "Mock Artist 22 - Songs for March 22",
+					"year": "1982",
+					"country": "Japan",
+					"master_id": 960022,
+					"thumb": "https://i.discogs.com/mock-930022.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930022",
+					"resource_url": "https://api.discogs.com/releases/930022"
+				},
+				{
+					"id": 930023,
+					"type": "release",
+					"title": "Mock Artist 23 - Songs for March 23",
+					"year": "1983",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930023.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930023",
+					"resource_url": "https://api.discogs.com/releases/930023"
+				},
+				{
+					"id": 930024,
+					"type": "release",
+					"title": "Mock Artist 24 - Songs for March 24",
+					"year": "1984",
+					"country": "Brazil",
+					"master_id": 960024,
+					"thumb": "https://i.discogs.com/mock-930024.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930024",
+					"resource_url": "https://api.discogs.com/releases/930024"
+				},
+				{
+					"id": 930025,
+					"type": "release",
+					"title": "Mock Artist 25 - Songs for March 25",
+					"year": "1985",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930025.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930025",
+					"resource_url": "https://api.discogs.com/releases/930025"
+				},
+				{
+					"id": 930026,
+					"type": "release",
+					"title": "Mock Artist 26 - Songs for March 26",
+					"year": "1986",
+					"country": "US",
+					"master_id": 960026,
+					"thumb": "https://i.discogs.com/mock-930026.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930026",
+					"resource_url": "https://api.discogs.com/releases/930026"
+				},
+				{
+					"id": 930027,
+					"type": "release",
+					"title": "Mock Artist 27 - Songs for March 27",
+					"year": "1987",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930027.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930027",
+					"resource_url": "https://api.discogs.com/releases/930027"
+				},
+				{
+					"id": 930028,
+					"type": "release",
+					"title": "Mock Artist 28 - Songs for March 28",
+					"year": "1988",
+					"country": "Japan",
+					"master_id": 960028,
+					"thumb": "https://i.discogs.com/mock-930028.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930028",
+					"resource_url": "https://api.discogs.com/releases/930028"
+				},
+				{
+					"id": 930029,
+					"type": "release",
+					"title": "Mock Artist 29 - Songs for March 29",
+					"year": "1989",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930029.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930029",
+					"resource_url": "https://api.discogs.com/releases/930029"
+				},
+				{
+					"id": 930030,
+					"type": "release",
+					"title": "Mock Artist 30 - Songs for March 30",
+					"year": "1990",
+					"country": "Brazil",
+					"master_id": 960030,
+					"thumb": "https://i.discogs.com/mock-930030.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930030",
+					"resource_url": "https://api.discogs.com/releases/930030"
+				},
+				{
+					"id": 930031,
+					"type": "release",
+					"title": "Mock Artist 31 - Songs for March 31",
+					"year": "1991",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930031.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930031",
+					"resource_url": "https://api.discogs.com/releases/930031"
+				},
+				{
+					"id": 930032,
+					"type": "release",
+					"title": "Mock Artist 32 - Songs for March 32",
+					"year": "1992",
+					"country": "US",
+					"master_id": 960032,
+					"thumb": "https://i.discogs.com/mock-930032.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930032",
+					"resource_url": "https://api.discogs.com/releases/930032"
+				},
+				{
+					"id": 930033,
+					"type": "release",
+					"title": "Mock Artist 33 - Songs for March 33",
+					"year": "1993",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930033.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930033",
+					"resource_url": "https://api.discogs.com/releases/930033"
+				},
+				{
+					"id": 930034,
+					"type": "release",
+					"title": "Mock Artist 34 - Songs for March 34",
+					"year": "1994",
+					"country": "Japan",
+					"master_id": 960034,
+					"thumb": "https://i.discogs.com/mock-930034.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930034",
+					"resource_url": "https://api.discogs.com/releases/930034"
+				},
+				{
+					"id": 930035,
+					"type": "release",
+					"title": "Mock Artist 35 - Songs for March 35",
+					"year": "1995",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930035.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930035",
+					"resource_url": "https://api.discogs.com/releases/930035"
+				},
+				{
+					"id": 930036,
+					"type": "release",
+					"title": "Mock Artist 36 - Songs for March 36",
+					"year": "1996",
+					"country": "Brazil",
+					"master_id": 960036,
+					"thumb": "https://i.discogs.com/mock-930036.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930036",
+					"resource_url": "https://api.discogs.com/releases/930036"
+				},
+				{
+					"id": 930037,
+					"type": "release",
+					"title": "Mock Artist 37 - Songs for March 37",
+					"year": "1997",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930037.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930037",
+					"resource_url": "https://api.discogs.com/releases/930037"
+				},
+				{
+					"id": 930038,
+					"type": "release",
+					"title": "Mock Artist 38 - Songs for March 38",
+					"year": "1998",
+					"country": "US",
+					"master_id": 960038,
+					"thumb": "https://i.discogs.com/mock-930038.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930038",
+					"resource_url": "https://api.discogs.com/releases/930038"
+				},
+				{
+					"id": 930039,
+					"type": "release",
+					"title": "Mock Artist 39 - Songs for March 39",
+					"year": "1999",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930039.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930039",
+					"resource_url": "https://api.discogs.com/releases/930039"
+				},
+				{
+					"id": 930040,
+					"type": "release",
+					"title": "Mock Artist 40 - Songs for March 40",
+					"year": "1960",
+					"country": "Japan",
+					"master_id": 960040,
+					"thumb": "https://i.discogs.com/mock-930040.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930040",
+					"resource_url": "https://api.discogs.com/releases/930040"
+				},
+				{
+					"id": 930041,
+					"type": "release",
+					"title": "Mock Artist 41 - Songs for March 41",
+					"year": "1961",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930041.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930041",
+					"resource_url": "https://api.discogs.com/releases/930041"
+				},
+				{
+					"id": 930042,
+					"type": "release",
+					"title": "Mock Artist 42 - Songs for March 42",
+					"year": "1962",
+					"country": "Brazil",
+					"master_id": 960042,
+					"thumb": "https://i.discogs.com/mock-930042.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930042",
+					"resource_url": "https://api.discogs.com/releases/930042"
+				},
+				{
+					"id": 930043,
+					"type": "release",
+					"title": "Mock Artist 43 - Songs for March 43",
+					"year": "1963",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930043.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930043",
+					"resource_url": "https://api.discogs.com/releases/930043"
+				},
+				{
+					"id": 930044,
+					"type": "release",
+					"title": "Mock Artist 44 - Songs for March 44",
+					"year": "1964",
+					"country": "US",
+					"master_id": 960044,
+					"thumb": "https://i.discogs.com/mock-930044.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930044",
+					"resource_url": "https://api.discogs.com/releases/930044"
+				},
+				{
+					"id": 930045,
+					"type": "release",
+					"title": "Mock Artist 45 - Songs for March 45",
+					"year": "1965",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930045.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930045",
+					"resource_url": "https://api.discogs.com/releases/930045"
+				},
+				{
+					"id": 930046,
+					"type": "release",
+					"title": "Mock Artist 46 - Songs for March 46",
+					"year": "1966",
+					"country": "Japan",
+					"master_id": 960046,
+					"thumb": "https://i.discogs.com/mock-930046.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930046",
+					"resource_url": "https://api.discogs.com/releases/930046"
+				},
+				{
+					"id": 930047,
+					"type": "release",
+					"title": "Mock Artist 47 - Songs for March 47",
+					"year": "1967",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930047.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930047",
+					"resource_url": "https://api.discogs.com/releases/930047"
+				},
+				{
+					"id": 930048,
+					"type": "release",
+					"title": "Mock Artist 48 - Songs for March 48",
+					"year": "1968",
+					"country": "Brazil",
+					"master_id": 960048,
+					"thumb": "https://i.discogs.com/mock-930048.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930048",
+					"resource_url": "https://api.discogs.com/releases/930048"
+				},
+				{
+					"id": 930049,
+					"type": "release",
+					"title": "Mock Artist 49 - Songs for March 49",
+					"year": "1969",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930049.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930049",
+					"resource_url": "https://api.discogs.com/releases/930049"
+				},
+				{
+					"id": 930050,
+					"type": "release",
+					"title": "Mock Artist 50 - Songs for March 50",
+					"year": "1970",
+					"country": "US",
+					"master_id": 960050,
+					"thumb": "https://i.discogs.com/mock-930050.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930050",
+					"resource_url": "https://api.discogs.com/releases/930050"
+				},
+				{
+					"id": 930051,
+					"type": "release",
+					"title": "Mock Artist 51 - Songs for March 51",
+					"year": "1971",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930051.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930051",
+					"resource_url": "https://api.discogs.com/releases/930051"
+				},
+				{
+					"id": 930052,
+					"type": "release",
+					"title": "Mock Artist 52 - Songs for March 52",
+					"year": "1972",
+					"country": "Japan",
+					"master_id": 960052,
+					"thumb": "https://i.discogs.com/mock-930052.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930052",
+					"resource_url": "https://api.discogs.com/releases/930052"
+				},
+				{
+					"id": 930053,
+					"type": "release",
+					"title": "Mock Artist 53 - Songs for March 53",
+					"year": "1973",
+					"country": "France",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930053.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930053",
+					"resource_url": "https://api.discogs.com/releases/930053"
+				},
+				{
+					"id": 930054,
+					"type": "release",
+					"title": "Mock Artist 54 - Songs for March 54",
+					"year": "1974",
+					"country": "Brazil",
+					"master_id": 960054,
+					"thumb": "https://i.discogs.com/mock-930054.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930054",
+					"resource_url": "https://api.discogs.com/releases/930054"
+				},
+				{
+					"id": 930055,
+					"type": "release",
+					"title": "Mock Artist 55 - Songs for March 55",
+					"year": "1975",
+					"country": "UK",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930055.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930055",
+					"resource_url": "https://api.discogs.com/releases/930055"
+				},
+				{
+					"id": 930056,
+					"type": "release",
+					"title": "Mock Artist 56 - Songs for March 56",
+					"year": "1976",
+					"country": "US",
+					"master_id": 960056,
+					"thumb": "https://i.discogs.com/mock-930056.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930056",
+					"resource_url": "https://api.discogs.com/releases/930056"
+				},
+				{
+					"id": 930057,
+					"type": "release",
+					"title": "Mock Artist 57 - Songs for March 57",
+					"year": "1977",
+					"country": "Germany",
+					"master_id": 0,
+					"thumb": "https://i.discogs.com/mock-930057.jpg",
+					"format": [
+						"Vinyl",
+						"LP",
+						"Album"
+					],
+					"formats": [
+						{
+							"name": "Vinyl",
+							"qty": "1",
+							"descriptions": [
+								"LP",
+								"Album"
+							]
+						}
+					],
+					"label": [
+						"Mock Label"
+					],
+					"genre": [
+						"Latin"
+					],
+					"style": [
+						"MPB"
+					],
+					"uri": "/release/930057",
+					"resource_url": "https://api.discogs.com/releases/930057"
+				}
+			]
+		}
+	]
 }

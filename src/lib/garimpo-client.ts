@@ -4,7 +4,7 @@ import { resolve } from '$app/paths';
 import { isBarcode } from './barcode';
 import { fetchDiscogs } from './discogs-fetch';
 import { isReconnectAnswer } from './reconnect';
-import type { ReleaseDetail, ReleaseWithStatus } from './types';
+import type { ReleaseDetail, ReleaseWithStatus, TrackLibraryAnswer } from './types';
 
 /** `offline`: our own server could not be reached; the others are the short codes the Garimpo screen already words. */
 export type GarimpoCode = 'offline' | 'rate_limited' | 'discogs_unavailable' | 'unauthorized' | 'reconnect_needed' | 'not_found' | 'no_token' | 'not_allowed' | 'unknown';
@@ -81,6 +81,36 @@ export async function searchDiscogs(term: string, signal?: AbortSignal, f: typeo
 	const answer = await discogsGet(url, signal, f);
 	await failIfBad(answer.status, route, signal, f);
 	return match<ReleaseWithStatus[]>(route, { status: 200, body: answer.body }, signal, f);
+}
+
+/** Song search on Discogs: one page (50) of releases whose track list has the term, most owned first. */
+export async function searchTracks(
+	term: string,
+	page: number,
+	signal?: AbortSignal,
+	f: typeof fetch = fetch
+): Promise<{ results: ReleaseWithStatus[]; items: number; pages: number }> {
+	const route = resolve('/api/search/match');
+	const query: Query = { track: term, type: 'release', sort: 'have', sort_order: 'desc', per_page: 50, page };
+	const answer = await discogsGet(await sign('/database/search', query, signal, f), signal, f);
+	await failIfBad(answer.status, route, signal, f);
+	const pagination = (answer.body as { pagination?: { items?: unknown; pages?: unknown } } | null)?.pagination;
+	const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0);
+	const results = await match<ReleaseWithStatus[]>(route, { status: 200, body: answer.body }, signal, f);
+	return { results, items: count(pagination?.items), pages: count(pagination?.pages) };
+}
+
+/** The user's own releases with a stored track title matching the term (one GET to our server; Discogs is not called). */
+export async function libraryTracks(term: string, signal?: AbortSignal, f: typeof fetch = fetch): Promise<TrackLibraryAnswer> {
+	let res: Response;
+	try {
+		res = await f(`${resolve('/api/search/tracks')}?q=${encodeURIComponent(term)}`, { signal });
+	} catch (err) {
+		if (isAbort(err)) throw err;
+		throw new GarimpoError('offline');
+	}
+	if (!res.ok) throw await errorOf(res);
+	return (await res.json()) as TrackLibraryAnswer;
 }
 
 /** The detail of a release: its price in `currency` (the user's) and, with a master, up to five other versions. */

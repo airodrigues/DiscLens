@@ -79,6 +79,7 @@ export async function signUrl(
 const intIn = (v: string | number, min: number, max: number) =>
 	/^\d+$/.test(String(v)) && Number(v) >= min && Number(v) <= max;
 const SEARCH_KEYS = new Set(['q', 'barcode', 'type', 'per_page']);
+const TRACK_KEYS = ['track', 'type', 'sort', 'sort_order', 'per_page', 'page'];
 
 /** The closed allowlist of signable requests (GET only). `me` null = not logged in. */
 export function allowedRequest(
@@ -122,6 +123,20 @@ export function allowedRequest(
 	if (/^\/releases\/[1-9]\d*$/.test(path)) return keys.every((k) => k === 'curr_abbr') && (none || query.curr_abbr === me.currency);
 	if (/^\/masters\/[1-9]\d*\/versions$/.test(path)) return keys.every((k) => k === 'per_page') && (none || intIn(query.per_page, 1, 5));
 	if (path === '/database/search') {
+		if ('track' in query) {
+			// Song search: exactly these keys, one fixed shape, and only `track` is free text (same length rule as `q`).
+			if (keys.length !== TRACK_KEYS.length || !TRACK_KEYS.every((k) => k in query)) return false;
+			const track = String(query.track).trim();
+			return (
+				track.length >= 2 &&
+				track.length <= 100 &&
+				query.type === 'release' &&
+				query.sort === 'have' &&
+				query.sort_order === 'desc' &&
+				String(query.per_page) === '50' &&
+				intIn(query.page, 1, 20)
+			);
+		}
 		if (!keys.every((k) => SEARCH_KEYS.has(k))) return false;
 		if ('type' in query && query.type !== 'release') return false;
 		if ('per_page' in query && String(query.per_page) !== '20') return false;
