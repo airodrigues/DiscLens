@@ -110,11 +110,11 @@ describe('nextWork', () => {
 		await want(2, 9, null);
 		expect(await nextWork(db, U1, signer, 5, NOW)).toEqual([]);
 	});
-	it('reads in at most three batches and no other query', async () => {
+	it('reads in at most three batches and one marker write (when to look at the wants again)', async () => {
 		await own(1, 1, null);
 		const c = counted();
 		await nextWork(c.db, U1, signer, 5, NOW);
-		expect(c.tally).toEqual({ batches: 3, singles: 0 });
+		expect(c.tally).toEqual({ batches: 3, singles: 1 });
 	});
 	it('a backlog of unenriched releases fills the batch from P1 alone: the P3/P4 collection scans never run', async () => {
 		const stmts: string[] = [];
@@ -134,7 +134,11 @@ describe('nextWork', () => {
 		const tasks = await nextWork(spy, U1, signer, 5, NOW);
 		expect(tasks).toHaveLength(5);
 		expect(tasks.every((t) => t.kind === 'enrich')).toBe(true);
-		expect(stmts).toHaveLength(2);
+		expect(stmts.some((q) => q.includes('DISTINCT'))).toBe(false);
+		// the first call also records that no want is due; after that a round is P1, P2 and the marker: three statements
+		stmts.length = 0;
+		await nextWork(spy, U1, signer, 5, NOW);
+		expect(stmts).toHaveLength(3);
 		expect(stmts.some((q) => q.includes('DISTINCT'))).toBe(false);
 	});
 	it('five releases whose answers are bad do not block the queue: after the backoff the next call returns other work', async () => {
@@ -304,5 +308,145 @@ describe('applyWork', () => {
 		const c = counted();
 		await applyWork(c.db, U1, [result('price', 1, ok(1)), result('price', 2, ok(2))], NOW);
 		expect(c.tally).toEqual({ batches: 1, singles: 0 });
+	});
+});
+
+/** The test database, summing `meta.rows_read` of everything it runs (what D1 bills). */
+function measured() {
+	const reads = { n: 0 };
+	const add = (r: { meta?: unknown }) => void (reads.n += (r.meta as { rows_read?: number } | undefined)?.rows_read ?? 0);
+	const wrap = (stmt: D1PreparedStatement): D1PreparedStatement =>
+		new Proxy(stmt, {
+			get(st, sp) {
+				const m = Reflect.get(st, sp, st);
+				if (sp === 'bind') return (...x: unknown[]) => wrap(m.apply(st, x));
+				if (sp === 'run' || sp === 'all') return async (...x: unknown[]) => { const r = await m.apply(st, x); add(r); return r; };
+				if (sp === 'first') return async (...x: unknown[]) => { const r = await st.all(); add(r); return (r.results[0] as unknown) ?? null; };
+				return typeof m === 'function' ? m.bind(st) : m;
+			}
+		});
+	const proxy = new Proxy(db, {
+		get(t, p) {
+			const v = Reflect.get(t, p, t);
+			if (p === 'batch')
+				return async (stmts: D1PreparedStatement[]) => {
+					const out = await t.batch(stmts);
+					out.forEach(add);
+					return out;
+				};
+			if (p === 'prepare') return (sql: string) => wrap((v as (s: string) => D1PreparedStatement).call(t, sql));
+			return typeof v === 'function' ? v.bind(t) : v;
+		}
+	});
+	return { db: proxy as D1Database, reads };
+}
+
+async function seedBacklog(releases: number, wants: number, wantPrice: string | null) {
+	const ins: D1PreparedStatement[] = [];
+	const flush = async () => void (ins.length && (await db.batch(ins.splice(0))));
+	const rel = (id: number, enrichedAt: string | null) =>
+		db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text, enriched_at) VALUES (1, ?, 't', 'a', 'LP', 'LP', '[]', '[]', 'x', ?)").bind(id, enrichedAt);
+	for (let id = 1; id <= releases; id++) {
+		ins.push(rel(id, null), db.prepare('INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (1, ?, ?, 1, ?)').bind(id, id, iso(-HOUR)));
+		if (ins.length >= 100) await flush();
+	}
+	for (let i = 1; i <= wants; i++) {
+		const id = 100_000 + i;
+		ins.push(rel(id, iso(-HOUR)), db.prepare('INSERT INTO wants (user_id, release_id, date_added) VALUES (1, ?, ?)').bind(id, iso(-HOUR)));
+		if (wantPrice) ins.push(db.prepare('INSERT INTO release_prices (user_id, release_id, lowest_price, num_for_sale, checked_at) VALUES (1, ?, 1, 1, ?)').bind(id, wantPrice));
+		if (ins.length >= 100) await flush();
+	}
+	await flush();
+}
+
+/** The work loop as the browser runs it: ask, answer every task with a good release, repeat. Returns rows read per round. */
+async function rounds(n: number, at: Date = NOW, answer = true): Promise<{ reads: number[]; kinds: string[][] }> {
+	const reads: number[] = [];
+	const kinds: string[][] = [];
+	for (let i = 0; i < n; i++) {
+		const m = measured();
+		const out = await nextWorkFull(m.db, U1, signer, 5, at);
+		reads.push(m.reads.n);
+		kinds.push(out.tasks.map((t) => `${t.kind}:${t.releaseId}`));
+		if (answer && out.tasks.length) await applyWork(db, U1, out.tasks.map((t) => result(t.kind, t.releaseId, ok(t.releaseId))), at);
+	}
+	return { reads, kinds };
+}
+
+describe('nextWork on a large backlog (rows read)', () => {
+	// D1 bills rows read; the account has 5 M a day. A round must not re-read the backlog it already walked.
+	// Bounds, with 100 wants: a round reads at most 350 rows (about 3 per due want plus the 5 tasks); a round that has to
+	// look at the wants and finds none due (it also records when to look again, once) reads at most 500.
+	const ROUND_BOUND = 350;
+	const FIRST_BOUND = 500;
+	it('P1 plan: the user enriched index, no temp b-tree sort', async () => {
+		const { P1_SQL } = await import('../../src/lib/server/work');
+		const plan = await db.prepare(`EXPLAIN QUERY PLAN ${P1_SQL}`).bind(1, iso(0), 5).all<{ detail: string }>();
+		const text = plan.results.map((r) => r.detail).join('\n');
+		expect(text).toContain('idx_releases_user_enriched');
+		expect(text).not.toMatch(/TEMP B-TREE/);
+	});
+	it('2,000 unenriched releases and 100 fresh wants: the first round reads at most 500 rows, every later one a handful', async () => {
+		await seedBacklog(2000, 100, iso(-HOUR));
+		const { reads } = await rounds(30);
+		console.log('rows read per round (backlog, fresh wants):', reads.join(','));
+		expect(reads[0]).toBeLessThanOrEqual(FIRST_BOUND);
+		expect(Math.max(...reads.slice(1))).toBeLessThanOrEqual(50);
+		// the wants are not looked at again until the earliest one is due again
+		await db.prepare('UPDATE users SET work_p2_after = NULL').run();
+		await db.prepare('UPDATE release_prices SET checked_at = ?').bind(iso(-6 * HOUR)).run();
+		const m = measured();
+		const out = await nextWorkFull(m.db, U1, signer, 5, NOW);
+		expect(out.tasks.some((t) => t.releaseId > 100_000)).toBe(true);
+	});
+	it('2,000 unenriched releases and 100 due wants: reads stay bounded and the wants are still served during the backlog', async () => {
+		await seedBacklog(2000, 100, iso(-6 * HOUR));
+		const { reads, kinds } = await rounds(30);
+		console.log('rows read per round (backlog, due wants):', reads.join(','));
+		expect(Math.max(...reads)).toBeLessThanOrEqual(ROUND_BOUND);
+		const wantsServed = kinds.flat().filter((k) => k.startsWith('price:1000')).length;
+		expect(wantsServed).toBeGreaterThanOrEqual(25); // one slot per round
+	});
+	it('2,000 enriched, never priced: the P3 scan resumes after the last handed-out id', async () => {
+		await seedBacklog(0, 0, null);
+		const ins: D1PreparedStatement[] = [];
+		for (let id = 1; id <= 2000; id++) {
+			ins.push(
+				db.prepare("INSERT INTO releases (user_id, id, title, artist, format, format_text, genres, styles, search_text, enriched_at) VALUES (1, ?, 't', 'a', 'LP', 'LP', '[]', '[]', 'x', ?)").bind(id, iso(-HOUR)),
+				db.prepare('INSERT INTO collection_items (user_id, instance_id, release_id, folder_id, date_added) VALUES (1, ?, ?, 1, ?)').bind(id, id, iso(-HOUR))
+			);
+			if (ins.length >= 100) await db.batch(ins.splice(0));
+		}
+		const { reads, kinds } = await rounds(300);
+		console.log('rows read per round (P3), first/mid/last:', reads[0], reads[150], reads[299]);
+		expect(kinds[0]).toEqual(['price:1', 'price:2', 'price:3', 'price:4', 'price:5']);
+		expect(kinds[1][0]).toBe('price:6');
+		expect(Math.max(...reads)).toBeLessThanOrEqual(ROUND_BOUND);
+	});
+});
+
+describe('nextWork cursors', () => {
+	it('P3 wraps to the start once the end is reached, so releases whose answer never came are offered again', async () => {
+		for (let id = 1; id <= 8; id++) await own(1, id);
+		const first = await nextWork(db, U1, signer, 5, NOW);
+		expect(first.map((t) => t.releaseId)).toEqual([1, 2, 3, 4, 5]);
+		await applyWork(db, U1, first.filter((t) => t.releaseId !== 2).map((t) => result(t.kind, t.releaseId, ok(t.releaseId))), NOW); // 2 never answered
+		const second = await nextWork(db, U1, signer, 5, NOW);
+		expect(second.map((t) => t.releaseId)).toEqual([6, 7, 8]);
+		await applyWork(db, U1, second.map((t) => result(t.kind, t.releaseId, ok(t.releaseId))), NOW);
+		expect((await nextWork(db, U1, signer, 5, NOW)).map((t) => t.releaseId)).toEqual([2]); // the cursor wrapped
+	});
+	it('a finished sync and a currency change clear the cursors', async () => {
+		const { clearUserPrices } = await import('../../src/lib/server/db/sync');
+		await db.prepare("UPDATE users SET work_p3_after = 77, work_p2_after = '2099-01-01T00:00:00.000Z', work_scan_after = '2099-01-01T00:00:00.000Z' WHERE id = 1").run();
+		await db.batch(clearUserPrices(db, 1));
+		expect(await db.prepare('SELECT work_p3_after AS a, work_p2_after AS b, work_scan_after AS c FROM users WHERE id = 1').first()).toEqual({ a: 0, b: null, c: null });
+	});
+	it('a due want is not hidden by the marker once it is cleared (new wants arrive with a sync)', async () => {
+		expect(await nextWork(db, U1, signer, 5, NOW)).toEqual([]); // no wants: marker set
+		await want(1, 9);
+		expect(await nextWork(db, U1, signer, 5, NOW)).toEqual([]);
+		await db.prepare('UPDATE users SET work_p2_after = NULL WHERE id = 1').run();
+		expect((await nextWork(db, U1, signer, 5, NOW)).map((t) => t.releaseId)).toEqual([9]);
 	});
 });

@@ -7,7 +7,7 @@ import { resolve } from '$app/paths';
 import { basePath, href } from '#lib/i18n.js';
 import { fetchDiscogs } from '#lib/discogs-fetch.js';
 import { isReconnectAnswer } from '#lib/reconnect.js';
-import { LOCK_KEY, LOCK_STALE_MS } from '#lib/sync-core.js';
+import { LOCK_KEY, LOCK_STALE_MS, syncLockReleased } from '#lib/sync-core.js';
 import { syncState, tabId } from '#lib/sync-driver.svelte.js';
 import { createWorker, type WorkerResult, type WorkerTask } from '#lib/work-core.js';
 import { deLocalizeHref } from '#lib/paraglide/runtime.js';
@@ -121,6 +121,11 @@ export function startWork(): () => void {
 	const heartbeat = setInterval(canRun, HEARTBEAT_MS);
 	document.addEventListener('visibilitychange', wake);
 	window.addEventListener('online', wake);
+	// A sync that ended in another tab or window (the worker may be sleeping up to an hour) brought new releases: look again.
+	const onStorage = (e: StorageEvent) => {
+		if (syncLockReleased(e)) worker.wake();
+	};
+	window.addEventListener('storage', onStorage);
 	// A finished sync may have brought new releases while the worker was idling: look again at once.
 	const stopWatching = $effect.root(() => {
 		$effect(() => {
@@ -133,6 +138,7 @@ export function startWork(): () => void {
 		clearInterval(heartbeat);
 		document.removeEventListener('visibilitychange', wake);
 		window.removeEventListener('online', wake);
+		window.removeEventListener('storage', onStorage);
 		worker.stop();
 		clearTimeout(reloadTimer);
 		reloadTimer = undefined;

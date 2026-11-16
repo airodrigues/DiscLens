@@ -108,6 +108,24 @@ export async function issueDeviceCode(
 	throw new Error('could not allocate a device code');
 }
 
+/**
+ * The key the per-address failure limit counts under. An IPv6 address is reduced to its /64 prefix (one subscriber gets
+ * a whole /64, so counting full addresses would let a single machine rotate through them); IPv4 and anything that does
+ * not parse stay as they are.
+ */
+export function ipKey(ip: string): string {
+	if (!ip.includes(':')) return ip;
+	const addr = ip.split('%')[0].toLowerCase();
+	const [head, tail, extra] = addr.split('::');
+	if (extra !== undefined) return ip;
+	const groups = (part: string | undefined) => (part ? part.split(':') : []);
+	const h = groups(head);
+	const t = groups(tail);
+	const full = tail === undefined ? h : [...h, ...Array<string>(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+	if (full.length < 4 || !full.slice(0, 4).every((g) => /^[0-9a-f]{1,4}$/.test(g))) return ip;
+	return full.slice(0, 4).map((g) => g.padStart(4, '0')).join(':') + '::/64';
+}
+
 /** The user id the code belongs to (the code is consumed), or why it did not work. */
 export async function redeemDeviceCode(
 	db: D1Database,
@@ -118,7 +136,7 @@ export async function redeemDeviceCode(
 	// Failures are counted per 10-minute window (the ISO string up to the tens-of-minutes digit): once for everybody,
 	// and once per address under the key `<window>|<hash of the address>` (older than a day, both are pruned by the same rule).
 	const window = now.toISOString().slice(0, 15);
-	const ipWindow = `${window}|${(await sha256(ip)).slice(0, 16)}`;
+	const ipWindow = `${window}|${(await sha256(ipKey(ip))).slice(0, 16)}`;
 	const spent = await db
 		.prepare('SELECT window, count FROM device_code_failures WHERE window IN (?, ?)')
 		.bind(window, ipWindow)

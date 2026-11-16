@@ -155,7 +155,9 @@ test('a 401 from Discogs keeps the user signed in, shows the reconnect line, and
 	await page.route('**/__mock/discogs/database/search*', (route) => route.fulfill({ status: 401, body: '{}' }));
 	await page.goto('/disclens/dig');
 	await page.getByTestId('dig-input').fill('golden orchestra');
-	await expect(page.getByTestId('reconnect-line')).toBeVisible();
+	await expect(page.getByTestId('dig-reconnect')).toBeVisible();
+	// The Garimpo has its own notice: the shell's top line stays out of its way.
+	await expect(page.getByTestId('reconnect-line')).toHaveCount(0);
 	await expect(page).toHaveURL(/\/disclens\/dig/);
 	await page.unroute('**/__mock/discogs/database/search*');
 	await page.goto('/disclens/dashboard');

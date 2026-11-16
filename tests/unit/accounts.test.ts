@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { findOrCreateAccount, issueDeviceCode, redeemDeviceCode, tokenHash } from '../../src/lib/server/db/accounts';
+import { findOrCreateAccount, ipKey, issueDeviceCode, redeemDeviceCode, tokenHash } from '../../src/lib/server/db/accounts';
 import { decrypt } from '../../src/lib/server/crypto';
 import { migrate, TEST_KEY_B64 } from './helpers';
 
@@ -155,3 +155,18 @@ describe('device codes', () => {
 	});
 });
 
+
+describe('per-address failure key', () => {
+	it('reduces IPv6 to the /64 prefix and leaves IPv4 alone', () => {
+		expect(ipKey('10.0.0.7')).toBe('10.0.0.7');
+		expect(ipKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe(ipKey('2001:DB8:1:2::1'));
+		expect(ipKey('2001:db8:1:2::1')).not.toBe(ipKey('2001:db8:1:3::1'));
+		expect(ipKey('2001:db8::1')).toBe('2001:0db8:0000:0000::/64');
+	});
+	it('two addresses of one /64 share the failure limit', async () => {
+		const now = new Date('2031-02-03T10:00:00Z');
+		for (let i = 0; i < 10; i++) expect(await redeemDeviceCode(db, '000000', now, `2001:db8:5:6::${i + 1}`)).toBe('invalid');
+		expect(await redeemDeviceCode(db, '000000', now, '2001:db8:5:6:ffff:eeee:dddd:cccc')).toBe('rate_limited');
+		expect(await redeemDeviceCode(db, '000000', now, '2001:db8:5:7::1')).toBe('invalid'); // another /64
+	});
+});

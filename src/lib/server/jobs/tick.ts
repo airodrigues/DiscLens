@@ -45,8 +45,12 @@ export async function runTick(env: TickEnv, now: Date): Promise<TickResult> {
 					   AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = users.id)`
 				)
 				.bind(before(ORPHAN_ACCOUNT_DAYS)),
+			// A first sync that is still moving (a step within the same window) is not abandoned, however slowly it goes.
 			db
-				.prepare('DELETE FROM users WHERE token_enc IS NOT NULL AND last_sync_at IS NULL AND created_at < ?')
+				.prepare(
+					`DELETE FROM users WHERE token_enc IS NOT NULL AND last_sync_at IS NULL AND created_at < ?1
+					   AND NOT EXISTS (SELECT 1 FROM sync_state WHERE user_id = users.id AND updated_at > ?1)`
+				)
 				.bind(before(NEVER_SYNCED_DAYS))
 		]);
 		return { ok: true };

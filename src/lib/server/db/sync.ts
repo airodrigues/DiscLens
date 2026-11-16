@@ -375,7 +375,7 @@ export async function commitValue(
 				   maximum = excluded.maximum, fetched_at = excluded.fetched_at`
 			)
 			.bind(userId, v.minimum, v.median, v.maximum, now, userId, lock),
-		db.prepare(`UPDATE users SET last_sync_at = ?, work_scan_after = NULL WHERE id = ? AND ${HOLDS_LOCK}`).bind(now, userId, userId, lock),
+		db.prepare(`UPDATE users SET last_sync_at = ?, work_scan_after = NULL, work_p2_after = NULL, work_p3_after = 0 WHERE id = ? AND ${HOLDS_LOCK}`).bind(now, userId, userId, lock),
 		// Only a sync that reaches 'done' (the whole collection was read) touches the badge.
 		badgeUpdateStatement(db, userId, { sql: HOLDS_LOCK, binds: [userId, lock] }),
 		advance(db, userId, { phase: 'done', page: 1, pages: null }, now, lock)
@@ -390,7 +390,7 @@ export function clearUserPrices(db: D1Database, userId: number): D1PreparedState
 	return [
 		...['release_prices', 'price_snapshots', 'fetch_backoff'].map((table) => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId)),
 		// the worker's "nothing to price" memory is void now
-		db.prepare('UPDATE users SET work_scan_after = NULL WHERE id = ?').bind(userId)
+		db.prepare('UPDATE users SET work_scan_after = NULL, work_p2_after = NULL, work_p3_after = 0 WHERE id = ?').bind(userId)
 	];
 }
 

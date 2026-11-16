@@ -164,6 +164,37 @@ describe('POST /api/search/match', () => {
 	});
 });
 
+describe('a Discogs 200 proves the token works', () => {
+	const flag = () => db.prepare("UPDATE users SET reconnect_needed_at = '2026-11-15T00:00:00Z' WHERE id = 5001").run();
+	it('a search match with status 200 clears the reconnect flag', async () => {
+		await flag();
+		const answer = await discogsAnswer('/database/search', { type: 'release', per_page: 20, q: 'Golden Orchestra' });
+		const res = await postMatch(withToken, 'search', '', { status: 200, body: answer.body });
+		expect(res.status).toBe(200);
+		expect(await needsReconnect(db, 5001)).toBe(false);
+	});
+	it('a release match with status 200 clears it, and a 401 sets it again', async () => {
+		await flag();
+		const rel = await discogsAnswer('/releases/1002');
+		expect((await postMatch(withToken, 'release', '1002', { release: rel.body, versions: null, currency: 'USD' })).status).toBe(200);
+		expect(await needsReconnect(db, 5001)).toBe(false);
+		expect((await postMatch(withToken, 'release', '1002', { status: 401 })).status).toBe(403);
+		expect(await needsReconnect(db, 5001)).toBe(true);
+		await db.prepare('UPDATE users SET reconnect_needed_at = NULL WHERE id = 5001').run();
+	});
+	it('an unflagged account is not written to, and the shell stops showing the notice once cleared', async () => {
+		const { getShell } = await import('../../src/lib/server/db/library');
+		await flag();
+		expect((await getShell(db, 5001)).reconnectNeeded).toBe(true);
+		const answer = await discogsAnswer('/database/search', { type: 'release', per_page: 20, q: 'Golden Orchestra' });
+		await postMatch(withToken, 'search', '', { status: 200, body: answer.body });
+		expect((await getShell(db, 5001)).reconnectNeeded).toBe(false);
+		const c = countingDb(db);
+		await matchSearch(c.db, 5001, answer.body);
+		expect(c.stats.trips).toBe(1);
+	});
+});
+
 describe('error mapping', () => {
 	it('429 -> 503 rate_limited and a failed Discogs call -> 503 discogs_unavailable', async () => {
 		const limited = await digErrorResponse(new DiscogsError(429, 'x'), db, 5001, 'search');

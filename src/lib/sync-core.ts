@@ -61,6 +61,8 @@ const BUSY_WAIT_MS = 1000;
 const BUSY_TRIES = 25;
 export const LOCK_KEY = 'dl_sync_lock';
 export const LOCK_STALE_MS = 120_000;
+/** True for a `storage` event (from ANOTHER tab) that says a sync there let go of its lock: the sync ended or was cleared. */
+export const syncLockReleased = (e: { key: string | null; newValue: string | null }): boolean => (e.key === LOCK_KEY || e.key === null) && e.newValue === null;
 const LOCK_WAIT_MS = 2000;
 
 export function createSyncRunner(state: SyncState, deps: SyncDeps) {

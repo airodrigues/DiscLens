@@ -19,7 +19,7 @@ const session = (id: string, userId: number, expiresInDays: number) =>
 	db.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').bind(id, userId, ago(-expiresInDays)).run();
 
 beforeAll(() => migrate(db));
-beforeEach(() => db.batch(['users', 'sessions', 'device_codes', 'device_code_failures', 'releases', 'price_snapshots', 'fetch_backoff'].map((t) => db.prepare(`DELETE FROM ${t}`))));
+beforeEach(() => db.batch(['users', 'sessions', 'device_codes', 'device_code_failures', 'releases', 'price_snapshots', 'fetch_backoff', 'sync_state'].map((t) => db.prepare(`DELETE FROM ${t}`))));
 
 describe('runTick (cleanup only)', () => {
 	it('never calls Discogs: the module imports no client and does no fetch', async () => {
@@ -90,6 +90,16 @@ describe('runTick (cleanup only)', () => {
 		await runTick({ DB: db }, NOW);
 		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([2, 3, 4]);
 		expect(await count('sessions')).toBe(2);
+	});
+	it('keeps a never-synced account whose first sync is still moving (a sync_state touched within two days)', async () => {
+		await addUser(1, { created: 5, lastSync: null }); // first sync in progress: a step ran yesterday
+		await session('s1', 1, 300);
+		await db.prepare("INSERT INTO sync_state (user_id, phase, page, pages, updated_at) VALUES (1, 'collection', 3, 40, ?)").bind(ago(1)).run();
+		await addUser(2, { created: 5, lastSync: null }); // stalled: the last step was three days ago
+		await session('s2', 2, 300);
+		await db.prepare("INSERT INTO sync_state (user_id, phase, page, pages, updated_at) VALUES (2, 'collection', 3, 40, ?)").bind(ago(3)).run();
+		await runTick({ DB: db }, NOW);
+		expect((await db.prepare('SELECT id FROM users ORDER BY id').all()).results.map((r) => r.id)).toEqual([1]);
 	});
 	it('is idempotent and never throws on an empty database', async () => {
 		await expect(runTick({ DB: db }, NOW)).resolves.toBeDefined();

@@ -1,6 +1,6 @@
 // Background work for one user (pressing countries and marketplace prices). The Worker never calls Discogs: nextWork
 // picks what is due and signs one /releases/{id} URL per task; the browser fetches them; applyWork validates what comes
-// back and stores it. Every query is scoped to the user and each function makes at most one db.batch().
+// back and stores it. Every query is scoped to the user. applyWork makes one db.batch(); nextWork a few (see its comment).
 import { FRESH_MS } from '../freshness';
 import type { User } from '../types';
 import type { DiscogsQuery } from './discogs/sign';
@@ -36,54 +36,42 @@ const backedOff = (release: string) =>
 	`EXISTS (SELECT 1 FROM fetch_backoff b WHERE b.user_id = ?1 AND b.release_id = ${release} AND b.retry_after > ?2)`;
 
 /**
- * The next releases to fetch, in priority order: 1 releases without `enriched_at` (their pressing country), 2 wants
- * whose price is missing or older than WANT_DUE_MS, 3 collection releases never priced, 4 collection prices older than
- * STALE_PRICE_DAYS. Pairs in backoff are left out. `?1` user, `?2` now, `?3` limit, `?4` want cutoff, `?5` stale cutoff.
- * Every query starts from the user's own rows (primary keys / the user's enriched index).
+ * P1: releases without `enriched_at` (their pressing country). No ORDER BY: with the user's enriched index the scan walks
+ * the NULL entries in id order and stops after the first matches (an ORDER BY made SQLite sort every unenriched row, so
+ * a 10,000-item first sync read the whole backlog on each of its ~2,000 rounds). `?1` user, `?2` now, `?3` limit.
  */
-function selects(db: D1Database, userId: number, now: Date, limit: number): { first: D1PreparedStatement[]; rest: () => D1PreparedStatement[] } {
-	const at = now.toISOString();
-	const wantBefore = new Date(now.getTime() - WANT_DUE_MS).toISOString();
-	const staleBefore = new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString();
-	const bind = (sql: string, ...extra: unknown[]) => db.prepare(sql).bind(userId, at, limit, ...extra);
-	const queries = [
-		() =>
-			bind(
-			`SELECT r.id AS release_id FROM releases r INDEXED BY idx_releases_user_enriched
-			 WHERE r.user_id = ?1 AND r.enriched_at IS NULL AND NOT ${backedOff('r.id')}
-			   AND (EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND c.release_id = r.id)
-			     OR EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = r.id))
-			 ORDER BY r.id LIMIT ?3`
-		),
-		() =>
-			bind(
-			`SELECT w.release_id AS release_id FROM wants w
-			 LEFT JOIN release_prices rp ON rp.user_id = w.user_id AND rp.release_id = w.release_id
-			 WHERE w.user_id = ?1 AND (rp.checked_at IS NULL OR rp.checked_at < ?4) AND NOT ${backedOff('w.release_id')}
-			 ORDER BY rp.checked_at IS NOT NULL, rp.checked_at, w.release_id LIMIT ?3`,
-			wantBefore
-		),
-		() =>
-			bind(
-			`SELECT DISTINCT ci.release_id AS release_id FROM collection_items ci
-			 WHERE ci.user_id = ?1
-			   AND NOT EXISTS (SELECT 1 FROM release_prices rp WHERE rp.user_id = ci.user_id AND rp.release_id = ci.release_id)
-			   AND NOT ${backedOff('ci.release_id')}
-			 ORDER BY ci.release_id LIMIT ?3`
-		),
-		() =>
-			bind(
-			`SELECT DISTINCT ci.release_id AS release_id, rp.checked_at AS checked_at FROM collection_items ci
-			 JOIN release_prices rp ON rp.user_id = ci.user_id AND rp.release_id = ci.release_id
-			 WHERE ci.user_id = ?1 AND rp.checked_at < ?4 AND NOT ${backedOff('ci.release_id')}
-			 ORDER BY rp.checked_at, ci.release_id LIMIT ?3`,
-			staleBefore
-		)
-	];
-	// P1 and P2 are cheap (index-driven by the user's own rows). P3 and P4 walk the whole collection: they only run when
-	// P1 and P2 together did not fill the batch.
-	return { first: queries.slice(0, 2).map((q) => q()), rest: () => queries.slice(2).map((q) => q()) };
-}
+export const P1_SQL = `SELECT r.id AS release_id FROM releases r INDEXED BY idx_releases_user_enriched
+	 WHERE r.user_id = ?1 AND r.enriched_at IS NULL AND NOT ${backedOff('r.id')}
+	   AND (EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND c.release_id = r.id)
+	     OR EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = r.id))
+	 LIMIT ?3`;
+
+/**
+ * P2: wants whose price is missing or older than the cutoff `?4`. Skipped (constant false, no scan) while
+ * `users.work_p2_after` is in the future: nextWork sets it when no want is due, to the earliest instant one can be.
+ */
+const P2_SQL = `SELECT w.release_id AS release_id FROM users u
+	 JOIN wants w ON w.user_id = u.id
+	 LEFT JOIN release_prices rp ON rp.user_id = w.user_id AND rp.release_id = w.release_id
+	 WHERE u.id = ?1 AND COALESCE(u.work_p2_after, '') <= ?2
+	   AND (rp.checked_at IS NULL OR rp.checked_at < ?4) AND NOT ${backedOff('w.release_id')}
+	 ORDER BY rp.checked_at IS NOT NULL, rp.checked_at, w.release_id LIMIT ?3`;
+
+/**
+ * P3: collection releases never priced, resuming after the cursor `?4` (`users.work_p3_after`, the last id handed out) in
+ * the order of the user's collection-by-release index, so a round never re-reads the part already walked.
+ */
+const P3_SQL = `SELECT DISTINCT ci.release_id AS release_id FROM collection_items ci
+	 WHERE ci.user_id = ?1 AND ci.release_id > ?4
+	   AND NOT EXISTS (SELECT 1 FROM release_prices rp WHERE rp.user_id = ci.user_id AND rp.release_id = ci.release_id)
+	   AND NOT ${backedOff('ci.release_id')}
+	 ORDER BY ci.release_id LIMIT ?3`;
+
+/** P4: collection prices older than the stale cutoff `?4`, oldest first. */
+const P4_SQL = `SELECT DISTINCT ci.release_id AS release_id, rp.checked_at AS checked_at FROM collection_items ci
+	 JOIN release_prices rp ON rp.user_id = ci.user_id AND rp.release_id = ci.release_id
+	 WHERE ci.user_id = ?1 AND rp.checked_at < ?4 AND NOT ${backedOff('ci.release_id')}
+	 ORDER BY rp.checked_at, ci.release_id LIMIT ?3`;
 
 /** The longest the browser is told to sleep when nothing is due: a finished sync or a newly opened tab wakes it earlier. */
 export const MAX_IDLE_MS = HOUR_MS;
@@ -96,10 +84,14 @@ export interface NextWork {
 
 /**
  * Up to `limit` due tasks (none when nothing is due), each with a signed `/releases/{id}` URL in the user's currency, and
- * the instant the browser should ask again. P1/P2 are cheap (the user's unenriched index and wantlist). The P3/P4 scans
- * walk the whole collection, so they run only when P1/P2 left room AND the last scan that found nothing is over
- * (`users.work_scan_after`, set to at most an hour ahead and cleared by a sync); an idle user therefore costs two small
- * batches per poll instead of a full-collection scan.
+ * the instant the browser should ask again. Priorities: P1 enrich, P2 want prices, P3 never priced, P4 stale prices.
+ * Reads are bounded so a long backlog (10,000 releases = ~2,000 rounds) never re-walks what it already handed out:
+ * - P1 has no sort (see P1_SQL); P2 is skipped while `work_p2_after` says no want is due, and takes one slot even when P1
+ *   alone could fill the batch, so wants stay fresh during a long first enrichment;
+ * - P3 resumes after `work_p3_after` and wraps to the start once (to pick up releases whose answer never came);
+ * - P3/P4 run only when P1/P2 left room AND the last full scan that found nothing is over (`work_scan_after`, at most an
+ *   hour ahead). A finished sync or a currency change clears `work_scan_after`, `work_p2_after` and `work_p3_after`.
+ * Up to three batches (P1+P2; markers and next-due times; P3+P4), plus single writes for a cursor or marker.
  */
 export async function nextWork(
 	db: D1Database,
@@ -108,20 +100,41 @@ export async function nextWork(
 	limit = MAX_RESULTS,
 	now: Date = new Date()
 ): Promise<NextWork> {
-	const kinds: WorkKind[] = ['enrich', 'price', 'price', 'price'];
-	const { first, rest } = selects(db, user.id, now, limit);
-	const picked = new Map<number, WorkKind>();
-	const take = (sets: Array<{ results: Array<{ release_id: number }> }>, offset: number) =>
-		sets.forEach((set, i) => {
-			for (const row of set.results) if (picked.size < limit && !picked.has(row.release_id)) picked.set(row.release_id, kinds[offset + i]);
-		});
 	const at = now.toISOString();
 	const wantBefore = new Date(now.getTime() - WANT_DUE_MS).toISOString();
+	const staleBefore = new Date(now.getTime() - STALE_PRICE_DAYS * DAY_MS).toISOString();
+	const q = (sql: string, ...extra: unknown[]) => db.prepare(sql).bind(user.id, at, limit, ...extra);
+	const picked = new Map<number, WorkKind>();
+	const take = (rows: Array<{ release_id: number }>, kind: WorkKind, max = limit): number | undefined => {
+		let last: number | undefined;
+		for (const row of rows)
+			if (picked.size < max && !picked.has(row.release_id)) {
+				picked.set(row.release_id, kind);
+				last = row.release_id;
+			}
+		return last;
+	};
 	let nextMs = now.getTime() + MAX_IDLE_MS;
-	take(await db.batch<{ release_id: number }>(first), 0);
-	if (picked.size < limit) {
-		const [scan, want, back] = await db.batch<{ v: string | null }>([
-			db.prepare('SELECT work_scan_after AS v FROM users WHERE id = ?').bind(user.id),
+	const [p1, p2, gate] = await db.batch<{ release_id: number; v?: string | null }>([
+		q(P1_SQL),
+		q(P2_SQL, wantBefore),
+		db.prepare('SELECT work_p2_after AS v FROM users WHERE id = ?').bind(user.id)
+	]);
+	// One slot for a want that is due and that P1 would not hand out anyway, then P1, then the rest of P2.
+	const p1Ids = new Set(p1.results.map((r) => r.release_id));
+	const wantSlot = p2.results.find((r) => !p1Ids.has(r.release_id));
+	if (wantSlot && p1.results.length >= limit) {
+		take(p1.results, 'enrich', limit - 1);
+		take([wantSlot], 'price');
+	}
+	take(p1.results, 'enrich');
+	take(p2.results, 'price');
+	const gateAfter = gate.results[0]?.v;
+	const wantGated = !!gateAfter && gateAfter > at;
+	const wantIdle = !wantGated && p2.results.length === 0;
+	if (picked.size < limit || wantIdle) {
+		const [scan, want, back] = await db.batch<{ v: string | null; c?: number }>([
+			db.prepare('SELECT work_scan_after AS v, work_p3_after AS c FROM users WHERE id = ?').bind(user.id),
 			db
 				.prepare(
 					`SELECT MIN(rp.checked_at) AS v FROM wants w CROSS JOIN release_prices rp ON rp.user_id = w.user_id AND rp.release_id = w.release_id
@@ -131,16 +144,32 @@ export async function nextWork(
 			db.prepare('SELECT MIN(retry_after) AS v FROM fetch_backoff WHERE user_id = ?1 AND retry_after > ?2').bind(user.id, at)
 		]);
 		const wantAt = want.results[0]?.v;
-		if (wantAt) nextMs = Math.min(nextMs, new Date(wantAt).getTime() + WANT_DUE_MS);
+		const wantDueMs = wantAt ? new Date(wantAt).getTime() + WANT_DUE_MS : null;
+		if (wantDueMs !== null) nextMs = Math.min(nextMs, wantDueMs);
 		const backAt = back.results[0]?.v;
 		if (backAt) nextMs = Math.min(nextMs, new Date(backAt).getTime());
+		if (wantIdle) {
+			// No want is due: do not look again before the earliest one can be (or a backoff ends), at most an hour.
+			const resume = Math.min(wantDueMs ?? Infinity, backAt ? new Date(backAt).getTime() : Infinity, now.getTime() + MAX_IDLE_MS);
+			await db.prepare('UPDATE users SET work_p2_after = ? WHERE id = ?').bind(new Date(resume).toISOString(), user.id).run();
+		}
 		const scanAfter = scan.results[0]?.v;
-		if (!scanAfter || scanAfter <= at) {
-			take(await db.batch<{ release_id: number }>(rest()), 2);
-			// Nothing in the whole collection is due: do not scan again before the earliest backoff end (at most an hour).
-			if (picked.size === 0) {
+		if (picked.size < limit && (!scanAfter || scanAfter <= at)) {
+			const cursor = scan.results[0]?.c ?? 0;
+			const [p3, p4] = await db.batch<{ release_id: number }>([q(P3_SQL, cursor), q(P4_SQL, staleBefore)]);
+			let p3Rows = p3.results;
+			if (p3Rows.length === 0 && cursor > 0) {
+				// The scan reached the end: start over once, so a release whose answer never came is offered again.
+				p3Rows = (await q(P3_SQL, 0).all<{ release_id: number }>()).results;
+			}
+			const lastP3 = take(p3Rows, 'price');
+			take(p4.results, 'price');
+			if (lastP3 !== undefined) {
+				await db.prepare('UPDATE users SET work_p3_after = ? WHERE id = ?').bind(lastP3, user.id).run();
+			} else if (picked.size === 0) {
+				// Nothing in the whole collection is due: do not scan again before the earliest backoff end (at most an hour).
 				const resume = backAt ? Math.min(new Date(backAt).getTime(), now.getTime() + MAX_IDLE_MS) : now.getTime() + MAX_IDLE_MS;
-				await db.prepare('UPDATE users SET work_scan_after = ? WHERE id = ?').bind(new Date(resume).toISOString(), user.id).run();
+				await db.prepare('UPDATE users SET work_scan_after = ?, work_p3_after = 0 WHERE id = ?').bind(new Date(resume).toISOString(), user.id).run();
 			}
 		}
 	}

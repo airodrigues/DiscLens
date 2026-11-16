@@ -114,13 +114,17 @@ export async function getMatchEntries(
 	if (releases.length === 0) return [];
 	const ids = [...new Set(releases.map((r) => r.id))];
 	const masters = [...new Set(releases.flatMap((r) => (r.masterId === null ? [] : [r.masterId])))];
-	const { results } = await db
-		.prepare(
-			`${ENTRY} WHERE r.user_id = ?1 AND (r.id IN (SELECT value FROM json_each(?2)) OR r.master_id IN (SELECT value FROM json_each(?3))) AND ${HELD}`
-		)
-		.bind(userId, JSON.stringify(ids), JSON.stringify(masters))
-		.all<LibraryRow>();
-	return results.map(toEntry);
+	// Only callers that hold a Discogs 200 (the browser's signed call just worked, so the token is alive) get here: the same
+	// round trip clears a reconnect flag that an inferred 401 may have set wrongly. A no-op (no write) when not flagged.
+	const [entries] = await db.batch<LibraryRow>([
+		db
+			.prepare(
+				`${ENTRY} WHERE r.user_id = ?1 AND (r.id IN (SELECT value FROM json_each(?2)) OR r.master_id IN (SELECT value FROM json_each(?3))) AND ${HELD}`
+			)
+			.bind(userId, JSON.stringify(ids), JSON.stringify(masters)),
+		db.prepare('UPDATE users SET reconnect_needed_at = NULL WHERE id = ? AND reconnect_needed_at IS NOT NULL').bind(userId)
+	]);
+	return entries.results.map(toEntry);
 }
 
 const withStatus = (r: ReleaseSummary, library: LibraryEntry[]): ReleaseWithStatus => ({

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSyncRunner, LOCK_KEY, newSyncState } from '../../src/lib/sync-core';
+import { createSyncRunner, LOCK_KEY, newSyncState, syncLockReleased } from '../../src/lib/sync-core';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const DONE = { phase: 'done', page: 1, pages: null, error: null };
@@ -189,5 +189,14 @@ describe('sync runner', () => {
 		await s.runner.start({ auto: true });
 		expect(s.log.filter((l) => l === 'next')).toHaveLength(3);
 		expect(s.state.status).toBe('done');
+	});
+});
+
+describe('syncLockReleased (wakes the work loop of another tab)', () => {
+	it('is true when the sync lock was removed or storage cleared, false for anything else', () => {
+		expect(syncLockReleased({ key: LOCK_KEY, newValue: null })).toBe(true);
+		expect(syncLockReleased({ key: null, newValue: null })).toBe(true);
+		expect(syncLockReleased({ key: LOCK_KEY, newValue: 'tab|1' })).toBe(false);
+		expect(syncLockReleased({ key: 'dl_work_lock', newValue: null })).toBe(false);
 	});
 });
