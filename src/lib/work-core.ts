@@ -2,12 +2,16 @@
 // tested: everything environmental is passed in. It fetches the Discogs URLs the server handed out (countries and prices),
 // at most 20 calls per rolling minute, and reports the answers back.
 
+import type { CountryEvent } from './country-progress';
+
 export interface WorkerTask {
 	kind: 'enrich' | 'price';
 	releaseId: number;
 	url: string;
 	/** The `curr_abbr` the URL was signed with; it travels back with the result. */
 	currency: string;
+	/** Enrich tasks: the collection instances of this release (see WorkTask in server/work.ts). */
+	copies?: number;
 }
 export interface WorkerResult {
 	kind: 'enrich' | 'price';
@@ -29,6 +33,8 @@ export interface WorkerDeps {
 	onUnauthorized?(): void;
 	/** Discogs refused the token (a 401 the browser inferred): the worker stops; the app asks the person to reconnect. */
 	onReconnect?(): void;
+	/** After the server stored a batch: the countries it settled, for live screens (see countryEvent). */
+	onEnriched?(events: CountryEvent[]): void;
 	/** After the server stored results: the page data may have changed. */
 	onApplied?(): void;
 	now?: () => number;
@@ -50,6 +56,22 @@ export function slimBody(body: unknown): unknown {
 	if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
 	const b = body as Record<string, unknown>;
 	return { id: b.id, country: b.country, lowest_price: b.lowest_price, num_for_sale: b.num_for_sale };
+}
+
+/**
+ * What the server will store for an enrich result, as a live event: a 200 that is the release asked for (its country, or
+ * none), or a 404/410 (settled with no country). Mirrors applyWork; null for anything the server turns into a backoff.
+ */
+export function countryEvent(task: WorkerTask, result: WorkerResult): CountryEvent | null {
+	if (task.kind !== 'enrich' || !(typeof task.copies === 'number' && task.copies > 0) || !/^[A-Z]{3}$/.test(result.currency)) return null;
+	const b = result.body as Record<string, unknown> | null;
+	const settled200 =
+		result.status === 200 && typeof b === 'object' && b !== null && b.id === task.releaseId && Number.isInteger(b.num_for_sale) && (b.num_for_sale as number) >= 0;
+	if (settled200) {
+		const country = typeof b.country === 'string' && b.country ? b.country.slice(0, 120) : null;
+		return { releaseId: task.releaseId, country, copies: task.copies };
+	}
+	return result.status === 404 || result.status === 410 ? { releaseId: task.releaseId, country: null, copies: task.copies } : null;
 }
 
 export function createWorker(deps: WorkerDeps) {
@@ -94,6 +116,7 @@ export function createWorker(deps: WorkerDeps) {
 			return void (await sleep(Number.isFinite(until) ? Math.min(MAX_IDLE_MS, Math.max(IDLE_MS, until)) : IDLE_MS));
 		}
 		const results: WorkerResult[] = [];
+		const events: CountryEvent[] = [];
 		let pause = false;
 		let revoked = false;
 		for (const task of tasks) {
@@ -106,7 +129,10 @@ export function createWorker(deps: WorkerDeps) {
 				pause = true;
 				break;
 			}
-			results.push({ kind: task.kind, releaseId: task.releaseId, status: r.status, body: slimBody(r.body), currency: task.currency });
+			const result = { kind: task.kind, releaseId: task.releaseId, status: r.status, body: slimBody(r.body), currency: task.currency };
+			results.push(result);
+			const event = countryEvent(task, result);
+			if (event) events.push(event);
 			if (r.status === 401) {
 				revoked = true;
 				break;
@@ -125,7 +151,10 @@ export function createWorker(deps: WorkerDeps) {
 				return;
 			}
 			if (outcome === 'error') pause = true;
-			else deps.onApplied?.();
+			else {
+				if (events.length) deps.onEnriched?.(events);
+				deps.onApplied?.();
+			}
 		}
 		if (pause) await sleep(PAUSE_MS);
 	}

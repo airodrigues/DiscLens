@@ -123,7 +123,6 @@ describe('dashboard: SQL facets equal the old whole-collection JS aggregation', 
 			expect(now.labels).toEqual(byLabel(items));
 			expect(now.countriesUnknown).toBe(countries.unknown);
 			expect(now.countryMap).toEqual(placeCountries(countries.buckets, new Set<string>(mapIds)));
-			expect(now.countriesCollecting).toBe(countries.unknown > items.length / 2);
 			expect(now.formats).toEqual(byFormat(items));
 			expect(now.value).toEqual(await getCollectionValue(db, user.id));
 			expect(now.wantCount).toBe(old.wants.length);

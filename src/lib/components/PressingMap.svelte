@@ -4,7 +4,7 @@
 	import { countryName, mapStep, type PlacedCountries } from '#lib/countries.js';
 	import WorldMap from '#lib/components/WorldMap.svelte';
 
-	let { map, unknown, total }: { map: PlacedCountries; unknown: number; total: number } = $props();
+	let { map, unknown, total, loadingText = null }: { map: PlacedCountries; unknown: number; total: number; loadingText?: string | null } = $props();
 
 	const locale = $derived(intlLocale());
 	const RAMP = ['bg-nodata', 'bg-map1', 'bg-map2', 'bg-map3', 'bg-map4', 'bg-map5'] as const;
@@ -80,7 +80,7 @@
 					<span class="text-[14px] text-muted">{m.dash_map_hint()}</span>
 				{/if}
 			</div>
-			<WorldMap {counts} {labels} {selected} {order} onfocuschange={(v) => (mapFocused = v)} onpick={(id) => (selected = id)} />
+			<WorldMap {loadingText} {counts} {labels} {selected} {order} onfocuschange={(v) => (mapFocused = v)} onpick={(id) => (selected = id)} />
 			<div class="flex flex-wrap items-center gap-x-3.5 gap-y-2 font-mono text-[12px] text-muted">
 				<span>{m.dash_map_legend()}</span>
 				{#each legend as k (k.s)}

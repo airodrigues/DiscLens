@@ -66,6 +66,31 @@ body {
 	}
 }
 
+/* Live map: the "still loading" dot and the flash on a country that just arrived (none of it under reduced motion). */
+@media (prefers-reduced-motion: no-preference) {
+	.dl-dot {
+		animation: dl-dot 1.4s ease-in-out infinite;
+	}
+	.dl-flash {
+		animation: dl-flash 1.1s ease-out 1;
+	}
+	@keyframes dl-dot {
+		50% {
+			opacity: 0.25;
+		}
+	}
+	@keyframes dl-flash {
+		from {
+			stroke-width: 5;
+			opacity: 1;
+		}
+		to {
+			stroke-width: 1;
+			opacity: 0;
+		}
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,

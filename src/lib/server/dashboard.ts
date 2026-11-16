@@ -45,8 +45,10 @@ export async function loadDashboard(db: D1Database, user: Pick<User, 'id' | 'cur
 		labels: topBreakdown(facets.labels, 0).buckets,
 		countriesUnknown: countries.unknown,
 		countryMap: placeCountries(countries.buckets, DRAWABLE),
-		// Pressing-country data is only meaningful once most items have a country.
-		countriesCollecting: countries.unknown > facets.total / 2,
+		// The raw Discogs country rows: the page merges the worker's live answers into them (src/lib/country-progress.ts).
+		countryRows: countries.buckets,
+		// Items whose country the worker has not looked up yet; the progress line shows (total - pending) of total.
+		countriesPending: facets.pendingCountry,
 		formats: formatShares(facets.formats, facets.total),
 		dealCount: dealInfo.dealCount,
 		deals: dealInfo.deals,

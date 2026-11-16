@@ -13,6 +13,8 @@ export interface WorkTask {
 	url: string;
 	/** The `curr_abbr` the URL was signed with: it must come back with the result (see applyWork). */
 	currency: string;
+	/** Enrich tasks only: how many collection instances (copies) the user owns of this release; the dashboard counts instances. */
+	copies?: number;
 }
 export interface WorkResult {
 	kind: WorkKind;
@@ -40,7 +42,8 @@ const backedOff = (release: string) =>
  * the NULL entries in id order and stops after the first matches (an ORDER BY made SQLite sort every unenriched row, so
  * a 10,000-item first sync read the whole backlog on each of its ~2,000 rounds). `?1` user, `?2` now, `?3` limit.
  */
-export const P1_SQL = `SELECT r.id AS release_id FROM releases r INDEXED BY idx_releases_user_enriched
+export const P1_SQL = `SELECT r.id AS release_id,
+	 (SELECT COUNT(*) FROM collection_items cc WHERE cc.user_id = ?1 AND cc.release_id = r.id) AS copies FROM releases r INDEXED BY idx_releases_user_enriched
 	 WHERE r.user_id = ?1 AND r.enriched_at IS NULL AND NOT ${backedOff('r.id')}
 	   AND (EXISTS (SELECT 1 FROM collection_items c WHERE c.user_id = ?1 AND c.release_id = r.id)
 	     OR EXISTS (SELECT 1 FROM wants w WHERE w.user_id = ?1 AND w.release_id = r.id))
@@ -115,7 +118,7 @@ export async function nextWork(
 		return last;
 	};
 	let nextMs = now.getTime() + MAX_IDLE_MS;
-	const [p1, p2, gate] = await db.batch<{ release_id: number; v?: string | null }>([
+	const [p1, p2, gate] = await db.batch<{ release_id: number; v?: string | null; copies?: number }>([
 		q(P1_SQL),
 		q(P2_SQL, wantBefore),
 		db.prepare('SELECT work_p2_after AS v FROM users WHERE id = ?').bind(user.id)
@@ -173,11 +176,13 @@ export async function nextWork(
 			}
 		}
 	}
+	const copies = new Map(p1.results.map((r) => [r.release_id, r.copies ?? 0]));
 	const tasks = await Promise.all(
 		[...picked].map(async ([releaseId, kind]) => ({
 			kind,
 			releaseId,
 			currency: user.currency,
+			...(kind === 'enrich' ? { copies: copies.get(releaseId) ?? 0 } : {}),
 			url: await signer(`/releases/${releaseId}`, { curr_abbr: user.currency })
 		}))
 	);

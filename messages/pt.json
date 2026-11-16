@@ -78,7 +78,7 @@
 	"dash_deals_title": "Oportunidades na wantlist",
 	"dash_deals_all": "Ver todas",
 	"dash_deals_collecting": "Coletando histórico de preços. As oportunidades aparecem aqui assim que houver dados suficientes.",
-	"dash_countries_collecting": "Coletando dados de país de prensagem.",
+	"dash_countries_progress": "carregando países · {done} de {total}",
 	"dash_unknown_year": "{count} sem ano",
 	"dash_unknown_genre": "{count} sem gênero",
 	"dash_unknown_country": "{count} discos sem país informado",

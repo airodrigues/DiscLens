@@ -706,3 +706,36 @@ INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_adde
 INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (43,1000002,600002,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 days'));
 INSERT INTO wants (user_id,release_id,date_added) VALUES (43,600003,strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days'));
 INSERT INTO wants (user_id,release_id,date_added) VALUES (43,600004,strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days'));
+-- User 44 ("worker-d"): like 43 but with seven collection releases without a country (600013-600017 added), so the first round of five
+-- leaves a half-way state for the live map progress test.
+INSERT INTO users (id,username,currency,locale,token_enc,created_at,last_sync_at,badge_seen_genre,discogs_id) VALUES (44,'worker-d','BRL','pt',NULL,strftime('%Y-%m-%dT%H:%M:%SZ','now','-30 days'),strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 hours'),NULL,44);
+INSERT INTO folders (user_id,id,name,count) VALUES (44,1,'Uncategorized',7);
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600001,NULL,'Worker Own One','Ana Calderon',2001,NULL,'LP','Vinyl, LP, Album','["Rock"]','["Indie Rock"]','Blue Door',NULL,NULL,'worker own one ana calderon');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600002,NULL,'Worker Own Two','Mono Arcade',2001,NULL,'LP','Vinyl, LP, Album','["Jazz"]','["Cool Jazz"]','Polar Records',NULL,NULL,'worker own two mono arcade');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600013,NULL,'Worker Own 5','Mono Arcade',2001,NULL,'LP','Vinyl, LP, Album','["Jazz"]','["Cool Jazz"]','Polar Records',NULL,NULL,'worker own 5 mono arcade');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600014,NULL,'Worker Own 6','Mono Arcade',2001,NULL,'LP','Vinyl, LP, Album','["Jazz"]','["Cool Jazz"]','Polar Records',NULL,NULL,'worker own 6 mono arcade');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600015,NULL,'Worker Own 7','Mono Arcade',2001,NULL,'LP','Vinyl, LP, Album','["Jazz"]','["Cool Jazz"]','Polar Records',NULL,NULL,'worker own 7 mono arcade');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600016,NULL,'Worker Own 8','Mono Arcade',2001,NULL,'LP','Vinyl, LP, Album','["Jazz"]','["Cool Jazz"]','Polar Records',NULL,NULL,'worker own 8 mono arcade');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600017,NULL,'Worker Own 9','Mono Arcade',2001,NULL,'LP','Vinyl, LP, Album','["Jazz"]','["Cool Jazz"]','Polar Records',NULL,NULL,'worker own 9 mono arcade');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600003,NULL,'Worker Want One','Elektra Quartet',2001,NULL,'LP','Vinyl, LP, Album','["Electronic"]','["Ambient"]','Pinewood',NULL,NULL,'worker want one elektra quartet');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (44,600004,NULL,'Worker Want Two','Helena Vox',2001,NULL,'LP','Vinyl, LP, Album','["Pop"]','["Synth-pop"]','Vela',NULL,NULL,'worker want two helena vox');
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (44,1100001,600001,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-3 days'));
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (44,1100002,600002,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 days'));
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (44,1100003,600013,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 days'));
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (44,1100004,600014,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 days'));
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (44,1100005,600015,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 days'));
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (44,1100006,600016,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 days'));
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (44,1100007,600017,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 days'));
+INSERT INTO wants (user_id,release_id,date_added) VALUES (44,600003,strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days'));
+INSERT INTO wants (user_id,release_id,date_added) VALUES (44,600004,strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days'));
+-- User 45 ("worker-e"): like 43, for the reduced-motion live map test.
+INSERT INTO users (id,username,currency,locale,token_enc,created_at,last_sync_at,badge_seen_genre,discogs_id) VALUES (45,'worker-e','BRL','pt',NULL,strftime('%Y-%m-%dT%H:%M:%SZ','now','-30 days'),strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 hours'),NULL,45);
+INSERT INTO folders (user_id,id,name,count) VALUES (45,1,'Uncategorized',2);
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (45,600001,NULL,'Worker Own One','Ana Calderon',2001,NULL,'LP','Vinyl, LP, Album','["Rock"]','["Indie Rock"]','Blue Door',NULL,NULL,'worker own one ana calderon');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (45,600002,NULL,'Worker Own Two','Mono Arcade',2001,NULL,'LP','Vinyl, LP, Album','["Jazz"]','["Cool Jazz"]','Polar Records',NULL,NULL,'worker own two mono arcade');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (45,600003,NULL,'Worker Want One','Elektra Quartet',2001,NULL,'LP','Vinyl, LP, Album','["Electronic"]','["Ambient"]','Pinewood',NULL,NULL,'worker want one elektra quartet');
+INSERT INTO releases (user_id,id,master_id,title,artist,year,country,format,format_text,genres,styles,label,thumb,enriched_at,search_text) VALUES (45,600004,NULL,'Worker Want Two','Helena Vox',2001,NULL,'LP','Vinyl, LP, Album','["Pop"]','["Synth-pop"]','Vela',NULL,NULL,'worker want two helena vox');
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (45,1200001,600001,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-3 days'));
+INSERT INTO collection_items (user_id,instance_id,release_id,folder_id,date_added) VALUES (45,1200002,600002,1,strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 days'));
+INSERT INTO wants (user_id,release_id,date_added) VALUES (45,600003,strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days'));
+INSERT INTO wants (user_id,release_id,date_added) VALUES (45,600004,strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days'));

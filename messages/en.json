@@ -78,7 +78,7 @@
 	"dash_deals_title": "Wantlist deals",
 	"dash_deals_all": "See all",
 	"dash_deals_collecting": "Collecting price history. Deals will show up here once there is enough data.",
-	"dash_countries_collecting": "Collecting pressing country data.",
+	"dash_countries_progress": "loading countries · {done} of {total}",
 	"dash_unknown_year": "{count} with no year",
 	"dash_unknown_genre": "{count} with no genre",
 	"dash_unknown_country": "{count} records with no country",

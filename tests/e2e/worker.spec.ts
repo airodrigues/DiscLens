@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 // The browser worker (countries and prices). In mock mode the app's /api/work/next stays idle unless the test sets the
 // dl_work=1 cookie, so the other specs keep reading seed data that nobody rewrites. Seed users 41 to 43 ("worker-a" to
-// "worker-c", one per test because the worker rewrites its user's rows) each have two collection releases without a
+// "worker-c", one per test (44, "worker-d", is the live map test with seven) because the worker rewrites its user's rows) each have two collection releases without a
 // country and two wants without a price; the mock Discogs answers ids 600001-600004.
 test.describe.configure({ mode: 'serial' });
 
@@ -19,6 +19,58 @@ const releaseCalls = (page: Page) => {
 	});
 	return urls;
 };
+
+test('the pressing map shows a progress line and fills live, without a reload', async ({ page, context }) => {
+	// User 44 has seven collection releases without a country: the worker settles five in its first round and two in the
+	// next. The second round is held back so the half-way state stays on screen long enough to look at.
+	await asWorker(context, 44);
+	let rounds = 0;
+	await page.route('**/api/work/next', async (route) => {
+		if (++rounds === 2) await new Promise((r) => setTimeout(r, 6000));
+		await route.continue();
+	});
+	const dataLoads: string[] = [];
+	page.on('request', (r) => {
+		if (r.url().includes('__data.json')) dataLoads.push(r.url());
+	});
+	await page.goto('/disclens/dashboard');
+	const progress = page.getByTestId('map-progress');
+	// The map is there from the start (not a static "collecting" text), with the progress line above it.
+	await expect(page.getByTestId('map-readout')).toBeVisible();
+	await expect(progress).toBeVisible();
+	await expect(progress).toContainText(/\d+ de 7/);
+	const first = Number(/(\d+) de 7/.exec((await progress.textContent()) ?? '')?.[1]);
+	// The dot pulses (motion allowed by default).
+	expect(await progress.locator('.dl-dot').evaluate((e) => getComputedStyle(e).animationName)).not.toBe('none');
+	// Half-way: part of the records have a country (the first round settles five tasks, not all of them owned copies), and the map already shows them, no reload involved.
+	await expect(progress).toContainText(/[1-6] de 7/, { timeout: 20_000 });
+	expect(Number(/(\d+) de 7/.exec((await progress.textContent()) ?? '')?.[1])).toBeGreaterThan(first);
+	await expect(page.locator('ol').getByRole('button', { name: /Reino Unido|Estados Unidos|Brasil|Alemanha|Japão|França/ }).first()).toBeVisible();
+	const loadsSoFar = dataLoads.length;
+	await page.waitForTimeout(1500);
+	expect(dataLoads.length).toBe(loadsSoFar);
+	// The rest arrives and the line goes away.
+	await expect(progress).toHaveCount(0, { timeout: 30_000 });
+});
+
+test('with reduced motion the loading indicator keeps updating but nothing animates or flashes', async ({ page, context }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await asWorker(context, 45);
+	let rounds = 0;
+	await page.route('**/api/work/next', async (route) => {
+		if (++rounds === 1) await new Promise((r) => setTimeout(r, 2500));
+		await route.continue();
+	});
+	let flashed = 0;
+	await page.goto('/disclens/dashboard');
+	const progress = page.getByTestId('map-progress');
+	await expect(progress).toContainText('carregando países · 0 de 2');
+	expect(await progress.locator('.dl-dot').evaluate((e) => getComputedStyle(e).animationName)).toBe('none');
+	const watch = setInterval(() => void page.getByTestId('map-flash').count().then((n) => (flashed += n)).catch(() => {}), 100);
+	await expect(progress).toHaveCount(0, { timeout: 30_000 });
+	clearInterval(watch);
+	expect(flashed).toBe(0);
+});
 
 test('the dashboard fills countries and the wantlist fills prices without a reload', async ({ page, context }) => {
 	await asWorker(context, 41);

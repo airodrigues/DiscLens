@@ -1,5 +1,10 @@
 <script lang="ts">
-		import { invalidate } from '$app/navigation';
+		import { onMount, untrack } from 'svelte';
+	import { invalidate, invalidateAll } from '$app/navigation';
+	import { placeCountries } from '#lib/countries.js';
+	import mapIds from '#lib/geo/map-ids.json';
+	import { mergeCountryEvents } from '#lib/country-progress.js';
+	import { clearCountryEvents, workEvents } from '#lib/work-events.svelte.js';
 	import { href } from '#lib/i18n.js';
 	import { shouldReveal } from '#lib/badge/reveal.js';
 	import BadgeReveal from '#lib/components/BadgeReveal.svelte';
@@ -52,6 +57,66 @@
 			// silent: the reveal may simply replay next time
 		}
 	}
+
+	// The pressing map fills live: the worker publishes each country it fetches (no server read), merged into the loaded counts.
+	// A fresh load (data.countryRows is a new array) already includes them, so the events are dropped then; the dashboard
+	// reloads once when the last country is in so every other chart is exact too.
+	const DRAWABLE = new Set<string>(mapIds);
+	const live = $derived(mergeCountryEvents({ rows: data.countryRows, unknown: data.countriesUnknown, pending: data.countriesPending }, workEvents.events));
+	const liveMap = $derived(workEvents.events.length > 0 ? placeCountries(live.rows, DRAWABLE) : data.countryMap);
+	let loadedRows: unknown = null;
+	$effect(() => {
+		const rows = data.countryRows;
+		untrack(() => {
+			if (rows !== loadedRows) {
+				loadedRows = rows;
+				clearCountryEvents();
+			}
+		});
+	});
+	$effect(() => {
+		workEvents.liveMap = live.pending > 0;
+	});
+	onMount(() => () => {
+		workEvents.liveMap = false;
+		clearCountryEvents();
+	});
+	let finishing = false;
+	$effect(() => {
+		if (workEvents.events.length > 0 && live.pending === 0 && !finishing) {
+			finishing = true;
+			void invalidateAll()
+				.catch(() => {})
+				.finally(() => (finishing = false));
+		}
+	});
+	// The "loading countries · N of M" text on the map: the first value at once, later ones at most every four seconds
+	// (it is a polite live region), and it goes away the moment nothing is pending.
+	const mapDone = $derived(Math.max(0, data.total - live.pending));
+	let shownDone = $state<number | null>(null);
+	let shownAt = 0;
+	let shownTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const done = mapDone;
+		const pending = live.pending;
+		untrack(() => {
+			clearTimeout(shownTimer);
+			if (pending === 0) return void (shownDone = null);
+			const wait = shownDone === null ? 0 : shownAt + 4000 - Date.now();
+			const show = () => {
+				shownDone = done;
+				shownAt = Date.now();
+			};
+			if (wait <= 0) show();
+			else shownTimer = setTimeout(show, wait);
+		});
+	});
+	onMount(() => () => clearTimeout(shownTimer));
+	const loadingText = $derived(
+		live.pending > 0 && shownDone !== null
+			? m.dash_countries_progress({ done: shownDone.toLocaleString(intlLocale()), total: data.total.toLocaleString(intlLocale()) })
+			: null
+	);
 
 	const genreRanks = $derived(data.genres.buckets.map((_, i) => i + 1));
 	const grid = 'grid grid-cols-[repeat(auto-fit,minmax(340px,1fr))] gap-x-14 gap-y-12';
@@ -130,12 +195,7 @@
 	</section>
 
 	<section class={section}>
-		{#if data.countriesCollecting}
-			<h2 class={h2}>{m.dash_map_title()}</h2>
-			<p class="m-0 mt-3 text-[14px] text-muted">{m.dash_countries_collecting()}</p>
-		{:else}
-			<PressingMap map={data.countryMap} unknown={data.countriesUnknown} total={data.total} />
-		{/if}
+		<PressingMap map={liveMap} unknown={live.unknown} total={data.total} {loadingText} />
 	</section>
 
 	<div class={grid}>

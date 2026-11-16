@@ -33,6 +33,7 @@ function statements(db: D1Database, userId: number, topGenres: number, topCountr
 				`SELECT COUNT(*) AS total,
 					COALESCE(SUM(CASE WHEN ${KNOWN_YEAR} THEN 0 ELSE 1 END), 0) AS unknown_year,
 					COALESCE(SUM(CASE WHEN r.country IS NULL OR r.country = '' THEN 1 ELSE 0 END), 0) AS unknown_country,
+					COALESCE(SUM(CASE WHEN (r.country IS NULL OR r.country = '') AND r.enriched_at IS NULL THEN 1 ELSE 0 END), 0) AS pending_country,
 					COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM json_each(${GENRES}) g WHERE g.type = 'text') THEN 0 ELSE 1 END), 0) AS unknown_genre
 				 ${OWNED}`
 			)
@@ -90,6 +91,8 @@ export interface DashboardFacets {
 	total: number;
 	unknownYear: number;
 	unknownCountry: number;
+	/** Instances whose release the background worker has not looked at yet (no country and never enriched). */
+	pendingCountry: number;
 	unknownGenre: number;
 	/** Decade x primary genre (genre NULL = outside the top genres, or none). */
 	decadeGenres: Array<{ decade: number; genre: string | null; n: number }>;
@@ -123,11 +126,12 @@ export async function getDashboardFacets(
 		s.labels,
 		db.prepare('SELECT minimum, median, maximum, fetched_at AS fetchedAt FROM collection_value WHERE user_id = ?').bind(userId)
 	]);
-	const t = totals.results[0] as { total: number; unknown_year: number; unknown_country: number; unknown_genre: number };
+	const t = totals.results[0] as { total: number; unknown_year: number; unknown_country: number; pending_country: number; unknown_genre: number };
 	return {
 		total: t.total,
 		unknownYear: t.unknown_year,
 		unknownCountry: t.unknown_country,
+		pendingCountry: t.pending_country,
 		unknownGenre: t.unknown_genre,
 		decadeGenres: decades.results as unknown as DashboardFacets['decadeGenres'],
 		formats: formats.results as unknown as CountRow[],

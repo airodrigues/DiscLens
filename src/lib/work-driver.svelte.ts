@@ -10,6 +10,7 @@ import { isReconnectAnswer } from '#lib/reconnect.js';
 import { LOCK_KEY, LOCK_STALE_MS, syncLockReleased } from '#lib/sync-core.js';
 import { syncState, tabId } from '#lib/sync-driver.svelte.js';
 import { createWorker, type WorkerResult, type WorkerTask } from '#lib/work-core.js';
+import { publishCountries, workEvents } from '#lib/work-events.svelte.js';
 import { deLocalizeHref } from '#lib/paraglide/runtime.js';
 
 /** The page data (prices, countries) changes under these screens; elsewhere nothing needs reloading. */
@@ -75,7 +76,8 @@ let lastReload = 0;
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 function reloadSoon() {
 	const screen = deLocalizeHref(page.url.pathname).slice(basePath().length).split('/').filter(Boolean)[0] ?? '';
-	if (!LIVE_SCREENS.has(screen) || reloadTimer) return;
+	// The dashboard fills its pressing map live from what the worker publishes (and reloads once at the end): no timed reload then.
+	if (!LIVE_SCREENS.has(screen) || reloadTimer || (screen === 'dashboard' && workEvents.liveMap)) return;
 	const wait = Math.max(0, lastReload + RELOAD_MS - Date.now());
 	reloadTimer = setTimeout(() => {
 		reloadTimer = undefined;
@@ -108,6 +110,7 @@ const worker = createWorker({
 		}
 	},
 	canRun,
+	onEnriched: publishCountries,
 	onApplied: reloadSoon,
 	onUnauthorized: () => window.location.assign(`${href('/')}?auth=expired`),
 	// The server flagged the account: reload the shell data so the reconnect line shows up.

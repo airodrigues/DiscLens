@@ -15,8 +15,11 @@
 		selected,
 		order,
 		onpick,
-		onfocuschange
+		onfocuschange,
+		loadingText = null
 	}: {
+		/** The "loading countries · 12 of 33" text while records are still being looked up (null when everything is known). */
+		loadingText?: string | null;
 		/** ISO numeric id -> number of records. */
 		counts: ReadonlyMap<string, number>;
 		/** ISO numeric id -> accessible label ("Brasil: 470 discos"), only for ids with data. */
@@ -72,6 +75,24 @@
 		})();
 		return () => ctrl.abort();
 	});
+
+	// A country that just got its first record flashes for about a second (only while loading, never under reduced motion).
+	let flashIds = $state<string[]>([]);
+	let seen: Set<string> | null = null;
+	let flashTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const ids = new Set(counts.keys());
+		const loading = loadingText !== null;
+		const prev = seen;
+		seen = ids;
+		if (!prev || !loading || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+		const fresh = [...ids].filter((id) => !prev.has(id));
+		if (!fresh.length) return;
+		flashIds = fresh;
+		clearTimeout(flashTimer);
+		flashTimer = setTimeout(() => (flashIds = []), 1100);
+	});
+	onMount(() => () => clearTimeout(flashTimer));
 
 	// DOM order stays fixed (moving a focused node would drop focus); the selected (and focused: focus selects) outline is an overlay.
 	// Inline outline:none because the global :focus-visible rule would draw the path's bounding box.
@@ -129,6 +150,12 @@
 						/>
 					{/if}
 				{/each}
+				{#each flashIds as id (id)}
+					{@const f = shapes.find((s) => s.id === id)}
+					{#if f}
+						<path d={f.d} aria-hidden="true" data-testid="map-flash" class="dl-flash pointer-events-none fill-none stroke-accent" stroke-width="3" stroke-linejoin="round" />
+					{/if}
+				{/each}
 				{#if selShape}
 					<path
 						d={selShape.d}
@@ -139,6 +166,16 @@
 					/>
 				{/if}
 			</svg>
+		{/if}
+		{#if loadingText}
+			<div
+				data-testid="map-progress"
+				role="status"
+				aria-live="polite"
+				class="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-2 rounded-[2px] bg-bg/80 px-2 py-1 font-mono text-[12px] text-ink sm:top-auto sm:bottom-1.5"
+			>
+				<span aria-hidden="true" class="dl-dot h-2 w-2 shrink-0 rounded-full bg-accent"></span>{loadingText}
+			</div>
 		{/if}
 	</div>
 {/if}
