@@ -1,5 +1,17 @@
 # DiscLens
 
+Achou um disco no sebo e não lembra se já tem aquela edição? O **Garimpo** consulta sua coleção e sua lista de desejos do Discogs pelo celular. No computador, o painel ajuda a explorar os artistas, estilos e países da coleção.
+
+**SvelteKit · TypeScript · Cloudflare Workers · D1**
+
+## Por onde começar
+
+- [Sincronização](src/lib/sync-core.ts) — Como o aplicativo atualiza os dados da coleção.
+- [Estatísticas](src/lib/stats.ts) — Como os registros viram indicadores no painel.
+- [Garimpo](src/lib/garimpo-client.ts) e [armazenamento offline](src/lib/offline/) — O que fica disponível quando a loja está sem sinal.
+
+Antes de iniciar, rode `npm ci` e configure suas credenciais do Discogs em `.dev.vars` a partir do [arquivo de exemplo](.dev.vars.example).
+
 ## Testar com o Discogs real
 
 Para entrar com a sua conta real do Discogs na sua máquina, sem apagar nada com os testes:
@@ -37,3 +49,7 @@ Risco residual aceito: se a sessão terminar enquanto o aparelho está sem conex
 ## Créditos
 
 Os contornos do mapa-múndi vêm do Natural Earth (domínio público), pelo pacote `world-atlas`; o arquivo estático é gerado por `npm run map:gen`.
+
+---
+
+[Mais projetos de Alexandre Iglesias Rodrigues](https://github.com/airodrigues)
