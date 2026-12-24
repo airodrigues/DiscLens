@@ -1,4 +1,4 @@
-# DiscLens
+# ![DiscLens](./.github/capa.jpg)
 
 Achou um disco no sebo e não lembra se já tem aquela edição? O **Garimpo** consulta sua coleção e sua lista de desejos do Discogs pelo celular. No computador, o painel ajuda a explorar os artistas, estilos e países da coleção.
 
