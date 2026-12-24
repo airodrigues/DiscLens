@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="36" viewBox="0 0 168 36" role="img">
+  <title>Abrir DiscLens</title>
+  <rect x=".5" y=".5" width="167" height="35" rx="9" fill="#67e8ce" stroke="#249d94"/>
+  <text x="72" y="23" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="bold" fill="#0d2335">Abrir DiscLens</text>
+  <path d="M143 23l10-10m-10 0h10v10" fill="none" stroke="#0d2335" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

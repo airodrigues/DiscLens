@@ -1,5 +1,9 @@
 # ![DiscLens](./.github/capa.jpg)
 
+<p align="center">
+  <a href="https://toolcraftweb.com/disclens/"><img src="./.github/botao.svg" alt="Abrir DiscLens" width="168"></a><br><sub>Requer conta do Discogs.</sub>
+</p>
+
 Achou um disco no sebo e não lembra se já tem aquela edição? O **Garimpo** consulta sua coleção e sua lista de desejos do Discogs pelo celular. No computador, o painel ajuda a explorar os artistas, estilos e países da coleção.
 
 **SvelteKit · TypeScript · Cloudflare Workers · D1**
